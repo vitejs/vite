@@ -340,6 +340,14 @@ export default defineConfig({
 
 Besides the `builder.buildApp` config option, plugins can define a `buildApp` hook to participate in the app build. The config option and the plugin hooks run in a defined order: hooks with order `'pre'` or `null` run first, then the configured `builder.buildApp`, then hooks with order `'post'`. Within a hook, `environment.isBuilt` tells you whether an environment has already been built, which lets a plugin avoid building it twice.
 
+### The `postBuildApp` plugin hook
+
+- **Type:** `(this: MinimalPluginContextWithoutEnvironment) => Promise<void>`
+- **Kind:** `async`, `sequential`
+- **Scope:** [Global](/guide/api-environment-plugins#per-environment-hooks-and-global-hooks)
+
+Plugins can define a `postBuildApp` hook to run after the app build completes. It runs after all `buildApp` hooks, the configured `builder.buildApp`, and the fallback build of all environments when no environment was explicitly built. These hooks run in order: hooks with order `'pre'` run first, followed by hooks with no order, and then hooks with order `'post'`. This hook can be used for app-level post-build work such as prerendering or generating deployment configuration.
+
 ### Accessing the build manifest with `environment.manifest`
 
 Once an environment has been built, its [build manifest](/config/build-options#build-manifest) is available on `environment.manifest`. This lets a plugin read the manifest of an already built environment directly in the `buildApp` hook, without having to write to and read from the file system. It is a common pattern, for example, to use the manifest to move assets emitted in a server environment to the client bundle.
