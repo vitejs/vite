@@ -486,6 +486,9 @@ async function bundleWorkerEntry(
     experimental: {
       ...rolldownOptions.experimental,
       viteMode: true,
+      ...(workerConfig.experimental.importAttributes
+        ? { importAttributes: true }
+        : undefined),
     },
   })
   let result: RolldownOutput

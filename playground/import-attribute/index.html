@@ -1,19 +1,20 @@
-<h1>Import assertion</h1>
-
-<h2>From source code</h2>
-<p class="src"></p>
-
-<h2>From dependency</h2>
-<p class="dep"></p>
+<h1>Import attributes</h1>
+<p class="module"></p>
+<p class="text"></p>
+<p class="json"></p>
+<p class="bytes"></p>
 
 <script type="module">
-  import * as data from './data.json' with { type: 'json' }
-  text('.src', data.foo)
+  import {
+    moduleValue,
+    textValue,
+    jsonValue,
+    bytesValue,
+  } from '@vitejs/test-import-attribute-dep'
 
-  import * as depData from '@vitejs/test-import-attribute-dep'
-  text('.dep', depData.hello)
-
-  function text(el, text) {
-    document.querySelector(el).textContent = text
-  }
+  document.querySelector('.module').textContent = moduleValue
+  document.querySelector('.text').textContent = textValue
+  document.querySelector('.json').textContent = JSON.stringify(jsonValue)
+  document.querySelector('.bytes').dataset.type = bytesValue.constructor.name
+  document.querySelector('.bytes').textContent = bytesValue.join(',')
 </script>
