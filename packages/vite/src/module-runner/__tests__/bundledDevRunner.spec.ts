@@ -16,6 +16,11 @@ const files: Record<string, string> = {
     __rolldown_runtime__.createModuleHotContext('main.js');
     __rolldown_runtime__.registerModule('main.js', { exports: { get value() { return __rolldown_runtime__.loadExports('dep.js').value } } });
   `,
+  // an entry for a runner without HMR: it gets no hot contexts
+  'plain.js': `
+    __rolldown_runtime__.registerGraph({ ids: ['plain.js'], localCount: 1, edges: [[]], nums: [0], epoch: 7, entries: [0] });
+    __rolldown_runtime__.registerModule('plain.js', { exports: { value: 'plain' } });
+  `,
   '__rolldown_hmr_patch.js': `
     const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);
     __rolldown_payload__.catchUp([{ gen: 2, changedIds: ['dep.js'], staleIds: ['dep.js'] }]);
@@ -28,39 +33,49 @@ const files: Record<string, string> = {
   `,
 }
 
-function createRunner() {
+function createRunner({ hmr = true } = {}) {
   let handlers: ModuleRunnerTransportHandlers | undefined
   const patchQueries: URLSearchParams[] = []
+  const sent: HotPayload[] = []
+  const invoked: string[] = []
+  // when set, a patch request waits for this body
+  const held: { patch?: Promise<string> } = {}
   const runner = new ModuleRunner({
     rolldownRuntime: true,
-    hmr: { logger: false },
+    hmr: hmr ? { logger: false } : false,
     sourcemapInterceptor: false,
     transport: {
       connect: (h) => {
         handlers = h
       },
-      send: () => {},
+      send: (payload) => {
+        sent.push(payload)
+      },
       invoke: async (payload) => {
         const { name, data } = (payload as any).data
+        invoked.push(name)
         if (name === 'getBuiltins') return { result: [] }
+        if (name === 'resetBundledDevClient') return { result: undefined }
         const url: string = data[0]
         const [path, query] = url.slice(1).split('?')
         if (query) patchQueries.push(new URLSearchParams(query))
+        const code = (query && held.patch && (await held.patch)) || files[path]
+        const isEntry = path === 'main.js' || path === 'plain.js'
         return {
           result: {
-            code: files[path],
+            code,
             url,
             id: url,
             file: `/out/${path}`,
             invalidate: false,
-            rolldownModuleId: path === 'main.js' ? 'main.js' : undefined,
-            rolldownGeneration: path === 'main.js' ? 1 : undefined,
+            rolldownModuleId: isEntry ? path : undefined,
+            rolldownGeneration: isEntry ? 1 : undefined,
           },
         }
       },
     },
   })
-  return { runner, handlers: handlers!, patchQueries }
+  return { runner, handlers: handlers!, patchQueries, sent, held, invoked }
 }
 
 test('the runner pulls an update that was pushed before it fetched its entry', async () => {
@@ -105,5 +120,56 @@ test('the runner sends a long query in the request and never posts it', async ()
 
   expect(fetch).not.toHaveBeenCalled()
   expect(patchQueries.at(-1)!.get('e')!.length).toBeGreaterThan(6000)
+  await runner.close()
+})
+
+test('a payload requested before a full reload runs against the runtime that asked for it', async () => {
+  const { runner, sent, held } = createRunner()
+  await runner.import('/main.js')
+  const oldRuntime = (runner as any).rolldownDevRuntime
+
+  let answer!: (code: string) => void
+  held.patch = new Promise((resolve) => {
+    answer = resolve
+  })
+  const pull = oldRuntime.pullPatch(new Set(['dep.js']))
+  await runner._resetBundledDevRuntime()
+  const newRuntime = (runner as any).rolldownDevRuntime
+  expect(newRuntime).not.toBe(oldRuntime)
+
+  answer('__rolldown_runtime__.reloadNeeded("x")')
+  await pull
+
+  expect(oldRuntime.reloadReason).toBe('x')
+  expect(newRuntime.reloadReason).toBeUndefined()
+  expect(
+    sent.filter(
+      (p) =>
+        p.type === 'custom' && p.event === 'vite:bundled-dev:reload-needed',
+    ),
+  ).toStrictEqual([])
+  await runner.close()
+})
+
+test('a runner without HMR starts again from the current output after a Reload answer', async () => {
+  const { runner, held, invoked } = createRunner({ hmr: false })
+  await runner.import('/plain.js')
+  const oldRuntime = (runner as any).rolldownDevRuntime
+
+  held.patch = Promise.resolve('__rolldown_runtime__.reloadNeeded("too old")')
+  await expect(oldRuntime.loadDynamic('route.js')).rejects.toThrow(
+    'full reload',
+  )
+  expect(oldRuntime.reloadReason).toBe('too old')
+  held.patch = undefined
+
+  // no full reload comes without HMR, so the next import replaces the runtime
+  const plain = await runner.import('/plain.js')
+  const newRuntime = (runner as any).rolldownDevRuntime
+  expect(newRuntime).not.toBe(oldRuntime)
+  expect(newRuntime.reloadReason).toBeUndefined()
+  expect(newRuntime.isExecuted('plain.js')).toBe(true)
+  expect(invoked).toContain('resetBundledDevClient')
+  expect(plain.value).toBe('plain')
   await runner.close()
 })

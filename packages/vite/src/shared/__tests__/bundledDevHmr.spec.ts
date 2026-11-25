@@ -29,11 +29,18 @@ function setup({ beforeOutput = false } = {}) {
     requests.push(request)
     respond(request)
   }
+  let beforeApplyCalls = 0
   const client = new BundledDevHMRClient(
     { error: () => {}, debug: () => {} },
     transport,
     runtime,
-    { partialAccept: false, beforeApply: () => 'continue' },
+    {
+      partialAccept: false,
+      beforeApply: () => {
+        beforeApplyCalls++
+        return 'continue'
+      },
+    },
   )
   runtime.hooks = {
     createModuleHotContext: (id: string) =>
@@ -100,6 +107,7 @@ function setup({ beforeOutput = false } = {}) {
     push,
     settle,
     reloadReasons,
+    beforeApplyCalls: () => beforeApplyCalls,
     setRespond: (fn: typeof respond) => {
       respond = fn
     },
@@ -440,6 +448,88 @@ describe('BundledDevHMRClient', () => {
     expect(t.accepted).toStrictEqual([{ value: 1 }])
     expect(t.runtime.appliedGen).toBe(1)
     expect(t.reloadReasons()).toStrictEqual([])
+  })
+
+  test('requests a full reload when `invalidate()` calls come back to the module that started them', async () => {
+    const t = setup()
+    // main -> top -> a <-> b. top, a and b accept themselves, and a and b
+    // call `invalidate()` in their accept callbacks.
+    t.runtime.registerGraph({
+      ids: ['main', 'top', 'a', 'b'],
+      localCount: 4,
+      edges: [[1], [2], [3], [2]],
+      nums: [0, 2, 3, 4],
+      epoch: EPOCH,
+      entries: [0],
+    })
+    // the limit ends the loop if the walk never sees where it started
+    let invalidations = 0
+    const run = (id: string) => {
+      t.runtime.registerModule(id, { exports: {} })
+      const hot = new BundledDevHMRContext(t.client, id)
+      hot.accept(() => {
+        if (id !== 'top' && ++invalidations <= 10) hot.invalidate('test')
+      })
+    }
+    for (const id of ['b', 'a', 'top']) run(id)
+    t.setRespond(() => {
+      const scope = t.payload(1)
+      scope.registerGraph({
+        ids: ['top', 'a', 'b'],
+        localCount: 3,
+        edges: [[1], [2], [1]],
+        nums: [2, 3, 4],
+      })
+      for (const id of ['top', 'a', 'b']) scope.registerFactory(id, run)
+    })
+
+    await t.push({ changedIds: ['b'], staleIds: ['b'], gen: 1 })
+    // each `invalidate()` queues one more walk
+    for (let i = 0; i < 10 && t.reloadReasons().length === 0; i++) {
+      await t.settle()
+    }
+
+    // b, then a, then the walk from a's importers reaches b again
+    expect(invalidations).toBe(2)
+    expect(t.reloadReasons()).toStrictEqual([
+      expect.stringContaining('update propagated back to b'),
+    ])
+  })
+
+  test('a catch-up that only repeats the update in progress is not counted', async () => {
+    const t = setup()
+    let pulls = 0
+    t.setRespond(() => {
+      pulls++
+      // a pull that left before this push brings the push's own change again
+      const scope = t.payload(1)
+      scope.catchUp([{ gen: 1, changedIds: ['dep'], staleIds: ['dep'] }])
+      if (pulls === 2) t.shipDep(1, 1, scope)
+    })
+
+    await t.push({ changedIds: ['dep'], staleIds: ['dep'], gen: 1 })
+
+    expect(pulls).toBe(2)
+    expect(t.accepted).toStrictEqual([{ value: 1 }])
+    expect(t.reloadReasons()).toStrictEqual([])
+  })
+
+  test('an update older than a build error does not clear the error', async () => {
+    const t = setup()
+    t.setRespond(() => {
+      // the next build failed while this pull waited for the bundler
+      t.client.recordError()
+      t.shipDep(1, 1)
+    })
+    await t.push({ changedIds: ['dep'], staleIds: ['dep'], gen: 1 })
+    expect(t.accepted).toStrictEqual([{ value: 1 }])
+    expect(t.beforeApplyCalls()).toBe(0)
+
+    // the update that fixes the error is newer
+    t.setRespond(() => t.shipDep(2, 2))
+    await t.push({ changedIds: ['dep'], staleIds: ['dep'], gen: 2 })
+    expect(t.accepted).toStrictEqual([{ value: 1 }, { value: 2 }])
+    expect(t.beforeApplyCalls()).toBe(1)
   })
 
   test('asks for the update it missed when a push skips a generation', async () => {

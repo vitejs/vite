@@ -67,6 +67,12 @@ export class ModuleRunner {
   // has its own compat runner, and a global would collide.
   private rolldownDevRuntime?: DevRuntime
   /**
+   * Set when the runtime needs a full reload but the runner has no HMR client
+   * to receive one. The next `import()` then starts again from the current
+   * output.
+   */
+  private rolldownDevRuntimeNeedsReset = false
+  /**
    * The runtime that asked for each payload that is still loading.
    * A full reload can replace the runtime while a request runs. Its payload
    * must run against the runtime that asked for it, or a Reload answer to an
@@ -143,7 +149,9 @@ export class ModuleRunner {
       this.transport.connect?.()
     }
     if (runtime) {
-      // lets the server send this runner a full reload
+      // registers this runner: the server sends HMR pushes (with a `seq` per
+      // connection), build errors and the reloads it asks for only to
+      // registered clients
       this.transport.send({
         type: 'custom',
         event: 'vite:client-connected',
@@ -159,6 +167,10 @@ export class ModuleRunner {
    * URL to execute. Accepts file path, server path or id relative to the root.
    */
   public async import<T = any>(url: string): Promise<T> {
+    if (this.rolldownDevRuntimeNeedsReset && !this.payloadRuntimes.has(url)) {
+      this.rolldownDevRuntimeNeedsReset = false
+      await this._resetBundledDevRuntime()
+    }
     const fetchedModule = await this.cachedModule(url)
     const exportsObject = await this.cachedRequest(
       fetchedModule.url,
@@ -256,7 +268,7 @@ export class ModuleRunner {
 
     const oldClientId = this.rolldownDevRuntime!.clientId
     const runtime = this.createRolldownDevRuntime()
-    await this._bundledDevHmrClient!.resetForFullReload(runtime)
+    await this._bundledDevHmrClient?.resetForFullReload(runtime)
     this.rolldownDevRuntime = runtime
     await this.transport.invoke('resetBundledDevClient', [
       oldClientId,
@@ -630,11 +642,19 @@ export class ModuleRunner {
         // shared client serves the new runtime then, so it must not reload.
         onMissingFactory: (id) => {
           if (this.runner.rolldownDevRuntime !== this) return
-          this.runner._bundledDevHmrClient?.handleMissingFactory(id)
+          if (this.runner._bundledDevHmrClient) {
+            this.runner._bundledDevHmrClient.handleMissingFactory(id)
+          } else {
+            this.runner.rolldownDevRuntimeNeedsReset = true
+          }
         },
         onReloadNeeded: (reason) => {
           if (this.runner.rolldownDevRuntime !== this) return
-          this.runner._bundledDevHmrClient?.handleReloadNeeded(reason)
+          if (this.runner._bundledDevHmrClient) {
+            this.runner._bundledDevHmrClient.handleReloadNeeded(reason)
+          } else {
+            this.runner.rolldownDevRuntimeNeedsReset = true
+          }
         },
         onCaughtUp: () => {
           if (this.runner.rolldownDevRuntime !== this) return
