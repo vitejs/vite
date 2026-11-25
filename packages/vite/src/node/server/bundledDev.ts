@@ -432,13 +432,19 @@ export class BundledDev {
     return `${have}&g=${this.outputGeneration}`
   }
 
-  resetClient(oldClientId: string, newClientId: string): void {
+  /**
+   * A module runner replaced its runtime and fetches its entry again next.
+   * The output is built first when it is stale, as for a page load, so the
+   * runner does not start again from output whose generation is too old.
+   */
+  async resetClient(oldClientId: string, newClientId: string): Promise<void> {
     const client = this.clients.get(oldClientId)
     if (!client) {
       throw new Error(`bundled dev client ${oldClientId} is not registered`)
     }
     this.clients.replace(client, newClientId)
     this.reloadNeededClientIds.delete(oldClientId)
+    await this.devEngine.ensureLatestBuildOutput()
   }
 
   async close(): Promise<void> {

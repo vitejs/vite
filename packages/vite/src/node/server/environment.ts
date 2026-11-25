@@ -177,7 +177,7 @@ export class DevEnvironment extends BaseEnvironment {
         if (!this.bundledDev) {
           throw new Error('bundled dev is not enabled in this environment')
         }
-        this.bundledDev.resetClient(oldClientId, newClientId)
+        await this.bundledDev.resetClient(oldClientId, newClientId)
       },
     })
 

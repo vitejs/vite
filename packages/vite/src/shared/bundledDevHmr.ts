@@ -20,6 +20,7 @@ export interface RolldownRuntimeLike {
   loadExports(id: string): unknown
   appliedGen: number
   knownGen: number
+  pushedGen: number
   registerCount: number
   markStale(ids: string[], gen: number): void
   missedUpdate(): boolean
@@ -58,7 +59,11 @@ type RunnableUpdate = Extract<HmrUpdate, { type: 'update' }> & {
 
 export interface BundledDevHMRClientOptions {
   partialAccept: boolean
-  /** returning `'reload'` aborts the apply — the hook reloads the page itself */
+  /**
+   * Called before the apply of an update that is newer than the last build
+   * error (see `recordError`). Returning `'reload'` aborts the apply — the
+   * hook reloads the page itself.
+   */
   beforeApply: () => 'reload' | 'continue'
   /**
    * Only used for the plain `update` payloads this client inherits from
@@ -72,6 +77,8 @@ export class BundledDevHMRClient extends HMRClient {
   private applyQueue = Promise.resolve()
   private lastSeq = 0
   private reloadPending = false
+  /** the newest generation this client knew when the last build error came */
+  private errorGen = -1
 
   constructor(
     logger: HMRLogger,
@@ -96,10 +103,21 @@ export class BundledDevHMRClient extends HMRClient {
       this.runtime = runtime
       this.lastSeq = 0
       this.reloadPending = false
+      this.errorGen = -1
       this.currentFirstInvalidatedBy = undefined
       this.clear()
     })
     return this.applyQueue
+  }
+
+  /**
+   * Call when a build error is shown. An update pulls its code first, and the
+   * pull can wait behind the next build. When that build fails, its error
+   * arrives before the older update is applied, and that update must not
+   * clear the error.
+   */
+  recordError(): void {
+    this.errorGen = Math.max(this.runtime.knownGen, this.runtime.pushedGen)
   }
 
   isSelfAccepted(id: string): boolean {
@@ -353,10 +371,14 @@ export class BundledDevHMRClient extends HMRClient {
       }))
   }
 
-  invalidateLocally(id: string, message?: string): void {
+  invalidateLocally(
+    id: string,
+    firstInvalidatedBy: string,
+    message?: string,
+  ): void {
     this.logger.debug(`invalidate ${id}${message ? `: ${message}` : ''}`)
     this.applyQueue = this.applyQueue
-      .then(() => this.applyInvalidate(id))
+      .then(() => this.applyInvalidate(id, firstInvalidatedBy))
       .catch((err) => {
         this.warnFailedUpdate(err, id)
       })
@@ -394,9 +416,11 @@ export class BundledDevHMRClient extends HMRClient {
     if (!this.reloadPending) void this.runtime.refetchDropped()
   }
 
-  private async applyInvalidate(id: string): Promise<void> {
+  private async applyInvalidate(
+    id: string,
+    firstInvalidatedBy: string,
+  ): Promise<void> {
     if (this.reloadPending) return
-    const firstInvalidatedBy = this.currentFirstInvalidatedBy ?? id
     const importers = this.runtime
       .getImporters(id)
       .filter((p) => this.runtime.isExecuted(p))
@@ -441,7 +465,12 @@ export class BundledDevHMRClient extends HMRClient {
       if (notify) {
         await this.notifyListeners('vite:beforeUpdate', listenerPayload)
       }
-      if (this.options.beforeApply() === 'reload') return
+      if (
+        update.gen > this.errorGen &&
+        this.options.beforeApply() === 'reload'
+      ) {
+        return
+      }
       if (await this.applyUpdate(update, firstInvalidatedBy)) {
         if (notify) {
           await this.notifyListeners('vite:afterUpdate', listenerPayload)
@@ -508,11 +537,15 @@ export class BundledDevHMRClient extends HMRClient {
         this.requestFullReload(result.reason)
         return
       }
-      if (++catchUps === 2) {
+      // A pull that left before the push of this update can bring the push's
+      // own changes again. That adds nothing to the walk, so it is not counted.
+      const walked = new Set([...changedIds, ...caughtUpIds])
+      const added = result.changedIds.filter((id) => !walked.has(id))
+      if (added.length > 0 && ++catchUps === 2) {
         this.requestFullReload('the server kept reporting missed hmr updates')
         return
       }
-      caughtUpIds = [...new Set([...caughtUpIds, ...result.changedIds])]
+      caughtUpIds = [...caughtUpIds, ...added]
     }
   }
 
@@ -693,12 +726,19 @@ export class BundledDevHMRContext extends HMRContext {
   }
 
   override invalidate(message: string): void {
+    // Read now: the queued walk runs after the update whose accept callback
+    // called this, and that update clears `currentFirstInvalidatedBy`.
+    const firstInvalidatedBy =
+      this.bundledDevClient.currentFirstInvalidatedBy ?? this.owner
     this.bundledDevClient.notifyListeners('vite:invalidate', {
       path: this.owner,
       message,
-      firstInvalidatedBy:
-        this.bundledDevClient.currentFirstInvalidatedBy ?? this.owner,
+      firstInvalidatedBy,
     })
-    this.bundledDevClient.invalidateLocally(this.owner, message)
+    this.bundledDevClient.invalidateLocally(
+      this.owner,
+      firstInvalidatedBy,
+      message,
+    )
   }
 }
