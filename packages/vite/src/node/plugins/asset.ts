@@ -220,7 +220,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           ),
         ],
       },
-      handler(id) {
+      handler(id, _importer, { attributes }) {
+        if (attributes.type !== undefined) return
         if (!config.assetsInclude(cleanUrl(id)) && !urlRE.test(id)) {
           return
         }
@@ -247,7 +248,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           exclude: /^\0/,
         },
       },
-      async handler(id) {
+      async handler(id, { attributes }) {
+        if (attributes.type !== undefined) return
         // raw requests, read from disk
         if (rawRE.test(id)) {
           const file = checkPublicFile(id, config) || cleanUrl(id)

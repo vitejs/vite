@@ -1352,6 +1352,9 @@ importers:
       '@vitejs/test-dep-esbuild-plugin-transform':
         specifier: file:./dep-esbuild-plugin-transform
         version: file:playground/optimize-deps/dep-esbuild-plugin-transform
+      '@vitejs/test-dep-import-attributes':
+        specifier: file:./import-attributes
+        version: file:playground/optimize-deps/import-attributes
       '@vitejs/test-dep-incompatible':
         specifier: file:./dep-incompatible
         version: file:playground/optimize-deps/dep-incompatible
@@ -1596,6 +1599,8 @@ importers:
   playground/optimize-deps/dep-with-plus-subpath: {}
 
   playground/optimize-deps/dep-with-subpath-imports: {}
+
+  playground/optimize-deps/import-attributes: {}
 
   playground/optimize-deps/longfilename: {}
 
@@ -4682,6 +4687,9 @@ packages:
 
   '@vitejs/test-dep-esm-external@file:playground/optimize-deps/dep-esm-external':
     resolution: {directory: playground/optimize-deps/dep-esm-external, type: directory}
+
+  '@vitejs/test-dep-import-attributes@file:playground/optimize-deps/import-attributes':
+    resolution: {directory: playground/optimize-deps/import-attributes, type: directory}
 
   '@vitejs/test-dep-including-a@file:playground/preload/dep-including-a':
     resolution: {directory: playground/preload/dep-including-a, type: directory}
@@ -10189,6 +10197,8 @@ snapshots:
   '@vitejs/test-dep-esm-dummy-node-builtin@file:playground/optimize-deps/dep-esm-dummy-node-builtin': {}
 
   '@vitejs/test-dep-esm-external@file:playground/optimize-deps/dep-esm-external': {}
+
+  '@vitejs/test-dep-import-attributes@file:playground/optimize-deps/import-attributes': {}
 
   '@vitejs/test-dep-including-a@file:playground/preload/dep-including-a':
     dependencies:

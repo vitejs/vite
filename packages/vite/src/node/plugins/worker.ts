@@ -722,7 +722,8 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
 
     load: {
       filter: { id: workerOrSharedWorkerRE },
-      async handler(id) {
+      async handler(id, { attributes }) {
+        if (attributes.type !== undefined) return
         const workerMatch = workerOrSharedWorkerRE.exec(id)
         if (!workerMatch) return
 
@@ -847,7 +848,8 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
 
     transform: {
       filter: { id: workerFileRE },
-      handler(raw, id) {
+      handler(raw, id, { attributes }) {
+        if (attributes.type !== undefined) return
         const workerFileMatch = workerFileRE.exec(id)
         if (workerFileMatch) {
           // if import worker by worker constructor will have query.type

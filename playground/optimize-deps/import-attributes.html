@@ -1,0 +1,12 @@
+<pre id="bytes"></pre>
+<pre id="style"></pre>
+<pre id="script"></pre>
+<script type="module">
+  import { bytes, style, script } from '@vitejs/test-dep-import-attributes'
+
+  document.querySelector('#bytes').textContent = btoa(
+    String.fromCharCode(...bytes),
+  )
+  document.querySelector('#style').textContent = style
+  document.querySelector('#script').textContent = script
+</script>

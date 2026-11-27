@@ -401,7 +401,8 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
       filter: {
         id: CSS_LANGS_RE,
       },
-      handler(id) {
+      handler(id, { attributes }) {
+        if (attributes.type !== undefined) return
         if (urlRE.test(id)) {
           if (isModuleCSSRequest(id)) {
             throw new Error(
@@ -622,7 +623,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      async handler(css, id) {
+      async handler(css, id, { attributes }) {
+        if (attributes.type !== undefined) return
         css = stripBomTag(css)
 
         // cache css compile result to map
