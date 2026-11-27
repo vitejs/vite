@@ -50,13 +50,19 @@ export default defineConfig({
         },
       ],
     },
-    entries: ['index.html', 'unused-split-entry.js'],
+    entries: ['index.html', 'unused-split-entry.js', 'import-attributes.html'],
+  },
+
+  server: {
+    fs: { allow: ['import-attributes.html'] },
   },
 
   build: {
     // to make tests faster
     minify: false,
   },
+
+  experimental: { importAttributes: true },
 
   plugins: [
     testVue(),

@@ -3,6 +3,7 @@
 <p class="text"></p>
 <p class="json"></p>
 <p class="bytes"></p>
+<p class="css"></p>
 
 <script type="module">
   import {
@@ -10,6 +11,7 @@
     textValue,
     jsonValue,
     bytesValue,
+    cssText,
   } from '@vitejs/test-import-attribute-dep'
 
   document.querySelector('.module').textContent = moduleValue
@@ -17,4 +19,5 @@
   document.querySelector('.json').textContent = JSON.stringify(jsonValue)
   document.querySelector('.bytes').dataset.type = bytesValue.constructor.name
   document.querySelector('.bytes').textContent = bytesValue.join(',')
+  document.querySelector('.css').textContent = cssText.trim()
 </script>
