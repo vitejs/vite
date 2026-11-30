@@ -121,11 +121,11 @@ describe('build', () => {
           transform(_code, id, options) {
             if (id === '\0entry.js') {
               metaTypes.push([
-                typeof options?.magicString,
-                typeof options?.ast,
-                options?.ssr,
+                typeof options.magicString,
+                typeof options.ast,
+                options.ssr,
               ])
-              const magicString = options!.magicString!
+              const magicString = options.magicString!
               magicString.replaceAll(`'foo'`, `'bar'`)
               return { code: magicString }
             }
