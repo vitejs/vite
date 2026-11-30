@@ -107,7 +107,7 @@ async function createClientConfigValueReplacer(
   }
 
   let directTarget = wsConfig?.host || resolvedServerHostname
-  directTarget += `:${wsConfig?.port || resolvedServerPort}`
+  directTarget += `:${wsConfig?.port ?? resolvedServerPort}`
   directTarget += devBase
 
   let hmrBase = devBase
