@@ -711,6 +711,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           code = ''
         }
 
+        const { cssCodeSplit } = this.environment.config.build
         return {
           code,
           map: { mappings: '' },
@@ -718,6 +719,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           // it in renderChunk()
           moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
           moduleType: 'js',
+          ...(cssCodeSplit &&
+            !inlined &&
+            !transformOnlyRE.test(id) && {
+              declaredModuleSize:
+                Buffer.byteLength(code) + Buffer.byteLength(css),
+            }),
         }
       },
     },
@@ -3297,7 +3304,7 @@ function formatStylusSourceMap(
   if (!mapBefore) return undefined
   const map = { ...mapBefore }
 
-  const resolveFromRoot = (p: string | null) =>
+  const resolveFromRoot = (p: string | null | undefined) =>
     normalizePath(path.resolve(root, p!))
 
   if (map.file) {

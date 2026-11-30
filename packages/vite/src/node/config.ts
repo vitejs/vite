@@ -1395,14 +1395,14 @@ function resolveDepOptimizationOptions(
 
     // NOTE: the following options can be converted but probably not worth it
     // - sourceRoot
-    // - sourcesContent (`output.sourcemapExcludeSources` is not supported by rolldown)
+    // - sourcesContent
     // - drop
     // - dropLabels
     // - mangleProps, reserveProps, mangleQuoted, mangleCache
     // - minifyWhitespace, minifyIdentifiers, minifySyntax
     // - lineLimit
     // - charset
-    // - pure (`treeshake.manualPureFunctions` is not supported by rolldown)
+    // - pure
     // - alias (it probably does not work the same with `resolve.alias`)
     // - inject
     // - banner, footer
