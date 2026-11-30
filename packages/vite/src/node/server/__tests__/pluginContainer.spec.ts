@@ -410,16 +410,16 @@ describe('plugin container', () => {
               if (id === 'probe') {
                 const resolve = (target: string) =>
                   this.resolve(target, importer)
-                expect(await resolve('virtual:string')).toMatchObject({
+                expect(await resolve('virtual:string')).toStrictEqual({
                   id: '\0virtual:string',
                   external: false,
                 })
-                expect(await resolve('virtual:object')).toMatchObject({
+                expect(await resolve('virtual:object')).toStrictEqual({
                   id: '\0virtual:object',
                   external: false,
                   meta: { source: 'plugin' },
                 })
-                expect(await resolve('virtual:external')).toMatchObject({
+                expect(await resolve('virtual:external')).toStrictEqual({
                   id: 'external-module',
                   external: true,
                 })
@@ -442,12 +442,8 @@ describe('plugin container', () => {
         ],
       })
 
-      try {
-        await environment.pluginContainer.resolveId('probe')
-        expect.assertions(4)
-      } finally {
-        await environment.pluginContainer.close()
-      }
+      await environment.pluginContainer.resolveId('probe')
+      expect.assertions(4)
     })
 
     describe('skipSelf', () => {
