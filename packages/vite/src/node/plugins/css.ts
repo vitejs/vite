@@ -3305,7 +3305,7 @@ function formatStylusSourceMap(
   if (!mapBefore) return undefined
   const map = { ...mapBefore }
 
-  const resolveFromRoot = (p: string | null) =>
+  const resolveFromRoot = (p: string | null | undefined) =>
     normalizePath(path.resolve(root, p!))
 
   if (map.file) {
