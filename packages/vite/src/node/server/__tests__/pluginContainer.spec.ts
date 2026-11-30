@@ -47,7 +47,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin],
       })
 
@@ -89,7 +89,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin1, plugin2],
       })
 
@@ -135,7 +135,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin1, plugin2],
       })
 
@@ -154,7 +154,7 @@ describe('plugin container', () => {
           this.debug('test')
         },
       }
-      await getDevEnvironment({
+      await using _ = await getDevEnvironment({
         plugins: [plugin],
       })
     })
@@ -172,7 +172,7 @@ describe('plugin container', () => {
             this[logFunction]('test')
           },
         }
-        await getDevEnvironment({
+        await using _ = await getDevEnvironment({
           plugins: [plugin],
           customLogger: logger,
         })
@@ -203,7 +203,7 @@ describe('plugin container', () => {
     ]) {
       it(`includes addedImports only when requested (${JSON.stringify(result)})`, async () => {
         const watchedFile = '/watched.js'
-        const { pluginContainer } = await getDevEnvironment({
+        await using environment = await getDevEnvironment({
           plugins: [
             {
               name: 'watch-on-load',
@@ -215,9 +215,13 @@ describe('plugin container', () => {
           ],
         })
 
-        expect(await pluginContainer.load('/x.js')).toStrictEqual(result)
+        expect(await environment.pluginContainer.load('/x.js')).toStrictEqual(
+          result,
+        )
         expect(
-          await pluginContainer.load('/x.js', { withMetadata: true }),
+          await environment.pluginContainer.load('/x.js', {
+            withMetadata: true,
+          }),
         ).toStrictEqual({ ...source, addedImports: new Set([watchedFile]) })
       })
     }
@@ -245,7 +249,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin],
       })
       await environment.moduleGraph.ensureEntryFromUrl(entryUrl, false)
@@ -280,7 +284,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin],
       })
       await environment.moduleGraph.ensureEntryFromUrl(entryUrl, false)
@@ -299,7 +303,7 @@ describe('plugin container', () => {
           this.debug({ message: 'test', pos: 12 })
         },
       }
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin],
       })
       await environment.pluginContainer.load('foo')
@@ -318,7 +322,7 @@ describe('plugin container', () => {
             this[logFunction]({ message: 'test', pos: 12 })
           },
         }
-        const environment = await getDevEnvironment({
+        await using environment = await getDevEnvironment({
           plugins: [plugin],
           customLogger: logger,
         })
@@ -338,7 +342,7 @@ describe('plugin container', () => {
           this.error({ message: 'test', pos: 12 })
         },
       }
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [plugin],
       })
       await expect(() => environment.pluginContainer.load('foo')).rejects
@@ -373,7 +377,7 @@ describe('plugin container', () => {
         },
       }
 
-      const environment = await getDevEnvironment({ plugins: [plugin] })
+      await using environment = await getDevEnvironment({ plugins: [plugin] })
       await environment.moduleGraph.ensureEntryFromUrl(entryUrl, false)
       const result = await environment.pluginContainer.transform(
         originalCode,
@@ -402,7 +406,7 @@ describe('plugin container', () => {
 
   describe('resolveId', () => {
     it('defaults external to false for results from this.resolve()', async () => {
-      const environment = await getDevEnvironment({
+      await using environment = await getDevEnvironment({
         plugins: [
           {
             name: 'resolve-probe',
@@ -461,7 +465,7 @@ describe('plugin container', () => {
           },
         }
 
-        const environment = await getDevEnvironment({ plugins: [plugin] })
+        await using environment = await getDevEnvironment({ plugins: [plugin] })
         await environment.pluginContainer.resolveId('/x.js')
         expect(calledCount).toBe(1)
       })
@@ -486,7 +490,7 @@ describe('plugin container', () => {
           },
         }
 
-        const environment = await getDevEnvironment({ plugins: [p1, p2] })
+        await using environment = await getDevEnvironment({ plugins: [p1, p2] })
         const result = await environment.pluginContainer.resolveId('foo')
         expect(result).toStrictEqual({ id: 'success', external: false })
       })
@@ -510,7 +514,7 @@ describe('plugin container', () => {
             })
           },
         }
-        const environment = await getDevEnvironment({ plugins: [p1, p2] })
+        await using environment = await getDevEnvironment({ plugins: [p1, p2] })
         const result = await environment.pluginContainer.resolveId('foo')
         expect(result).toStrictEqual({ id: 'success', external: false })
       })
@@ -543,7 +547,9 @@ describe('plugin container', () => {
             return 'failure2'
           },
         }
-        const environment = await getDevEnvironment({ plugins: [p1, p2, p3] })
+        await using environment = await getDevEnvironment({
+          plugins: [p1, p2, p3],
+        })
         const result = await environment.pluginContainer.resolveId('foo')
         expect(result).toStrictEqual({ id: 'success', external: false })
       })
@@ -556,7 +562,7 @@ describe('plugin container', () => {
         const finish = promiseWithResolvers<void>()
         const error = new Error('closeBundle failed')
         const closeBundle = vi.fn(() => finish.promise)
-        const environment = await getDevEnvironment({
+        await using environment = await getDevEnvironment({
           plugins: [
             {
               name: 'delayed-close-bundle',
@@ -648,7 +654,7 @@ describe('plugin container', () => {
 
 async function getDevEnvironment(
   inlineConfig?: UserConfig,
-): Promise<DevEnvironment> {
+): Promise<DevEnvironmentWithClose> {
   const config = await resolveConfig(
     { configFile: false, ...inlineConfig },
     'serve',
@@ -657,8 +663,16 @@ async function getDevEnvironment(
   // @ts-expect-error This plugin requires a ViteDevServer instance.
   config.plugins = config.plugins.filter((p) => !p.name.includes('pre-alias'))
 
-  const environment = new DevEnvironment('client', config, { hot: true })
+  const environment = new DevEnvironmentWithClose('client', config, {
+    hot: true,
+  })
   await environment.init()
 
   return environment
+}
+
+class DevEnvironmentWithClose extends DevEnvironment {
+  async [Symbol.asyncDispose]() {
+    await this.close()
+  }
 }
