@@ -12,6 +12,17 @@ import {
 } from '../build'
 import { getConfigCacheKey, hashForCacheKey } from '../rolldownCache'
 
+/**
+ * Writes with an old `mtime`. Rolldown saves no result for a module when a
+ * file of the module has an `mtime` near the start of the scan, because the
+ * file may have changed during the build.
+ */
+const writeOld = (file: string, content: string | Buffer) => {
+  fs.writeFileSync(file, content)
+  const old = new Date(Date.now() - 10_000)
+  fs.utimesSync(file, old, old)
+}
+
 const createProject = (files: Record<string, string | Buffer>) => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'vite-rolldown-cache-'))
   onTestFinished(() => {
@@ -19,7 +30,7 @@ const createProject = (files: Record<string, string | Buffer>) => {
   })
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
-    fs.writeFileSync(path.join(root, file), content)
+    writeOld(path.join(root, file), content)
   }
   return normalizePath(fs.realpathSync(root))
 }
@@ -665,7 +676,7 @@ describe('experimental.cache for CSS modules', () => {
     expect(second.transformed).toStrictEqual([])
     expect(second.files).toStrictEqual(withoutCache.files)
 
-    fs.writeFileSync(`${root}/a.css`, '.a { margin: 2px }')
+    writeOld(`${root}/a.css`, '.a { margin: 2px }')
     const third = await buildProject(root)
     expect(third.transformed).toStrictEqual(['a.css'])
     expect(third.css).toContain('2px')
@@ -698,7 +709,7 @@ describe('experimental.cache for CSS modules', () => {
     expect(second.files).toStrictEqual(withoutCache.files)
 
     // The data URL holds the content of the file.
-    fs.writeFileSync(`${root}/small.png`, Buffer.alloc(10, 2))
+    writeOld(`${root}/small.png`, Buffer.alloc(10, 2))
     const third = await buildProject(root)
     expect(third.transformed).toStrictEqual(['a.css', 'c.css'])
     expect(third.files).toStrictEqual((await buildProject(root, false)).files)
@@ -832,7 +843,7 @@ describe('experimental.cache for CSS modules', () => {
     expect(second.transformed).toStrictEqual([])
     expect(second.files).toStrictEqual(first.files)
 
-    fs.writeFileSync(`${root}/postcss.config.mjs`, postcssConfig('3px'))
+    writeOld(`${root}/postcss.config.mjs`, postcssConfig('3px'))
     const third = await buildProject(root)
     expect(third.transformed).toStrictEqual(['a.css'])
     expect(third.css).toContain('3px')
@@ -865,7 +876,7 @@ describe('experimental.cache for CSS modules', () => {
       expect(second.transformed).toStrictEqual([])
       expect(second.files).toStrictEqual(first.files)
 
-      fs.writeFileSync(`${root}/base.module.css`, '.base { margin: 2px }')
+      writeOld(`${root}/base.module.css`, '.base { margin: 2px }')
       const third = await buildProject(root, true, config)
       expect(third.transformed).toStrictEqual(['a.module.css'])
       expect(third.css).toContain('margin:2px')
