@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { init, parse } from 'es-module-lexer'
 import MagicString from 'magic-string'
@@ -77,12 +77,14 @@ const sharedNodeOptions = defineConfig({
   },
 })
 
+const nodeSourceDir = path.resolve(dirname, 'src/node')
+
 const nodeConfig = defineConfig({
   ...sharedNodeOptions,
   input: {
-    index: path.resolve(dirname, 'src/node/index.ts'),
-    cli: path.resolve(dirname, 'src/node/cli.ts'),
-    internal: path.resolve(dirname, 'src/node/internalIndex.ts'),
+    index: path.join(nodeSourceDir, 'index.ts'),
+    cli: path.join(nodeSourceDir, 'cli.ts'),
+    internal: path.join(nodeSourceDir, 'internalIndex.ts'),
   },
   external: [
     /^vite\//,
@@ -91,8 +93,6 @@ const nodeConfig = defineConfig({
     /^tsx\//,
     /^@vitejs\/devtools\//,
     /^#/,
-    'sugarss', // postcss-import -> sugarss
-    'supports-color',
     'utf-8-validate', // ws
     'bufferutil', // ws
     ...Object.keys(pkg.dependencies),
@@ -132,10 +132,12 @@ const nodeConfig = defineConfig({
       ],
     }),
     buildTimeImportMetaUrlPlugin(),
+    copyEsModuleLexerPlugin(),
     licensePlugin(
       path.resolve(dirname, 'LICENSE.md'),
       'Vite core license',
       'Vite',
+      { additionalDeps: [import.meta.resolve('es-module-lexer')] },
     ),
     writeTypesPlugin(),
     enableSourceMapsInWatchModePlugin(),
@@ -148,12 +150,7 @@ const moduleRunnerConfig = defineConfig({
   input: {
     'module-runner': path.resolve(dirname, 'src/module-runner/index.ts'),
   },
-  external: [
-    'fsevents',
-    'lightningcss',
-    /^rolldown\//,
-    ...Object.keys(pkg.dependencies),
-  ],
+  external: [/^rolldown\//, ...Object.keys(pkg.dependencies)],
   plugins: [bundleSizeLimit(72), enableSourceMapsInWatchModePlugin()],
   output: {
     ...(sharedNodeOptions.output as OutputOptions),
@@ -174,6 +171,40 @@ export default defineConfig([
 ])
 
 // #region Plugins
+
+/** Bundling reformats the pre-minified lexer files and increases their size. */
+function copyEsModuleLexerPlugin(): Plugin {
+  const files: Record<string, string> = {
+    'es-module-lexer': 'node/chunks/lexer.js',
+    'es-module-lexer/js': 'node/chunks/lexer.asm.js',
+  }
+  return {
+    name: 'copy-es-module-lexer',
+    resolveId: {
+      filter: { id: /^es-module-lexer(?:\/js)?$/ },
+      handler(specifier) {
+        if (this.meta.watchMode) return
+        // Rolldown rebases relative externals from the common source entry directory.
+        return {
+          id: path.join(nodeSourceDir, files[specifier]),
+          external: 'relative',
+        }
+      },
+    },
+    buildStart() {
+      if (this.meta.watchMode) return
+
+      for (const [specifier, fileName] of Object.entries(files)) {
+        this.emitFile({
+          type: 'prebuilt-chunk',
+          fileName,
+          code: readFileSync(new URL(import.meta.resolve(specifier)), 'utf8'),
+          exports: ['init', 'parse'],
+        })
+      }
+    },
+  }
+}
 
 function enableSourceMapsInWatchModePlugin(): Plugin {
   return {

@@ -1,7 +1,6 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { init, parse as parseImports } from 'es-module-lexer'
 import getEtag from 'etag'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
@@ -12,6 +11,7 @@ import type {
   SourceMap,
 } from 'rolldown'
 import { cleanUrl, slash, unwrapId } from '../../shared/utils'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { checkPublicFile } from '../publicDir'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
 import { ssrTransform } from '../ssr/ssrTransform'
@@ -19,7 +19,6 @@ import {
   createDebugger,
   ensureWatchedFile,
   injectQuery,
-  isObject,
   monotonicDateNow,
   prettifyUrl,
   removeImportQuery,
@@ -266,9 +265,9 @@ async function loadAndTransform(
 
   // load
   const loadStart = debugLoad ? performance.now() : 0
-  const loadResult = await pluginContainer.load(id)
+  const loadResult = await pluginContainer.load(id, { withMetadata: true })
 
-  if (loadResult == null) {
+  if (loadResult.code == null) {
     const file = cleanUrl(id)
 
     // try fallback loading it from fs as string
@@ -308,13 +307,9 @@ async function loadAndTransform(
     }
   } else {
     debugLoad?.(`${timeFrom(loadStart)} [plugin] ${prettyUrl}`)
-    if (isObject(loadResult)) {
-      code = loadResult.code
-      map = loadResult.map
-      moduleType = loadResult.moduleType
-    } else {
-      code = loadResult
-    }
+    code = loadResult.code
+    map = loadResult.map
+    moduleType = loadResult.moduleType
   }
   if (code == null) {
     const isPublicFile = checkPublicFile(url, environment.getTopLevelConfig())
@@ -349,6 +344,7 @@ async function loadAndTransform(
 
   // ensure module in graph after successful load
   mod ??= await moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
+  pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
 
   // transform
   const transformStart = debugTransform ? performance.now() : 0
@@ -473,10 +469,10 @@ async function handleModuleSoftInvalidation(
   }
   // We need to transform each imports with new timestamps if available
   else {
-    await init()
+    await initEsModuleLexer()
     const source = transformResult.code
     const s = new MagicString(source)
-    const [imports] = parseImports(source, mod.id || undefined)
+    const [imports] = parseWithEsModuleLexer(source, mod.id || undefined)
 
     for (const imp of imports) {
       let rawUrl = source.slice(imp.start, imp.end)
