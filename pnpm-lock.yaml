@@ -428,8 +428,8 @@ importers:
         specifier: ^0.3.31
         version: 0.3.31
       '@polka/compression':
-        specifier: ^1.0.0-next.25
-        version: 1.0.0-next.25
+        specifier: ^1.0.0-next.28
+        version: 1.0.0-next.28
       '@rollup/plugin-alias':
         specifier: ^6.0.1
         version: 6.0.1(rollup@4.64.9)
@@ -3867,8 +3867,8 @@ packages:
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
 
-  '@polka/compression@1.0.0-next.25':
-    resolution: {integrity: sha512-UlVkoSGRig87riHSn8QOxd2DzGhadRpNSj5Ukqj+Bt7WTE4Es+sE3ju3OYbe8SiV2OwA+8tDcSuHWUh5S3jCBQ==}
+  '@polka/compression@1.0.0-next.28':
+    resolution: {integrity: sha512-aDmrBhgHJtxE+jy145WfhW9WmTAFmES/dNnn1LAs8UnnkFgBUj4T8I4ScQ9+rOkpDZStvnVP5iqhN3tvt7O1NA==}
     engines: {node: '>=6'}
 
   '@polka/url@1.0.0-next.29':
@@ -9678,7 +9678,7 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
-  '@polka/compression@1.0.0-next.25': {}
+  '@polka/compression@1.0.0-next.28': {}
 
   '@polka/url@1.0.0-next.29': {}
 
