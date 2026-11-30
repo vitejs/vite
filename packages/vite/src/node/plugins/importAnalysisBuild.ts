@@ -920,8 +920,6 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
       return nativeBuildImportAnalysisPlugin({
         preloadCode,
         insertPreload: getInsertPreload(environment),
-        // this field looks redundant, put a dummy value for now
-        optimizeModulePreloadRelativePaths: false,
         renderBuiltUrl: !!renderBuiltUrl,
         isRelativeBase,
       })

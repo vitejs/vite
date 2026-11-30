@@ -407,6 +407,8 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       const normalizedOptions = {
         kind: options?.kind,
         attributes: options?.attributes ?? {},
+        importerRawId: importer,
+        importerAttributes: {},
         custom: options?.custom,
         isEntry: !!options?.isEntry,
         ssr,
@@ -490,7 +492,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   ): Promise<LoadResultWithMetadata | LoadResult | null> {
     let ssr = this.environment.config.consumer === 'server'
     const topLevelConfig = this.environment.getTopLevelConfig()
-    const options = { ssr }
+    const options = { ssr, rawId: id, attributes: {} }
     const ctx = new LoadPluginContext(this)
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
@@ -557,9 +559,13 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   }> {
     let ssr = this.environment.config.consumer === 'server'
     const topLevelConfig = this.environment.getTopLevelConfig()
-    const optionsWithSSR = options
-      ? { ...options, ssr, moduleType: options.moduleType ?? 'js' }
-      : { ssr, moduleType: 'js' }
+    const optionsWithSSR = {
+      ...options,
+      moduleType: options?.moduleType ?? 'js',
+      rawId: id,
+      attributes: {},
+      ssr,
+    }
     const inMap = options?.inMap
 
     const ctx = new TransformPluginContext(this, id, code, inMap as SourceMap)
@@ -845,6 +851,7 @@ class PluginContext
       scan: this._scan,
     })
     if (typeof out === 'string') out = { id: out }
+    if (out) out.external ??= false
     return out as ResolvedId | null
   }
 
