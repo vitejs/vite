@@ -623,7 +623,7 @@ describe('build', () => {
       expect(sharedAssets[0].source).not.toContain('.local-')
     })
 
-    test('places the shared stylesheet module in both entry chunks when emitAssets is false', async () => {
+    test('keeps the shared stylesheet module out of entry chunks when emitAssets is false', async () => {
       const { output } = await buildProject(false)
       expect(
         output.filter(
@@ -632,7 +632,7 @@ describe('build', () => {
             item.isEntry &&
             item.moduleIds.some((id) => basename(id) === 'shared.css'),
         ),
-      ).toHaveLength(2)
+      ).toHaveLength(0)
     })
   })
 

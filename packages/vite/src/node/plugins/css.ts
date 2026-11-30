@@ -711,7 +711,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           code = ''
         }
 
-        const { cssCodeSplit, emitAssets } = this.environment.config.build
+        const { cssCodeSplit } = this.environment.config.build
         return {
           code,
           map: { mappings: '' },
@@ -720,7 +720,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
           moduleType: 'js',
           ...(cssCodeSplit &&
-            emitAssets &&
             !inlined &&
             !transformOnlyRE.test(id) && {
               declaredModuleSize:
