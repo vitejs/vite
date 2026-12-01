@@ -124,6 +124,7 @@ function collectPreloadDependencies(
     if (!dependency || visited.has(dependency.fileName)) return
     visited.add(dependency.fileName)
     const { js, imports = [], css = [] } = dependency
+    // The importer's static dependencies are loaded before it can call import().
     if (js !== undefined && !staticImports?.has(dependency.fileName)) {
       dependencies.push(js)
     }
@@ -654,9 +655,6 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
       }
       const buildSourcemap = this.environment.config.build.sourcemap
       const { modulePreload } = this.environment.config.build
-      const resolveDependencies = modulePreload
-        ? modulePreload.resolveDependencies
-        : undefined
 
       let importMapMapping: Record<string, string> | undefined
       let importMapReverseMapping: Record<string, string> | undefined
@@ -815,6 +813,9 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                       : [...deps]
                     : []
 
+                const resolveDependencies = modulePreload
+                  ? modulePreload.resolveDependencies
+                  : undefined
                 if (resolveDependencies && normalizedFile) {
                   // We can't let the user remove css deps as these aren't really preloads, they are just using
                   // the same mechanism as module preloads for this chunk
