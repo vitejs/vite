@@ -2,20 +2,26 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import type { RollupError } from 'rolldown'
 import { parseAstAsync } from 'rolldown/parseAst'
-import { stripLiteral } from 'strip-literal'
 import type { ESTree } from 'rolldown/utils'
+import { stripLiteral } from 'strip-literal'
+import { cleanUrl, slash, splitFileAndPostfix } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
-import type { Plugin } from '../plugin'
-import { evalValue, injectQuery, transformStableResult } from '../utils'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
-import { cleanUrl, slash } from '../../shared/utils'
-import type { WorkerType } from './worker'
-import { WORKER_FILE_ID, workerFileToUrl } from './worker'
-import { fileToUrl, toOutputFilePathInJSForBundledDev } from './asset'
+import type { Plugin } from '../plugin'
+import { evalValue, transformStableResult } from '../utils'
+import { toOutputFilePathInJSForBundledDev } from './asset'
+import { hasViteIgnoreRE } from './importAnalysis'
 import type { InternalResolveOptions } from './resolve'
 import { tryFsResolve } from './resolve'
-import { hasViteIgnoreRE } from './importAnalysis'
+import type { WorkerType } from './worker'
+import {
+  emitWorkerAssetsForBundledDev,
+  recordWorkerReference,
+  generateWorkerEntryUrlExpr,
+  workerFileToDevUrl,
+  workerFileToUrl,
+} from './worker'
 
 interface WorkerOptions {
   type?: WorkerType
@@ -229,21 +235,35 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           s ||= new MagicString(code)
           const workerType = await getWorkerType(code, cleanString, endIndex)
           const url = rawUrl.slice(1, -1)
+          const { file: urlWithoutPostfix, postfix } = splitFileAndPostfix(url)
+          const queryPostfix = postfix[0] === '?' ? postfix : ''
           let file: string | undefined
-          if (url[0] === '.') {
-            file = path.resolve(path.dirname(id), url)
+          if (urlWithoutPostfix[0] === '.') {
+            file = path.resolve(path.dirname(id), urlWithoutPostfix)
             file = slash(tryFsResolve(file, fsResolveOptions) ?? file)
+            if (this.environment.mode === 'dev') {
+              this.environment.safeModulePaths.add(file)
+            }
           } else {
             workerResolver ??= createBackCompatIdResolver(config, {
               extensions: [],
               tryIndex: false,
               preferRelative: true,
             })
-            file = await workerResolver(this.environment, url, id)
-            file ??=
-              url[0] === '/'
-                ? slash(path.join(config.publicDir, url))
-                : slash(path.resolve(path.dirname(id), url))
+            file = await workerResolver(this.environment, urlWithoutPostfix, id)
+            if (file !== undefined) {
+              if (this.environment.mode === 'dev') {
+                this.environment.safeModulePaths.addId(file)
+              }
+            } else {
+              file =
+                urlWithoutPostfix[0] === '/'
+                  ? slash(path.join(config.publicDir, urlWithoutPostfix))
+                  : slash(path.resolve(path.dirname(id), urlWithoutPostfix))
+              if (this.environment.mode === 'dev') {
+                this.environment.safeModulePaths.add(file)
+              }
+            }
           }
 
           if (
@@ -253,38 +273,49 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           ) {
             s.update(expStart, expEnd, 'self.location.href')
           } else {
-            let builtUrl: string
+            let builtUrlExpr: string
             if (isBundled) {
+              recordWorkerReference(
+                config,
+                config.bundleChain.at(-1),
+                cleanUrl(file),
+                id,
+              )
               const result = await workerFileToUrl(config, file)
               if (this.environment.config.command === 'serve') {
-                builtUrl = toOutputFilePathInJSForBundledDev(
-                  this.environment,
-                  result.entryFilename,
+                emitWorkerAssetsForBundledDev(this, config)
+                builtUrlExpr = JSON.stringify(
+                  toOutputFilePathInJSForBundledDev(
+                    this.environment,
+                    result.entryFilename,
+                  ),
                 )
               } else {
-                builtUrl = result.entryUrlPlaceholder
+                builtUrlExpr = generateWorkerEntryUrlExpr(this, config, result)
               }
               for (const file of result.watchedFiles) {
                 this.addWatchFile(file)
               }
             } else {
-              builtUrl = await fileToUrl(this, cleanUrl(file))
-              builtUrl = injectQuery(
-                builtUrl,
-                `${WORKER_FILE_ID}&type=${workerType}`,
+              const url = await workerFileToDevUrl(
+                this,
+                cleanUrl(file),
+                queryPostfix,
+                workerType,
               )
+              builtUrlExpr = JSON.stringify(url)
             }
             s.update(
               expStart,
               expEnd,
               // NOTE: add `'' +` to opt-out rolldown's transform: https://github.com/rolldown/rolldown/issues/2745
-              `new URL(/* @vite-ignore */ ${JSON.stringify(builtUrl)}, '' + import.meta.url)`,
+              `new URL(/* @vite-ignore */ ${builtUrlExpr}, '' + import.meta.url)`,
             )
           }
         }
 
         if (s) {
-          return transformStableResult(s, id, config)
+          return transformStableResult(s, id, this.environment.config)
         }
 
         return null

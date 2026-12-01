@@ -8,12 +8,13 @@
     "build:worker": "vite build --ssr src/entry-worker.jsx --outDir dist/worker"
   },
   "dependencies": {
-    "react": "^19.2.8",
+    "react": "^19.3.1",
     "@vitejs/test-browser-exports": "file:./browser-exports",
+    "@vitejs/test-cjs-node-builtin": "file:./cjs-node-builtin",
     "@vitejs/test-worker-exports": "file:./worker-exports"
   },
   "devDependencies": {
-    "miniflare": "^4.20260722.0",
+    "miniflare": "^5.20261119.0-beta",
     "@vitejs/test-resolve-linked": "workspace:*"
   }
 }

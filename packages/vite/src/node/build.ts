@@ -24,17 +24,13 @@ import type {
   WatcherOptions,
 } from 'rolldown'
 import { viteLoadFallbackPlugin as nativeLoadFallbackPlugin } from 'rolldown/experimental'
-import { esmExternalRequirePlugin } from 'rolldown/plugins'
-import type { EsbuildTarget } from '#types/internal/esbuildOptions'
 import type { RollupCommonJSOptions } from '#dep-types/commonjs'
 import type { RollupDynamicImportVarsOptions } from '#dep-types/dynamicImportVars'
+import type { EsbuildTarget } from '#types/internal/esbuildOptions'
 import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
-import {
-  DEFAULT_ASSETS_INLINE_LIMIT,
-  ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
-  ROLLUP_HOOKS,
-  VERSION,
-} from './constants'
+import { joinUrlSegments } from '../shared/utils'
+import type { PartialEnvironment } from './baseEnvironment'
+import { BaseEnvironment } from './baseEnvironment'
 import type {
   EnvironmentOptions,
   InlineConfig,
@@ -43,58 +39,62 @@ import type {
   KnownEnvironmentNames,
 } from './config'
 import { resolveConfig } from './config'
-import type { PartialEnvironment } from './baseEnvironment'
-import { buildReporterPlugin } from './plugins/reporter'
+import {
+  DEFAULT_ASSETS_INLINE_LIMIT,
+  ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
+  ROLLUP_HOOKS,
+  VERSION,
+  CSS_LANGS_RE,
+} from './constants'
+import {
+  isFutureDeprecationEnabled,
+  warnFutureDeprecation,
+} from './deprecations'
+import type { Environment } from './environment'
+import { type Logger } from './logger'
+import { findNearestMainPackageData, findNearestPackageData } from './packages'
+import type { PackageCache } from './packages'
+import { perEnvironmentPlugin } from './plugin'
+import type { MinimalPluginContextWithoutEnvironment, Plugin } from './plugin'
+import { getHookHandler, getPluginHookHandler } from './plugins'
 import { buildEsbuildPlugin } from './plugins/esbuild'
+import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
+import { type LicenseOptions, licensePlugin } from './plugins/license'
+import { type Manifest, manifestPlugin } from './plugins/manifest'
+import { prepareOutDirPlugin } from './plugins/prepareOutDir'
+import { buildReporterPlugin } from './plugins/reporter'
 import { type TerserOptions, terserPlugin } from './plugins/terser'
+import { webWorkerPostPlugin } from './plugins/worker'
+import {
+  BasicMinimalPluginContext,
+  basePluginContextMeta,
+} from './server/pluginContainer'
+import { ssrManifestPlugin } from './ssr/ssrManifestPlugin'
+import type { RollupPluginHooks } from './typeUtils'
 import {
   arraify,
   asyncFlatten,
   createDebugger,
   displayTime,
   getPkgName,
-  joinUrlSegments,
   mergeConfig,
   mergeWithDefaults,
   partialEncodeURIPath,
   setupRollupOptionCompat,
   unique,
 } from './utils'
-import { perEnvironmentPlugin } from './plugin'
-import { manifestPlugin } from './plugins/manifest'
-import { type Logger } from './logger'
-import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
-import { ssrManifestPlugin } from './ssr/ssrManifestPlugin'
-import { findNearestMainPackageData, findNearestPackageData } from './packages'
-import type { PackageCache } from './packages'
 import {
   convertToWatcherOptions,
   getResolvedOutDirs,
   resolveChokidarOptions,
   resolveEmptyOutDir,
 } from './watch'
-import { webWorkerPostPlugin } from './plugins/worker'
-import { getHookHandler } from './plugins'
-import { BaseEnvironment } from './baseEnvironment'
-import type { MinimalPluginContextWithoutEnvironment, Plugin } from './plugin'
-import type { RollupPluginHooks } from './typeUtils'
-import { type LicenseOptions, licensePlugin } from './plugins/license'
-import {
-  BasicMinimalPluginContext,
-  basePluginContextMeta,
-} from './server/pluginContainer'
-import {
-  isFutureDeprecationEnabled,
-  warnFutureDeprecation,
-} from './deprecations'
-import { prepareOutDirPlugin } from './plugins/prepareOutDir'
-import type { Environment } from './environment'
 
 export interface BuildEnvironmentOptions {
   /**
-   * Compatibility transform target. The transform is performed with esbuild
-   * and the lowest supported target is es2015. Note this only handles
-   * syntax transformation and does not cover polyfills
+   * Compatibility transform target. The transform is performed with Oxc
+   * Transformer and the lowest supported target is es2015. Note this only
+   * handles syntax transformation and does not cover polyfills
    *
    * Default: 'baseline-widely-available' - transpile targeting browsers that
    * are included in the Baseline Widely Available on 2026-01-01.
@@ -103,8 +103,8 @@ export interface BuildEnvironmentOptions {
    * Another special value is 'esnext' - which only performs minimal transpiling
    * (for minification compat).
    *
-   * For custom targets, see https://esbuild.github.io/api/#target and
-   * https://esbuild.github.io/content-types/#javascript for more details.
+   * For custom targets, see the Oxc Transformer docs for more details:
+   * https://oxc.rs/docs/guide/usage/transformer/lowering#target
    * @default 'baseline-widely-available'
    */
   target?: 'baseline-widely-available' | EsbuildTarget | false
@@ -153,11 +153,14 @@ export interface BuildEnvironmentOptions {
   cssCodeSplit?: boolean
   /**
    * An optional separate target for CSS minification.
-   * As esbuild only supports configuring targets to mainstream
-   * browsers, users may need this option when they are targeting
+   * As targets can only be configured for mainstream browsers,
+   * users may need this option when they are targeting
    * a niche browser that comes with most modern JavaScript features
    * but has poor CSS support, e.g. Android WeChat WebView, which
    * doesn't support the #RGBA syntax.
+   * When `build.cssMinify` is `lightningcss` (the default), this
+   * option takes precedence over `css.lightningcss.targets` for the
+   * minification step.
    * @default target
    */
   cssTarget?: EsbuildTarget | false
@@ -178,7 +181,7 @@ export interface BuildEnvironmentOptions {
   /**
    * Set to `false` to disable minification, or specify the minifier to use.
    * Available options are 'oxc' or 'terser' or 'esbuild'.
-   * @default 'oxc'
+   * @default 'oxc' for client build, false for SSR build
    */
   minify?: boolean | 'oxc' | 'terser' | 'esbuild'
   /**
@@ -463,7 +466,10 @@ export function resolveBuildEnvironmentOptions(
     } satisfies BuildEnvironmentOptions,
     raw,
   )
-  setupRollupOptionCompat(merged, 'build')
+  setupRollupOptionCompat(merged)
+  if (isBundledDev) {
+    merged.chunkImportMap = false
+  }
   merged.rolldownOptions = {
     platform:
       consumer === 'client' || isSsrTargetWebworkerEnvironment
@@ -472,7 +478,8 @@ export function resolveBuildEnvironmentOptions(
     ...merged.rolldownOptions,
   }
   if (merged.lib && merged.lib.entry == null && input != null) {
-    merged.lib.entry = input
+    // avoid mutating the user-provided lib options object
+    merged.lib = { ...merged.lib, entry: input }
   }
 
   // handle special build targets
@@ -515,7 +522,7 @@ export function resolveBuildEnvironmentOptions(
   }
   // The object spread above evaluates the `rollupOptions` getter set up on
   // `merged` and copies it as a plain data property.
-  setupRollupOptionCompat(resolved, 'build')
+  setupRollupOptionCompat(resolved)
 
   return resolved
 }
@@ -622,9 +629,7 @@ export function resolveRolldownOptions(
     : typeof options.ssr === 'string'
       ? resolve(options.ssr)
       : options.rolldownOptions.input ||
-        (topLevelInput != null
-          ? topLevelInput // top-level `input` is already resolved in resolveConfig
-          : resolve('index.html'))
+        (topLevelInput ?? resolve('index.html'))
 
   if (ssr && typeof input === 'string' && input.endsWith('.html')) {
     throw new Error(
@@ -639,7 +644,7 @@ export function resolveRolldownOptions(
         : Array.isArray(input)
           ? input
           : Object.values(input)
-    if (inputs.some((input) => input.endsWith('.css'))) {
+    if (inputs.some((input) => CSS_LANGS_RE.test(input))) {
       throw new Error(
         `When "build.cssCodeSplit: false" is set, "rolldownOptions.input" should not include CSS files.`,
       )
@@ -661,10 +666,15 @@ export function resolveRolldownOptions(
         : false,
     // cache: options.watch ? undefined : false,
     ...options.rolldownOptions,
-    output: options.rolldownOptions.output,
+    tsconfig: environment.config.tsconfig ?? options.rolldownOptions.tsconfig,
+    resolve: environment.config.tsconfig
+      ? {
+          ...options.rolldownOptions.resolve,
+          tsconfigFilename: undefined,
+        }
+      : options.rolldownOptions.resolve,
     input,
     plugins,
-    external: options.rolldownOptions.external,
     onLog(level, log) {
       onRollupLog(level, log, environment)
     },
@@ -687,6 +697,10 @@ export function resolveRolldownOptions(
       viteMode: true,
       chunkImportMap: options.chunkImportMap
         ? {
+            ...(typeof options.rolldownOptions.experimental?.chunkImportMap ===
+            'object'
+              ? options.rolldownOptions.experimental?.chunkImportMap
+              : {}),
             baseUrl: base,
           }
         : options.rolldownOptions.experimental?.chunkImportMap,
@@ -696,12 +710,6 @@ export function resolveRolldownOptions(
   const isSsrTargetWebworkerEnvironment =
     environment.name === 'ssr' &&
     environment.getTopLevelConfig().ssr?.target === 'webworker'
-
-  // For webworker SSR with platform: 'browser', external CJS require() calls
-  // need to be converted to ESM imports since createRequire is not available.
-  if (isSsrTargetWebworkerEnvironment) {
-    plugins.push(esmExternalRequirePlugin())
-  }
 
   const buildOutputOptions = (output: OutputOptions = {}): OutputOptions => {
     // @ts-expect-error See https://github.com/vitejs/vite/issues/5812#issuecomment-984345618
@@ -735,6 +743,20 @@ export function resolveRolldownOptions(
             findNearestPackageData(root, packageCache)?.data.type,
           )
         : 'js'
+    const resolvedMinify =
+      options.minify === 'oxc'
+        ? libOptions && (format === 'es' || format === 'esm')
+          ? {
+              compress: true,
+              mangle: true,
+              // Do not minify whitespace for ES lib output since that would remove
+              // pure annotations and break tree-shaking
+              codegen: false,
+            }
+          : true
+        : options.minify === false
+          ? 'dce-only'
+          : false
     return {
       dir: outDir,
       // Default format is 'es' for regular and for SSR builds
@@ -776,6 +798,15 @@ export function resolveRolldownOptions(
           (typeof input === 'string' || Object.keys(input).length === 1))
           ? false
           : undefined),
+      topLevelVar: true,
+      ...output,
+      minify:
+        output.minify === undefined
+          ? resolvedMinify
+          : typeof output.minify === 'object' &&
+              typeof resolvedMinify === 'object'
+            ? { ...resolvedMinify, ...output.minify }
+            : output.minify,
       comments:
         typeof output.comments === 'boolean'
           ? output.comments
@@ -789,22 +820,6 @@ export function resolveRolldownOptions(
               legal: !options.minify,
               ...output.comments,
             },
-      minify:
-        options.minify === 'oxc'
-          ? libOptions && (format === 'es' || format === 'esm')
-            ? {
-                compress: true,
-                mangle: true,
-                // Do not minify whitespace for ES lib output since that would remove
-                // pure annotations and break tree-shaking
-                codegen: false,
-              }
-            : true
-          : options.minify === false
-            ? 'dce-only'
-            : false,
-      topLevelVar: true,
-      ...output,
     }
   }
 
@@ -1531,8 +1546,35 @@ function injectSsrFlag<T extends Record<string, any>>(
   pluginName: string,
 ): T & { ssr?: boolean } {
   let ssr = environment.config.consumer === 'server'
-  const newOptions = { ...(options ?? {}), ssr } as T & {
-    ssr?: boolean
+  // spreading the options would drop non-enumerable properties (e.g. the lazy
+  // `magicString` and `ast` getters rolldown attaches to the transform meta),
+  // so copy the property descriptors instead. Plain data properties are
+  // assigned directly because `Object.getOwnPropertyDescriptors` +
+  // `Object.defineProperties` is several times slower on this hot path.
+  const newOptions = {} as T & { ssr?: boolean }
+  let hasSsr = false
+  if (options) {
+    for (const key of Reflect.ownKeys(options)) {
+      if (key === 'ssr') {
+        newOptions.ssr = ssr
+        hasSsr = true
+        continue
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
+      if (
+        descriptor.writable &&
+        descriptor.enumerable &&
+        descriptor.configurable &&
+        key !== '__proto__'
+      ) {
+        ;(newOptions as any)[key] = descriptor.value
+      } else {
+        Object.defineProperty(newOptions, key, descriptor)
+      }
+    }
+  }
+  if (!hasSsr) {
+    newOptions.ssr = ssr
   }
 
   if (
@@ -1741,6 +1783,18 @@ export class BuildEnvironment extends BaseEnvironment {
   mode = 'build' as const
 
   isBuilt = false
+
+  /**
+   * The build manifest for this environment. It is populated once the
+   * environment has been built and is available regardless of the
+   * `build.manifest` option, which only controls whether the manifest file is
+   * written to disk. This allows accessing the manifest in the `buildApp` hook
+   * without reading it from the file system.
+   *
+   * @experimental
+   */
+  manifest?: Manifest
+
   constructor(
     name: string,
     config: ResolvedConfig,
@@ -1864,7 +1918,7 @@ export async function createBuilder(
           configBuilderBuildAppCalled = true
           await configBuilder.buildApp(builder)
         }
-        const handler = getHookHandler(hook)
+        const handler = getPluginHookHandler(p, 'buildApp')
         await handler.call(pluginContext, builder)
       }
       if (!configBuilderBuildAppCalled) {
@@ -1889,7 +1943,7 @@ export async function createBuilder(
       return output
     },
     async runDevTools() {
-      if (config.devtools.enabled) {
+      if (config.devtools) {
         try {
           const { runDevTools } = await import('@vitejs/devtools/integration')
           await runDevTools(builder)

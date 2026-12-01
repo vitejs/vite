@@ -1,18 +1,17 @@
 import { nanoid } from 'nanoid/non-secure'
-import type { DevRuntime as DevRuntimeType } from 'rolldown/experimental/runtime-types'
+import { DevRuntime } from 'rolldown/experimental/runtime'
 import {
   BundledDevHMRClient,
   BundledDevHMRContext,
-} from './bundledDevHmrClient'
+} from '../shared/bundledDevHmr'
 import {
   base,
   clearOverlayOrReloadOnFirstUpdate,
-  pageReload,
   registerBundledDevClient,
-  removeStyle,
   transport,
-  updateStyle,
 } from './client'
+
+declare const __HMR_PARTIAL_ACCEPT__: boolean
 
 // keep the same public exports as `client.ts`, which this entry replaces when inlined
 export {
@@ -23,16 +22,24 @@ export {
   ErrorOverlay,
 } from './client'
 
-// injected by rolldown's hmr plugin into the bundle prelude, ahead of this client
-declare const DevRuntime: typeof DevRuntimeType
-
 if (typeof DevRuntime !== 'undefined') {
   class ViteDevRuntime extends DevRuntime {
+    payloadDelivered(filename: string): void {
+      transport.send({
+        type: 'custom',
+        event: 'vite:bundled-dev:payload-delivered',
+        data: { filename },
+      })
+    }
+
     override createModuleHotContext(moduleId: string) {
-      const ctx = new BundledDevHMRContext(bundledDevHmrClient, moduleId)
-      // @ts-expect-error TODO: support CSS properly
-      ctx._internal = { updateStyle, removeStyle }
-      return ctx
+      return new BundledDevHMRContext(bundledDevHmrClient, moduleId)
+    }
+
+    override loadLazyChunk(proxyModuleId: string): Promise<unknown> {
+      return import(
+        /* @vite-ignore */ `${base}@vite/lazy?id=${encodeURIComponent(proxyModuleId)}&clientId=${this.clientId}`
+      )
     }
   }
 
@@ -55,9 +62,9 @@ if (typeof DevRuntime !== 'undefined') {
     transport,
     runtime,
     {
-      base,
+      loadPatch: (url) => import(/* @vite-ignore */ base + url),
+      partialAccept: __HMR_PARTIAL_ACCEPT__,
       beforeApply: clearOverlayOrReloadOnFirstUpdate,
-      pageReload,
     },
   )
   registerBundledDevClient(bundledDevHmrClient)

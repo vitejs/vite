@@ -1,15 +1,16 @@
 import fsp from 'node:fs/promises'
 import MagicString from 'magic-string'
 import { exactRegex } from 'rolldown/filter'
-import type { RolldownMagicString } from 'rolldown'
-import { createToImportMetaURLBasedRelativeRuntime } from '../build'
-import { type Plugin, perEnvironmentPlugin } from '../plugin'
 import { cleanUrl } from '../../shared/utils'
-import { assetUrlRE, fileToUrl } from './asset'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
+import { type Plugin, perEnvironmentPlugin } from '../plugin'
+import { injectQuery } from '../utils'
+import { fileToUrl } from './asset'
 
 const wasmHelperId = '\0vite/wasm-helper.js'
 
 const wasmInitRE = /(?<![?#].*)\.wasm\?init/
+const wasmSourceRE = /(?<![?#].*)\.wasm\?source/
 const wasmDirectRE = /(?<![?#].*)\.wasm$/
 
 // Lower "instance" layer of a directly imported `.wasm` module that exports a
@@ -20,7 +21,10 @@ const wasmDirectRE = /(?<![?#].*)\.wasm$/
 const wasmInstanceSuffix = '?vite-wasm-instance'
 const wasmInstanceRE = /[?&]vite-wasm-instance(?:&|$)/
 
-const wasmInitUrlRE: RegExp = /__VITE_WASM_INIT__([\w$]+)__/g
+// Detects the `import source` / `import.source(...)` phase forms cheaply so we
+// only run the full lexer pass over modules that actually use them.
+const wasmSourcePhaseRE =
+  /\bimport\s+source\s+\S+\s+from\b|\bimport\s*\.\s*source\b/
 
 // Enabled per spec
 const wasmCompileOptions = {
@@ -37,11 +41,11 @@ const wasmReservedModules = new Set<string>([
   wasmCompileOptions.importedStringConstants,
 ])
 
-const wasmHelper = async (opts = {}, url: string) => {
-  let result
+// Compiles a `.wasm` to a `WebAssembly.Module` without instantiating it.
+const compileWasm = async (url: string) => {
   if (url.startsWith('data:')) {
     const urlContent = url.replace(/^data:.*?base64,/, '')
-    let bytes
+    let bytes: Uint8Array<ArrayBuffer>
     if (typeof Buffer === 'function' && typeof Buffer.from === 'function') {
       bytes = Buffer.from(urlContent, 'base64')
     } else if (typeof atob === 'function') {
@@ -55,50 +59,51 @@ const wasmHelper = async (opts = {}, url: string) => {
         'Failed to decode base64-encoded data URL, Buffer and atob are not supported',
       )
     }
-    result = await WebAssembly.instantiate(bytes, opts, wasmCompileOptions)
-  } else {
-    result = await instantiateFromUrl(url, opts)
+    return WebAssembly.compile(bytes, wasmCompileOptions)
   }
-  return result.instance
+  return compileFromUrl(url)
 }
 
-const wasmHelperCode = wasmHelper.toString()
+const compileWasmCode = compileWasm.toString()
 
-const instantiateFromUrl = async (url: string, opts?: WebAssembly.Imports) => {
+const initWasm = async (url: string, opts = {}) => {
+  return WebAssembly.instantiate(await compileWasm(url), opts)
+}
+
+const initWasmCode = initWasm.toString()
+
+const compileFromUrl = async (url: string) => {
   // https://github.com/mdn/webassembly-examples/issues/5
-  // WebAssembly.instantiateStreaming requires the server to provide the
+  // WebAssembly.compileStreaming requires the server to provide the
   // correct MIME type for .wasm files, which unfortunately doesn't work for
   // a lot of static file servers, so we just work around it by getting the
   // raw buffer.
   const response = await fetch(url)
   const contentType = response.headers.get('Content-Type') || ''
   if (
-    'instantiateStreaming' in WebAssembly &&
+    'compileStreaming' in WebAssembly &&
     contentType.startsWith('application/wasm')
   ) {
-    return WebAssembly.instantiateStreaming(response, opts, wasmCompileOptions)
+    return WebAssembly.compileStreaming(response, wasmCompileOptions)
   } else {
     const buffer = await response.arrayBuffer()
-    return WebAssembly.instantiate(buffer, opts, wasmCompileOptions)
+    return WebAssembly.compile(buffer, wasmCompileOptions)
   }
 }
 
-const instantiateFromUrlCode = instantiateFromUrl.toString()
+const compileFromUrlCode = compileFromUrl.toString()
 
-const instantiateFromFile = async (
-  fileUrlString: string,
-  opts?: WebAssembly.Imports,
-) => {
+const compileFromFile = async (fileUrlString: string) => {
   const { readFile } = await import('node:fs/promises')
   const fileUrl = new URL(fileUrlString, /** #__KEEP__ */ import.meta.url)
   const buffer = await readFile(fileUrl)
-  return WebAssembly.instantiate(buffer, opts, wasmCompileOptions)
+  return WebAssembly.compile(buffer, wasmCompileOptions)
 }
 
-const instantiateFromFileCode = instantiateFromFile.toString()
+const compileFromFileCode = compileFromFile.toString()
 
 export const wasmHelperPlugin = (): Plugin => {
-  return perEnvironmentPlugin('vite:wasm-helper', (env) => {
+  return perEnvironmentPlugin('vite:wasm-helper', () => {
     return {
       name: 'vite:wasm-helper',
 
@@ -109,11 +114,66 @@ export const wasmHelperPlugin = (): Plugin => {
         },
       },
 
+      // Rewrite source phase imports (`import source mod from './mod.wasm'` and
+      // the dynamic `import.source('./mod.wasm')`) to a plain import of the
+      // `?source` module, which resolves to a compiled `WebAssembly.Module`.
+      // This polyfills the proposal on top of Vite's existing module pipeline.
+      transform: {
+        filter: { code: wasmSourcePhaseRE },
+        async handler(code) {
+          await initEsModuleLexer()
+          let imports: ReturnType<typeof parseWithEsModuleLexer>[0]
+          try {
+            ;[imports] = parseWithEsModuleLexer(code)
+          } catch {
+            return
+          }
+
+          let s: MagicString | undefined
+          for (const imp of imports) {
+            if (
+              (imp.type !== 'static' && imp.type !== 'dynamic') ||
+              imp.phase !== 'source'
+            )
+              continue
+            const specifier = imp.specifier
+            if (specifier === undefined) continue
+            // Source phase imports are only meaningful for `.wasm` in Vite.
+            if (!wasmDirectRE.test(cleanUrl(specifier))) continue
+
+            s ??= new MagicString(code)
+            const sourced = injectQuery(specifier, 'source')
+            if (imp.type === 'dynamic') {
+              // `import.source(spec)` resolves to the module source object (the
+              // `WebAssembly.Module`), whereas `import(spec)` resolves to the
+              // namespace, so rewrite to `import(spec?source).then(m => m.default)`.
+              s.remove(imp.importStart + 'import'.length, imp.dynamicStart)
+              // For dynamic imports the specifier span includes the quotes.
+              s.update(imp.start, imp.end, JSON.stringify(sourced))
+              s.appendLeft(imp.importEnd, '.then((m) => m.default)')
+            } else {
+              // Drop the `source` phase keyword, keeping `import x from ...`.
+              const keyword = imp.importStart + 'import'.length
+              const offset = code.slice(keyword, imp.start).indexOf('source')
+              s.remove(keyword + offset, keyword + offset + 'source'.length + 1)
+              s.update(imp.start, imp.end, sourced)
+            }
+          }
+
+          if (!s) return
+          return {
+            code: s.toString(),
+            map: s.generateMap({ hires: 'boundary' }),
+          }
+        },
+      },
+
       load: {
         filter: {
           id: [
             exactRegex(wasmHelperId),
             wasmInitRE,
+            wasmSourceRE,
             wasmDirectRE,
             wasmInstanceRE,
           ],
@@ -124,18 +184,20 @@ export const wasmHelperPlugin = (): Plugin => {
           if (id === wasmHelperId) {
             return `
 const wasmCompileOptions = ${JSON.stringify(wasmCompileOptions)}
-const instantiateFromUrl = ${ssr ? instantiateFromFileCode : instantiateFromUrlCode}
-export default ${wasmHelperCode}
+const compileFromUrl = ${ssr ? compileFromFileCode : compileFromUrlCode}
+export const compileWasm = ${compileWasmCode}
+export const initWasm = ${initWasmCode}
 `
           }
 
           const isInit = wasmInitRE.test(id)
+          const isSource = wasmSourceRE.test(id)
           const isInstance = wasmInstanceRE.test(id)
           const cleanedId = isInstance ? cleanUrl(id) : id.split('?')[0]
 
           // Direct .wasm import (WASM ESM Integration)
           let wasmInfo: WasmInfo | undefined
-          if (!isInit) {
+          if (!isInit && !isSource) {
             wasmInfo = await parseWasm(cleanedId)
             // The user-facing module of a wasm that exports a global is a thin
             // wrapper that re-exports the instance layer, unwrapping globals for JS.
@@ -147,17 +209,20 @@ export default ${wasmHelperCode}
             }
           }
 
-          let url = await fileToUrl(this, cleanedId, ssr)
-          assetUrlRE.lastIndex = 0
-          if (ssr && assetUrlRE.test(url)) {
-            url = url.replace('__VITE_ASSET__', '__VITE_WASM_INIT__')
-          }
+          const urlExpr = await fileToUrl(this, cleanedId, 'js', ssr)
 
           if (isInit) {
             return `
-  import initWasm from "${wasmHelperId}"
-  export default opts => initWasm(opts, ${JSON.stringify(url)})
+  import { initWasm } from "${wasmHelperId}"
+  export default opts => initWasm(${urlExpr}, opts)
   `
+          }
+
+          if (isSource) {
+            return `
+import { compileWasm } from "${wasmHelperId}"
+export default await compileWasm(${urlExpr})
+`
           }
 
           const glueCode = generateInstanceGlue(wasmInfo!, {
@@ -166,60 +231,12 @@ export default ${wasmHelperCode}
           })
 
           return `
-import __vite__initWasm from "${wasmHelperId}"
-const __vite__wasmUrl = ${JSON.stringify(url)}
+import { initWasm as __vite__initWasm } from "${wasmHelperId}"
+const __vite__wasmUrl = ${urlExpr}
 ${glueCode}
 `
         },
       },
-
-      renderChunk:
-        env.config.consumer === 'server'
-          ? {
-              filter: { code: wasmInitUrlRE },
-              handler(code, chunk, opts, meta) {
-                const toRelativeRuntime =
-                  createToImportMetaURLBasedRelativeRuntime(
-                    opts.format,
-                    this.environment.config.isWorker,
-                  )
-
-                let match: RegExpExecArray | null
-                let s: RolldownMagicString | MagicString | undefined
-
-                wasmInitUrlRE.lastIndex = 0
-                while ((match = wasmInitUrlRE.exec(code))) {
-                  const [full, referenceId] = match
-                  const file = this.getFileName(referenceId)
-                  chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
-                  const { runtime } = toRelativeRuntime(file, chunk.fileName)
-
-                  s ??= meta.magicString ?? new MagicString(code)
-
-                  s.update(
-                    match.index,
-                    match.index + full.length,
-                    `"+${runtime}+"`,
-                  )
-                }
-
-                if (!s) return null
-
-                return meta.magicString
-                  ? {
-                      code: s as RolldownMagicString,
-                    }
-                  : {
-                      code: s.toString(),
-                      map: this.environment.config.build.sourcemap
-                        ? (s as MagicString).generateMap({
-                            hires: 'boundary',
-                          })
-                        : null,
-                    }
-              },
-            }
-          : undefined,
     }
   })
 }
@@ -307,7 +324,7 @@ function generateInstanceGlue(
     },
   )
 
-  const initCode = `const __vite__wasmModule = (await ${names.initWasm}(${codegenSimpleObject(importObject)}, ${names.wasmUrl})).exports;`
+  const initCode = `const __vite__wasmModule = (await ${names.initWasm}(${names.wasmUrl}, ${codegenSimpleObject(importObject)})).exports;`
 
   if (wasmInfo.exports.length === 0) {
     return [...importStatements, initCode].join('\n')

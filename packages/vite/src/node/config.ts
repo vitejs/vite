@@ -1,61 +1,41 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import fsp from 'node:fs/promises'
-import { pathToFileURL } from 'node:url'
-import { inspect, promisify } from 'node:util'
-import { performance } from 'node:perf_hooks'
-import { createRequire } from 'node:module'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { pathToFileURL } from 'node:url'
+import { inspect, isDeepStrictEqual, promisify } from 'node:util'
 import {
   getEnv,
   ignoreInput,
   ignoreOutput,
 } from '@voidzero-dev/vite-task-client'
+import { freshImport } from 'fresh-import'
 import colors from 'picocolors'
 import picomatch from 'picomatch'
-import { freshImport } from 'fresh-import'
 import {
   type InputOption,
   type NormalizedOutputOptions,
   type OutputChunk,
   type PluginContextMeta,
   type RolldownOptions,
+  type RolldownOutput,
   rolldown,
 } from 'rolldown'
-import { isDynamicPattern } from 'tinyglobby'
+import type { Alias, AliasOptions } from '#dep-types/alias'
 import type {
   DevToolsConfig,
   ResolvedDevToolsConfig,
-} from '@vitejs/devtools/config'
-import type { Alias, AliasOptions } from '#dep-types/alias'
-import type { AnymatchFn } from '../types/anymatch'
-import { withTrailingSlash } from '../shared/utils'
+} from '#types/internal/devtoolsOptions'
 import {
   createImportMetaResolver,
   importMetaResolveWithCustomHookString,
 } from '../module-runner/importMetaResolver'
-import {
-  CLIENT_ENTRY,
-  DEFAULT_ASSETS_RE,
-  DEFAULT_CLIENT_CONDITIONS,
-  DEFAULT_CLIENT_MAIN_FIELDS,
-  DEFAULT_CONFIG_FILES,
-  DEFAULT_EXTENSIONS,
-  DEFAULT_EXTERNAL_CONDITIONS,
-  DEFAULT_PREVIEW_PORT,
-  DEFAULT_SERVER_CONDITIONS,
-  DEFAULT_SERVER_MAIN_FIELDS,
-  ENV_ENTRY,
-  FS_PREFIX,
-} from './constants'
-import { resolveEnvironmentPlugins } from './plugin'
-import type {
-  FalsyPlugin,
-  HookHandler,
-  Plugin,
-  PluginOption,
-  PluginWithRequiredHook,
-} from './plugin'
+import { withTrailingSlash } from '../shared/utils'
+import type { AnymatchFn } from '../types/anymatch'
+import type { HtmlAssetSource } from './assetSource'
+import { PartialEnvironment } from './baseEnvironment'
 import type {
   BuildEnvironmentOptions,
   BuilderOptions,
@@ -70,25 +50,86 @@ import {
   resolveBuildEnvironmentOptions,
   resolveBuilderOptions,
 } from './build'
-import type { ResolvedServerOptions, ServerOptions } from './server'
-import { resolveServerOptions, serverConfigDefaults } from './server'
-import { DevEnvironment } from './server/environment'
-import { createRunnableDevEnvironment } from './server/environments/runnableEnvironment'
-import type { WebSocketServer } from './server/ws'
-import type { PreviewOptions, ResolvedPreviewOptions } from './preview'
-import { resolvePreviewOptions } from './preview'
+import {
+  CLIENT_ENTRY,
+  DEFAULT_ASSETS_RE,
+  DEFAULT_CLIENT_CONDITIONS,
+  DEFAULT_CLIENT_MAIN_FIELDS,
+  DEFAULT_CONFIG_FILES,
+  DEFAULT_EXTENSIONS,
+  DEFAULT_EXTERNAL_CONDITIONS,
+  DEFAULT_PREVIEW_PORT,
+  DEFAULT_SERVER_CONDITIONS,
+  DEFAULT_SERVER_MAIN_FIELDS,
+  ENV_ENTRY,
+  FS_PREFIX,
+} from './constants'
+import { loadEnv, resolveEnvPrefix } from './env'
+import { createIdResolver } from './idResolver'
+import type { LogLevel, Logger } from './logger'
+import { createLogger } from './logger'
+import {
+  createNativeConfigCompatPlugin,
+  formatNativeConfigIncompatWarning,
+  type NativeConfigIncompatibility,
+} from './nativeConfigCompat'
+import { nodeResolveWithVite } from './nodeResolve'
+import type { DepOptimizationOptions } from './optimizer'
+import { convertEsbuildPluginToRolldownPlugin } from './optimizer/pluginConverter'
+import type { PackageCache } from './packages'
+import { findNearestNodeModules, findNearestPackageData } from './packages'
+import { resolveEnvironmentPlugins } from './plugin'
+import type {
+  FalsyPlugin,
+  HookHandler,
+  Plugin,
+  PluginOption,
+  PluginWithRequiredHook,
+} from './plugin'
+import {
+  createPluginHookUtils,
+  getPluginHookHandler,
+  getSortedPluginsByHook,
+  resolvePlugins,
+} from './plugins'
 import {
   type CSSOptions,
   type ResolvedCSSOptions,
   cssConfigDefaults,
   resolveCSSOptions,
 } from './plugins/css'
+import type { ESBuildOptions } from './plugins/esbuild'
+import type { JsonOptions } from './plugins/json'
+import { type OxcOptions, convertEsbuildConfigToOxcConfig } from './plugins/oxc'
+import {
+  type EnvironmentResolveOptions,
+  type InternalResolveOptions,
+  type ResolveOptions,
+} from './plugins/resolve'
+import type { PreviewOptions, ResolvedPreviewOptions } from './preview'
+import { resolvePreviewOptions } from './preview'
+import type { ResolvedServerOptions, ServerOptions } from './server'
+import { resolveServerOptions, serverConfigDefaults } from './server'
+import { DevEnvironment } from './server/environment'
+import { createRunnableDevEnvironment } from './server/environments/runnableEnvironment'
+import { getAdditionalAllowedHosts } from './server/middlewares/hostCheck'
+import {
+  BasicMinimalPluginContext,
+  basePluginContextMeta,
+} from './server/pluginContainer'
+import { SafeModulePaths } from './server/safeModulePaths'
+import type { WebSocketServer } from './server/ws'
+import type { ResolvedSSROptions, SSROptions } from './ssr'
+import { resolveSSROptions, ssrConfigDefaults } from './ssr'
+import { runnerImport } from './ssr/runnerImport'
+import type { RequiredExceptFor } from './typeUtils'
 import {
   arraify,
   asyncFlatten,
   createDebugger,
   createFilter,
   deepClone,
+  getFileStartIndex,
   hasBothRollupOptionsAndRolldownOptions,
   isExternalUrl,
   isFilePathESM,
@@ -97,55 +138,18 @@ import {
   isNodeLikeBuiltin,
   isObject,
   isParentDirectory,
+  lineTerminatorRE,
   mergeAlias,
   mergeConfig,
   mergeWithDefaults,
   nodeLikeBuiltins,
   normalizeAlias,
   normalizePath,
-  resolveHostname,
   safeRealpathSync,
   setupRollupOptionCompat,
 } from './utils'
-import {
-  createPluginHookUtils,
-  getHookHandler,
-  getSortedPluginsByHook,
-  resolvePlugins,
-} from './plugins'
-import type { ESBuildOptions } from './plugins/esbuild'
-import {
-  type EnvironmentResolveOptions,
-  type InternalResolveOptions,
-  type ResolveOptions,
-} from './plugins/resolve'
-import type { LogLevel, Logger } from './logger'
-import { createLogger } from './logger'
-import {
-  createNativeConfigCompatPlugin,
-  formatNativeConfigIncompatWarning,
-  type NativeConfigIncompatibility,
-} from './nativeConfigCompat'
-import type { DepOptimizationOptions } from './optimizer'
-import type { JsonOptions } from './plugins/json'
-import type { HtmlAssetSource } from './assetSource'
-import type { PackageCache } from './packages'
-import { findNearestNodeModules, findNearestPackageData } from './packages'
-import { loadEnv, resolveEnvPrefix } from './env'
-import type { ResolvedSSROptions, SSROptions } from './ssr'
-import { resolveSSROptions, ssrConfigDefaults } from './ssr'
-import { PartialEnvironment } from './baseEnvironment'
-import { createIdResolver } from './idResolver'
-import { runnerImport } from './ssr/runnerImport'
-import { getAdditionalAllowedHosts } from './server/middlewares/hostCheck'
-import { convertEsbuildPluginToRolldownPlugin } from './optimizer/pluginConverter'
-import { type OxcOptions, convertEsbuildConfigToOxcConfig } from './plugins/oxc'
-import type { RequiredExceptFor } from './typeUtils'
-import {
-  BasicMinimalPluginContext,
-  basePluginContextMeta,
-} from './server/pluginContainer'
-import { nodeResolveWithVite } from './nodeResolve'
+
+export type { ResolvedDevToolsConfig }
 
 const debug = createDebugger('vite:config', { depth: 10 })
 const promisifiedRealpath = promisify(fs.realpath)
@@ -272,8 +276,9 @@ function defaultCreateDevEnvironment(name: string, config: ResolvedConfig) {
 
 export type ResolvedDevEnvironmentOptions = Omit<
   Required<DevEnvironmentOptions>,
-  'sourcemapIgnoreList'
+  'sourcemap' | 'sourcemapIgnoreList'
 > & {
+  sourcemap: { js: boolean; css: boolean }
   sourcemapIgnoreList: Exclude<
     DevEnvironmentOptions['sourcemapIgnoreList'],
     false | undefined
@@ -355,6 +360,8 @@ export type ResolvedEnvironmentOptions = {
   plugins: readonly Plugin[]
   /** @internal */
   optimizeDepsPluginNames: string[]
+  /** @internal */
+  safeModulePaths: SafeModulePaths
 }
 
 export type DefaultEnvironmentOptions = Omit<
@@ -381,6 +388,11 @@ export interface UserConfig extends DefaultEnvironmentOptions {
    * @default process.cwd()
    */
   root?: string
+  /**
+   * Path to the TypeScript configuration file. Relative paths are resolved
+   * from the project root.
+   */
+  tsconfig?: string
   /**
    * Base public path when served in development or production.
    * @default '/'
@@ -552,7 +564,6 @@ export interface UserConfig extends DefaultEnvironmentOptions {
   appType?: AppType
   /**
    * Enable devtools integration. Ensure that `@vitejs/devtools` is installed as a dependency.
-   * This feature is currently supported only in build mode.
    * @experimental
    * @default false
    */
@@ -681,7 +692,13 @@ export interface ResolvedWorkerOptions {
 
 export interface InlineConfig extends UserConfig {
   configFile?: string | false
-  /** @experimental */
+  /**
+   * The loader to use when loading the config file.
+   *
+   * `runner` is deprecated and will be removed in the next major version.
+   *
+   * @default 'bundle'
+   */
   configLoader?: 'bundle' | 'runner' | 'native'
   /** @deprecated */
   envFile?: false
@@ -742,7 +759,7 @@ export interface ResolvedConfig extends Readonly<
     /** @experimental */
     builder: ResolvedBuilderOptions | undefined
     build: ResolvedBuildOptions
-    devtools: ResolvedDevToolsConfig
+    devtools: ResolvedDevToolsConfig | false
     preview: ResolvedPreviewOptions
     ssr: ResolvedSSROptions
     assetsInclude: (file: string) => boolean
@@ -786,42 +803,73 @@ export interface ResolvedConfig extends Readonly<
     webSocketToken: string
     /** @internal */
     fsDenyGlob: AnymatchFn
-    /** @internal */
-    safeModulePaths: Set<string>
+    /**
+     * @internal
+     * @deprecated Use `config.environments.client.safeModulePaths` instead.
+     */
+    safeModulePaths: SafeModulePaths
     /** @internal */
     [SYMBOL_RESOLVED_CONFIG]: true
   } & PluginHookUtils
 > {}
 
+function isDevToolsOptionEnabled(
+  config: DevToolsConfig | boolean | undefined,
+): boolean {
+  return (
+    config === true ||
+    (typeof config === 'object' && config != null && config.enabled !== false)
+  )
+}
+
 export async function resolveDevToolsConfig(
   config: DevToolsConfig | boolean | undefined,
-  host: string | boolean | undefined,
-  logger: Logger,
-): Promise<ResolvedDevToolsConfig> {
-  const isEnabled = config === true || !!(config && config.enabled)
-  const resolvedHostname = await resolveHostname(host)
-  const fallbackHostname = resolvedHostname.host ?? 'localhost'
-  const fallbackConfig = {
-    config: {
-      host: fallbackHostname,
-    },
-    enabled: false,
-  }
-  if (!isEnabled) {
-    return fallbackConfig
+  command: 'serve' | 'build',
+): Promise<ResolvedDevToolsConfig | false> {
+  if (!isDevToolsOptionEnabled(config)) {
+    return false
   }
 
+  const { isDevToolsEnabled, normalizeDevToolsConfig } =
+    await import('@vitejs/devtools/config')
+  const resolved = normalizeDevToolsConfig(config, undefined)
+  return isDevToolsEnabled(resolved, command) ? resolved : false
+}
+
+interface DevToolsIntegrationState {
+  plugins: Plugin[]
+  resolvedConfig: ResolvedDevToolsConfig
+}
+
+async function loadDevToolsIntegrationPlugins(
+  config: UserConfig,
+  command: 'serve' | 'build',
+  options: boolean | DevToolsConfig | undefined,
+): Promise<DevToolsIntegrationState | undefined> {
   try {
-    const { normalizeDevToolsConfig } = await import('@vitejs/devtools/config')
-    return normalizeDevToolsConfig(config, fallbackHostname)
-  } catch (e) {
+    const resolved = await resolveDevToolsConfig(options, command)
+    if (!resolved) return
+
+    const { DevToolsIntegration } = await import('@vitejs/devtools/integration')
+    const plugins = await DevToolsIntegration({
+      command,
+      devtools: { options },
+    })
+    return {
+      plugins,
+      resolvedConfig: resolved,
+    }
+  } catch (error: any) {
+    const logger = createLogger(config.logLevel, {
+      allowClearScreen: config.clearScreen,
+      customLogger: config.customLogger,
+    })
     logger.error(
       colors.red(
-        `Failed to load Vite DevTools config: ${e.message || e.stack}`,
+        `Failed to load Vite DevTools integration: ${error?.message || error?.stack}`,
       ),
-      { error: e },
+      { error },
     )
-    return fallbackConfig
   }
 }
 
@@ -935,51 +983,13 @@ const configDefaults = Object.freeze({
   appType: 'spa',
 } satisfies UserConfig)
 
-function resolveInput(
-  input: InputOption | undefined,
-  root: string,
-): InputOption | undefined {
-  if (input === undefined) {
-    return undefined
-  }
-  if (typeof input === 'string') {
-    const unescapedInput = unescapeGlobCharacters(input)
-    return normalizePath(path.resolve(root, unescapedInput))
-  }
-  if (Array.isArray(input)) {
-    return input.map((inp) => {
-      const unescapedInput = unescapeGlobCharacters(inp)
-      return normalizePath(path.resolve(root, unescapedInput))
-    })
-  }
-  const resolved: Record<string, string> = {}
-  for (const key in input) {
-    const unescapedInput = unescapeGlobCharacters(input[key])
-    resolved[key] = normalizePath(path.resolve(root, unescapedInput))
-  }
-  return resolved
-}
-
-const escapedGlobCharactersRE = /\\([*?[\]{}()!+@|])/g
-
-function unescapeGlobCharacters(value: string): string {
-  if (isDynamicPattern(value)) {
-    // so that it could later be changed to accept globs without a breaking change
-    throw new Error(
-      `\`input\` cannot contain glob characters. They are reserved, ` +
-        `so the ${JSON.stringify(value)} is not allowed. Please escape them with a backslash (\\)`,
-    )
-  }
-  // unescape glob characters
-  return value.replace(escapedGlobCharactersRE, '$1')
-}
-
 export function resolveDevEnvironmentOptions(
   dev: DevEnvironmentOptions | undefined,
   environmentName: string | undefined,
   consumer: 'client' | 'server' | undefined,
   // Backward compatibility
   preTransformRequest?: boolean,
+  cssDevSourcemap?: boolean,
 ): ResolvedDevEnvironmentOptions {
   const resolved = mergeWithDefaults(
     {
@@ -997,6 +1007,7 @@ export function resolveDevEnvironmentOptions(
   )
   return {
     ...resolved,
+    sourcemap: normalizeDevSourcemap(resolved.sourcemap, cssDevSourcemap),
     sourcemapIgnoreList:
       resolved.sourcemapIgnoreList === false
         ? () => false
@@ -1004,16 +1015,25 @@ export function resolveDevEnvironmentOptions(
   }
 }
 
+function normalizeDevSourcemap(
+  sourcemap: DevEnvironmentOptions['sourcemap'],
+  cssDefault = false,
+): ResolvedDevEnvironmentOptions['sourcemap'] {
+  return typeof sourcemap === 'boolean'
+    ? { js: sourcemap, css: sourcemap }
+    : { js: sourcemap?.js ?? true, css: sourcemap?.css ?? cssDefault }
+}
+
 function resolveEnvironmentOptions(
   options: EnvironmentOptions,
   alias: Alias[],
   preserveSymlinks: boolean,
-  root: string,
   forceOptimizeDeps: boolean | undefined,
   logger: Logger,
   environmentName: string,
   isBuild: boolean,
   isBundledDev: boolean,
+  cssDevSourcemap: boolean | undefined,
   // Backward compatibility
   isSsrTargetWebworkerSet?: boolean,
   preTransformRequests?: boolean,
@@ -1056,7 +1076,7 @@ function resolveEnvironmentOptions(
     isSsrTargetWebworkerEnvironment,
   )
   return {
-    input: resolveInput(options.input, root),
+    input: options.input,
     define: options.define,
     resolve,
     keepProcessEnv:
@@ -1075,6 +1095,7 @@ function resolveEnvironmentOptions(
       environmentName,
       consumer,
       preTransformRequests,
+      cssDevSourcemap,
     ),
     build: resolveBuildEnvironmentOptions(
       options.build ?? {},
@@ -1088,6 +1109,7 @@ function resolveEnvironmentOptions(
     plugins: undefined!, // to be resolved later
     // will be set by `setOptimizeDepsPluginNames` later
     optimizeDepsPluginNames: undefined!,
+    safeModulePaths: new SafeModulePaths(),
   }
 }
 
@@ -1102,7 +1124,13 @@ export function getDefaultEnvironmentOptions(
       mainFields: undefined,
       conditions: undefined,
     },
-    dev: config.dev,
+    dev:
+      typeof config.dev?.sourcemap === 'boolean'
+        ? {
+            ...config.dev,
+            sourcemap: normalizeDevSourcemap(config.dev.sourcemap),
+          }
+        : config.dev,
     build: config.build,
   }
 }
@@ -1274,12 +1302,6 @@ function resolveDepOptimizationOptions(
   consumer: 'client' | 'server' | undefined,
   logger: Logger,
 ): DepOptimizationOptions {
-  if (
-    optimizeDeps?.rolldownOptions &&
-    optimizeDeps?.rolldownOptions === optimizeDeps?.rollupOptions
-  ) {
-    delete optimizeDeps?.rollupOptions
-  }
   const merged = mergeWithDefaults(
     {
       ...configDefaults.optimizeDeps,
@@ -1289,8 +1311,6 @@ function resolveDepOptimizationOptions(
     },
     optimizeDeps ?? {},
   )
-  setupRollupOptionCompat(merged, 'optimizeDeps')
-
   const rolldownOptions = merged.rolldownOptions as Exclude<
     DepOptimizationOptions['rolldownOptions'],
     undefined
@@ -1387,14 +1407,14 @@ function resolveDepOptimizationOptions(
 
     // NOTE: the following options can be converted but probably not worth it
     // - sourceRoot
-    // - sourcesContent (`output.sourcemapExcludeSources` is not supported by rolldown)
+    // - sourcesContent
     // - drop
     // - dropLabels
     // - mangleProps, reserveProps, mangleQuoted, mangleCache
     // - minifyWhitespace, minifyIdentifiers, minifySyntax
     // - lineLimit
     // - charset
-    // - pure (`treeshake.manualPureFunctions` is not supported by rolldown)
+    // - pure
     // - alias (it probably does not work the same with `resolve.alias`)
     // - inject
     // - banner, footer
@@ -1477,20 +1497,18 @@ export async function resolveConfig(
   defaultNodeEnv = 'development',
   isPreview = false,
   /** @internal */
-  patchConfig: ((config: ResolvedConfig) => void) | undefined = undefined,
+  patchConfig?: (config: ResolvedConfig) => void,
   /** @internal */
-  patchPlugins: ((resolvedPlugins: Plugin[]) => void) | undefined = undefined,
+  patchPlugins?: (resolvedPlugins: Plugin[]) => void,
 ): Promise<ResolvedConfig> {
   let config = inlineConfig
   config.build ??= {}
-  setupRollupOptionCompat(config.build, 'build')
+  setupRollupOptionCompat(config.build)
   config.worker ??= {}
-  setupRollupOptionCompat(config.worker, 'worker')
+  setupRollupOptionCompat(config.worker)
   config.optimizeDeps ??= {}
-  setupRollupOptionCompat(config.optimizeDeps, 'optimizeDeps')
   if (config.ssr) {
     config.ssr.optimizeDeps ??= {}
-    setupRollupOptionCompat(config.ssr.optimizeDeps, 'ssr.optimizeDeps')
   }
 
   let configFileDependencies: string[] = []
@@ -1553,10 +1571,22 @@ export async function resolveConfig(
   }
 
   // resolve plugins
-  const rawPlugins = (await asyncFlatten(config.plugins || [])).filter(
-    filterPlugin,
+  // Only the top-level user config controls the automatic DevTools integration.
+  const devtoolsOptions =
+    typeof config.devtools === 'object' && config.devtools != null
+      ? deepClone(config.devtools)
+      : config.devtools
+  const devtoolsIntegration = await loadDevToolsIntegrationPlugins(
+    config,
+    command,
+    devtoolsOptions,
   )
-
+  const rawPlugins = (
+    await asyncFlatten([
+      ...(config.plugins || []),
+      ...(devtoolsIntegration?.plugins || []),
+    ])
+  ).filter(filterPlugin)
   const [prePlugins, normalPlugins, postPlugins] = sortUserPlugins(rawPlugins)
 
   const isBuild = command === 'build'
@@ -1564,6 +1594,10 @@ export async function resolveConfig(
   // run config hooks
   const userPlugins = [...prePlugins, ...normalPlugins, ...postPlugins]
   config = await runConfigHook(config, userPlugins, configEnv)
+  const devtoolsConfigChanged = !isDeepStrictEqual(
+    config.devtools,
+    devtoolsOptions,
+  )
 
   // Ensure default client and ssr environments
   // If there are present, ensure order { client, ssr, ...custom }
@@ -1589,6 +1623,22 @@ export async function resolveConfig(
     allowClearScreen: config.clearScreen,
     customLogger: config.customLogger,
   })
+
+  if (devtoolsConfigChanged) {
+    logger.warn(
+      colors.yellow(
+        `The \`devtools\` option cannot be changed from a plugin's \`config\` hook. Set it in the user config instead.`,
+      ),
+    )
+  }
+
+  if (config.css?.devSourcemap !== undefined) {
+    logger.warn(
+      colors.yellow(
+        `The \`css.devSourcemap\` option is deprecated. Please use \`dev.sourcemap.css\` instead.`,
+      ),
+    )
+  }
 
   const tsconfigPathsPlugin = userPlugins.find(
     (p) =>
@@ -1618,9 +1668,11 @@ export async function resolveConfig(
   let nonNormalizedResolvedRoot = config.root
     ? path.resolve(config.root)
     : process.cwd()
-  try {
-    nonNormalizedResolvedRoot = safeRealpathSync(nonNormalizedResolvedRoot)
-  } catch {}
+  if (!config.resolve?.preserveSymlinks) {
+    try {
+      nonNormalizedResolvedRoot = safeRealpathSync(nonNormalizedResolvedRoot)
+    } catch {}
+  }
   const resolvedRoot = normalizePath(nonNormalizedResolvedRoot)
 
   checkBadCharactersInPath(
@@ -1706,6 +1758,10 @@ export async function resolveConfig(
     },
   }
 
+  if (isBuild && config.build?.ssr === true) {
+    config.environments.ssr.input ??= config.input
+  }
+
   for (const name of Object.keys(config.environments)) {
     config.environments[name as KnownEnvironmentNames] = mergeConfig(
       name === 'client'
@@ -1745,12 +1801,12 @@ export async function resolveConfig(
       config.environments[environmentName]!,
       resolvedDefaultResolve.alias,
       resolvedDefaultResolve.preserveSymlinks,
-      resolvedRoot,
       inlineConfig.forceOptimizeDeps,
       logger,
       environmentName,
       isBuild,
       isBundledDev,
+      config.css?.devSourcemap,
       config.ssr?.target === 'webworker',
       config.server?.preTransformRequests,
     )
@@ -1768,6 +1824,8 @@ export async function resolveConfig(
     // default environment options
     undefined,
     undefined,
+    undefined,
+    config.css?.devSourcemap,
   )
 
   const resolvedBuildOptions = resolveBuildEnvironmentOptions(
@@ -1883,13 +1941,7 @@ export async function resolveConfig(
         )
       : ''
 
-  const input = resolveInput(config.input, resolvedRoot)
-  const server = await resolveServerOptions(
-    resolvedRoot,
-    config.server,
-    input,
-    logger,
-  )
+  const server = await resolveServerOptions(resolvedRoot, config.server, logger)
 
   const builder = resolveBuilderOptions(config.builder)
 
@@ -2000,7 +2052,7 @@ export async function resolveConfig(
     rollupOptions: config.worker?.rollupOptions || {},
     rolldownOptions: config.worker?.rolldownOptions, // will be set by setupRollupOptionCompat if undefined
   }
-  setupRollupOptionCompat(resolvedWorkerOptions, 'worker')
+  setupRollupOptionCompat(resolvedWorkerOptions)
 
   const base = withTrailingSlash(resolvedBase)
 
@@ -2045,11 +2097,7 @@ export async function resolveConfig(
     experimental.renderBuiltUrl = undefined
   }
 
-  const resolvedDevToolsConfig = await resolveDevToolsConfig(
-    config.devtools,
-    server.host,
-    logger,
-  )
+  const resolvedDevToolsConfig = devtoolsIntegration?.resolvedConfig ?? false
 
   resolved = {
     configFile: configFile ? normalizePath(configFile) : undefined,
@@ -2058,6 +2106,9 @@ export async function resolveConfig(
     ),
     inlineConfig,
     root: resolvedRoot,
+    tsconfig: config.tsconfig
+      ? normalizePath(path.resolve(resolvedRoot, config.tsconfig))
+      : undefined,
     base,
     decodedBase: decodeBase(base),
     rawBase: resolvedBase,
@@ -2133,7 +2184,7 @@ export async function resolveConfig(
 
     ssr,
 
-    input,
+    input: config.input,
     optimizeDeps: backwardCompatibleOptimizeDeps,
     resolve: resolvedDefaultResolve,
     dev: resolvedDevEnvironmentOptions,
@@ -2181,7 +2232,7 @@ export async function resolveConfig(
         dot: true,
       },
     ),
-    safeModulePaths: new Set<string>(),
+    safeModulePaths: resolvedEnvironments.client.safeModulePaths,
     [SYMBOL_RESOLVED_CONFIG]: true,
   }
   resolved = {
@@ -2411,6 +2462,13 @@ export async function loadConfigFromFile(
       `Unsupported configLoader: ${configLoader}. Accepted values are 'bundle', 'runner', and 'native'.`,
     )
   }
+  if (configLoader === 'runner') {
+    createLogger(logLevel, { customLogger }).warn(
+      colors.yellow(
+        `The \`runner\` config loader is deprecated and will be removed in Vite 9. Use \`bundle\` or \`native\` instead.`,
+      ),
+    )
+  }
 
   const start = performance.now()
   const getTime = () => `${(performance.now() - start).toFixed(2)}ms`
@@ -2533,7 +2591,7 @@ async function bundleAndLoadConfigFile(
   }
 }
 
-async function bundleConfigFile(
+export async function bundleConfigFile(
   fileName: string,
   isESM: boolean,
 ): Promise<{
@@ -2550,6 +2608,7 @@ async function bundleConfigFile(
   const importMetaResolveVarName =
     '__vite_injected_original_import_meta_resolve'
   const importMetaResolveRegex = /import\.meta\s*\.\s*resolve/
+  const configFileRegex = /\.[cm]?[jt]s$/
 
   const nativeIncompatibilities: NativeConfigIncompatibility[] = []
 
@@ -2636,7 +2695,7 @@ async function bundleConfigFile(
       {
         name: 'inject-file-scope-variables',
         transform: {
-          filter: { id: /\.[cm]?[jt]s$/ },
+          filter: { id: configFileRegex },
           handler(code, id) {
             let injectValues =
               `const ${dirnameVarName} = ${JSON.stringify(path.dirname(id))};` +
@@ -2658,13 +2717,13 @@ async function bundleConfigFile(
 
             let injectedContents: string
             if (code.startsWith('#!')) {
-              // hashbang
-              let firstLineEndIndex = code.indexOf('\n')
-              if (firstLineEndIndex < 0) firstLineEndIndex = code.length
+              const fileStartIndex = getFileStartIndex(code)
+              const hashbang = code.slice(0, fileStartIndex)
               injectedContents =
-                code.slice(0, firstLineEndIndex + 1) +
+                hashbang +
+                (lineTerminatorRE.test(hashbang) ? '' : '\n') +
                 injectValues +
-                code.slice(firstLineEndIndex + 1)
+                code.slice(fileStartIndex)
             } else {
               injectedContents = injectValues + code
             }
@@ -2678,16 +2737,20 @@ async function bundleConfigFile(
       },
     ],
   })
-  const result = await bundle.generate({
-    format: isESM ? 'esm' : 'cjs',
-    sourcemap: 'inline',
-    sourcemapPathTransform(relative) {
-      return path.resolve(fileName, relative)
-    },
-    // we want to generate a single chunk like esbuild does with `splitting: false`
-    codeSplitting: false,
-  })
-  await bundle.close()
+  let result: RolldownOutput
+  try {
+    result = await bundle.generate({
+      format: isESM ? 'esm' : 'cjs',
+      sourcemap: 'inline',
+      sourcemapPathTransform(relative, sourcemapPath) {
+        return path.resolve(path.dirname(sourcemapPath), relative)
+      },
+      // we want to generate a single chunk like esbuild does with `splitting: false`
+      codeSplitting: false,
+    })
+  } finally {
+    await bundle.close()
+  }
 
   const entryChunk = result.output.find(
     (chunk): chunk is OutputChunk => chunk.type === 'chunk' && chunk.isEntry,
@@ -2827,8 +2890,7 @@ async function runConfigHook(
   >(basePluginContextMeta, tempLogger)
 
   for (const p of getSortedPluginsByHook('config', plugins)) {
-    const hook = p.config
-    const handler = getHookHandler(hook)
+    const handler = getPluginHookHandler(p, 'config')
     const res = await handler.call(context, conf, configEnv)
     if (res && res !== conf) {
       if (hasBothRollupOptionsAndRolldownOptions(res)) {
@@ -2869,8 +2931,7 @@ async function runConfigEnvironmentHook(
 
   const environmentNames = Object.keys(environments)
   for (const p of getSortedPluginsByHook('configEnvironment', plugins)) {
-    const hook = p.configEnvironment
-    const handler = getHookHandler(hook)
+    const handler = getPluginHookHandler(p, 'configEnvironment')
     for (const name of environmentNames) {
       const res = await handler.call(context, name, environments[name], {
         ...configEnv,

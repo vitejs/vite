@@ -1,15 +1,13 @@
+import type { CopyOptions } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { CopyOptions } from 'node:fs'
-import type { TestProject } from 'vitest/node'
-import type { BrowserServer } from 'playwright-chromium'
 import { chromium } from 'playwright-chromium'
+import type { TestProject } from 'vitest/node'
 
-let browserServer: BrowserServer | undefined
 const PLAYGROUND_NAME_REGEX = /playground\/([\w-]+)\//
 
-export async function setup(project: TestProject): Promise<void> {
-  browserServer = await chromium.launchServer({
+export default async function setup(project: TestProject) {
+  const browserServer = await chromium.launchServer({
     headless: !process.env.VITE_DEBUG_SERVE,
     args: process.env.CI
       ? ['--no-sandbox', '--disable-setuid-sandbox']
@@ -18,22 +16,36 @@ export async function setup(project: TestProject): Promise<void> {
 
   project.provide('wsEndpoint', browserServer.wsEndpoint())
 
-  const tempDir = path.resolve(import.meta.dirname, '../playground-temp')
-  const testFiles = project.vitest.state.getPaths()
-  const playgroundDirs = [
-    ...new Set(testFiles.map((file) => file.match(PLAYGROUND_NAME_REGEX)?.[1])),
-  ]
+  const tempDir = path.resolve(
+    import.meta.dirname,
+    `../playground-temp-${project.name}`,
+  )
+  project.provide('playgroundTempDir', tempDir)
+  const testFiles = project.vitest.state
+    .getPaths()
+    .filter((file) =>
+      project.vitest
+        .getModuleSpecifications(file)
+        .some((spec) => spec.project === project),
+    )
   // These files / directories are used by multiple playground tests
-  const commonPlaygroundDirs = ['tsconfig.json', 'resolve-linked']
+  const commonPlaygroundDirs = ['tsconfig.json', 'resolve-linked', 'wasm']
+  const playgroundDirs = [
+    ...new Set([
+      ...commonPlaygroundDirs,
+      ...testFiles.map((file) => file.match(PLAYGROUND_NAME_REGEX)?.[1]),
+    ]),
+  ]
 
   await fs.rm(tempDir, { recursive: true, force: true })
   await fs.mkdir(tempDir, { recursive: true })
   await Promise.all(
-    [...commonPlaygroundDirs, ...playgroundDirs].map(async (dir) => {
+    playgroundDirs.map(async (dir) => {
       const srcDir = path.resolve(import.meta.dirname, dir)
       const destDir = path.resolve(tempDir, dir)
       await copyWithFriendlyError(srcDir, destDir, {
         recursive: true,
+        verbatimSymlinks: true,
         filter: filterForPlaygroundCopy,
       })
     }),
@@ -42,6 +54,7 @@ export async function setup(project: TestProject): Promise<void> {
   const dedicatedCopyList: Record<string, string[]> = {
     assets: ['encoded-base', 'relative-base', 'runtime-base', 'url-base'],
     css: ['lightningcss'],
+    hmr: ['no-partial-accept'],
     'transform-plugin': ['base'],
   }
   const cpPromises = []
@@ -55,20 +68,18 @@ export async function setup(project: TestProject): Promise<void> {
       cpPromises.push(
         copyWithFriendlyError(srcDir, destDir, {
           recursive: true,
+          verbatimSymlinks: true,
           filter: filterForPlaygroundCopy,
         }),
       )
     }
   }
   await Promise.all(cpPromises)
-}
-
-export async function teardown(): Promise<void> {
-  await browserServer?.close()
-  if (!process.env.VITE_PRESERVE_BUILD_ARTIFACTS) {
-    await fs.rm(path.resolve(import.meta.dirname, '../playground-temp'), {
-      recursive: true,
-    })
+  return async () => {
+    await browserServer.close()
+    if (!process.env.VITE_PRESERVE_BUILD_ARTIFACTS) {
+      await fs.rm(tempDir, { recursive: true })
+    }
   }
 }
 

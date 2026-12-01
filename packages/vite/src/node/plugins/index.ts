@@ -1,44 +1,46 @@
 import aliasPlugin, { type ResolverFunction } from '@rollup/plugin-alias'
-import colors from 'picocolors'
-import type { ObjectHook } from 'rolldown'
+import type { ObjectHook, RollupError } from 'rolldown'
 import {
   viteAliasPlugin as nativeAliasPlugin,
   viteJsonPlugin as nativeJsonPlugin,
   oxcRuntimePlugin,
 } from 'rolldown/experimental'
+import { resolveBuildPlugins } from '../build'
 import type { PluginHookUtils, ResolvedConfig } from '../config'
+import { watchPackageDataPlugin } from '../packages'
 import {
   type HookHandler,
   type Plugin,
   type PluginWithRequiredHook,
 } from '../plugin'
-import { watchPackageDataPlugin } from '../packages'
-import { resolveBuildPlugins } from '../build'
-import { oxcResolvePlugin } from './resolve'
-import { optimizedDepsPlugin } from './optimizedDeps'
-import { importAnalysisPlugin } from './importAnalysis'
-import { cssAnalysisPlugin, cssPlugin, cssPostPlugin } from './css'
 import { assetPlugin } from './asset'
-import { clientInjectionsPlugin } from './clientInjections'
-import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
-import { wasmHelperPlugin } from './wasm'
-import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
-import { webWorkerPlugin } from './worker'
-import { preAliasPlugin } from './preAlias'
-import { definePlugin } from './define'
-import { workerImportMetaUrlPlugin } from './workerImportMetaUrl'
 import { assetImportMetaUrlPlugin } from './assetImportMetaUrl'
+import {
+  bundledDevClientImportsPlugin,
+  clientInjectionsPlugin,
+} from './clientInjections'
+import { cssAnalysisPlugin, cssPlugin, cssPostPlugin } from './css'
+import { definePlugin } from './define'
 import { dynamicImportVarsPlugin } from './dynamicImportVars'
+import { esbuildBannerFooterCompatPlugin } from './esbuildBannerFooterCompatPlugin'
+import { forwardConsolePlugin } from './forwardConsole'
+import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
+import { importAnalysisPlugin } from './importAnalysis'
 import { importGlobPlugin } from './importMetaGlob'
+import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
+import { optimizedDepsPlugin } from './optimizedDeps'
+import { oxcPlugin } from './oxc'
 import {
   type PluginFilter,
   type TransformHookFilter,
   createFilterForTransform,
   createIdFilter,
 } from './pluginFilter'
-import { forwardConsolePlugin } from './forwardConsole'
-import { oxcPlugin } from './oxc'
-import { esbuildBannerFooterCompatPlugin } from './esbuildBannerFooterCompatPlugin'
+import { preAliasPlugin } from './preAlias'
+import { oxcResolvePlugin } from './resolve'
+import { wasmHelperPlugin } from './wasm'
+import { webWorkerPlugin } from './worker'
+import { workerImportMetaUrlPlugin } from './workerImportMetaUrl'
 
 export async function resolvePlugins(
   config: ResolvedConfig,
@@ -53,10 +55,6 @@ export async function resolvePlugins(
   const buildPlugins = anyEnvBundled
     ? resolveBuildPlugins(config)
     : { pre: [], post: [] }
-  const devtoolsIntegrationPlugin =
-    config.devtools.enabled && !isWorker
-      ? await loadDevToolsIntegrationPlugin(config)
-      : null
   const { modulePreload } = config.build
 
   return [
@@ -92,6 +90,8 @@ export async function resolvePlugins(
     modulePreload !== false && modulePreload.polyfill
       ? modulePreloadPolyfillPlugin()
       : null,
+    // before the resolver, which cannot resolve the client's public URL
+    bundledDevClientImportsPlugin(config),
     ...oxcResolvePlugin(
       {
         root: config.root,
@@ -109,6 +109,7 @@ export async function resolvePlugins(
             consumer: 'client',
             isBundled: true,
             optimizeDepsPluginNames: [],
+            safeModulePaths: config.environments.client.safeModulePaths,
           }
         : undefined,
     ),
@@ -118,6 +119,7 @@ export async function resolvePlugins(
     // @oxc-project/runtime resolution is handled by rolldown in build
     config.oxc !== false
       ? ({
+          // oxlint-disable-next-line typescript/no-misused-spread - BuiltinPlugin is fine
           ...oxcRuntimePlugin(),
           applyToEnvironment(environment) {
             return !environment.config.isBundled
@@ -147,30 +149,12 @@ export async function resolvePlugins(
     ...postPlugins,
 
     ...buildPlugins.post,
-    devtoolsIntegrationPlugin,
 
     // internal server-only plugins are always applied after everything else
     clientInjectionsPlugin(config),
     cssAnalysisPlugin(config),
     importAnalysisPlugin(config),
   ].filter(Boolean) as Plugin[]
-}
-
-async function loadDevToolsIntegrationPlugin(
-  config: ResolvedConfig,
-): Promise<Plugin | null> {
-  try {
-    const { DevToolsIntegration } = await import('@vitejs/devtools/integration')
-    return DevToolsIntegration({ config })
-  } catch (error: any) {
-    config.logger.error(
-      colors.red(
-        `Failed to load Vite DevTools integration: ${error?.message || error?.stack}`,
-      ),
-      { error },
-    )
-    return null
-  }
 }
 
 export function createPluginHookUtils(
@@ -191,7 +175,7 @@ export function createPluginHookUtils(
     hookName: K,
   ): NonNullable<HookHandler<Plugin[K]>>[] {
     const plugins = getSortedPlugins(hookName)
-    return plugins.map((p) => getHookHandler(p[hookName])).filter(Boolean)
+    return plugins.map((p) => getPluginHookHandler(p, hookName)).filter(Boolean)
   }
 
   return {
@@ -234,6 +218,65 @@ export function getHookHandler<T extends ObjectHook<Function>>(
   hook: T,
 ): HookHandler<T> {
   return (typeof hook === 'object' ? hook.handler : hook) as HookHandler<T>
+}
+
+interface TaggedHandler {
+  handler: Function
+  tagged: Function
+}
+
+const taggedHandlers = new WeakMap<Plugin, Map<keyof Plugin, TaggedHandler>>()
+
+export function getPluginHookHandler<K extends keyof Plugin>(
+  plugin: Plugin,
+  hookName: K,
+): NonNullable<HookHandler<Plugin[K]>> {
+  const handler = getHookHandler(plugin[hookName])
+  if (!handler) return handler
+
+  let handlers = taggedHandlers.get(plugin)
+  if (!handlers) {
+    handlers = new Map()
+    taggedHandlers.set(plugin, handlers)
+  }
+  let cached = handlers.get(hookName)
+  if (cached?.handler !== handler) {
+    cached = {
+      handler,
+      tagged: tagHandlerErrors(handler, plugin, hookName),
+    }
+    handlers.set(hookName, cached)
+  }
+  return cached.tagged as NonNullable<HookHandler<Plugin[K]>>
+}
+
+function tagHandlerErrors(
+  handler: (this: unknown, ...args: unknown[]) => unknown,
+  plugin: Plugin,
+  hook: string,
+) {
+  const rethrowTagged = (e: unknown): never => {
+    tagPluginError(e, plugin.name, hook)
+    throw e
+  }
+  return function (this: unknown, ...args: unknown[]) {
+    try {
+      const result = handler.apply(this, args)
+      return result instanceof Promise
+        ? result.then(undefined, rethrowTagged)
+        : result
+    } catch (e) {
+      rethrowTagged(e)
+    }
+  }
+}
+
+function tagPluginError(e: unknown, plugin: string, hook: string): void {
+  if (typeof e !== 'object' || e == null) return
+  const err = e as RollupError
+  if (err.plugin) return
+  err.plugin = plugin
+  err.hook = hook
 }
 
 type FilterForPluginValue = {

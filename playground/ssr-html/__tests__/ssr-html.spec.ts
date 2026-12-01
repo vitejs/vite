@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { setTimeout } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { port, serverLogs } from './serve'
 import { editFile, isServe, page } from '~utils'
+import { port, serverLogs } from './serve'
 
 const url = `http://localhost:${port}`
 
@@ -39,7 +39,7 @@ describe.runIf(isServe)('injected inline scripts', () => {
 
     // all proxied scripts return code
     for (const code of scriptContents) {
-      expect(code).toBeTruthy()
+      expect(code).not.toBe('')
     }
   })
 })
@@ -53,8 +53,8 @@ describe.runIf(isServe)('trailing slash html paths', () => {
     await response.text()
 
     await setTimeout(100) // wait for pre-transform to happen
-    expect(serverLogs).not.toEqual(
-      expect.arrayContaining([expect.stringContaining('Pre-transform error')]),
+    expect(serverLogs).not.toContainEqual(
+      expect.stringContaining('Pre-transform error'),
     )
   })
 

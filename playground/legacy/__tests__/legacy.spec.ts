@@ -3,6 +3,7 @@ import {
   findAssetFile,
   getColor,
   isBuild,
+  isBundled,
   isBundledDev,
   listAssets,
   page,
@@ -18,7 +19,7 @@ test('should work', async () => {
   await expect.poll(() => page.textContent('#app')).toMatch('Hello')
 })
 
-test.skipIf(isBundledDev)('import.meta.env.LEGACY', async () => {
+test('import.meta.env.LEGACY', async () => {
   await expect
     .poll(() => page.textContent('#env'))
     .toMatch(isBuild ? 'true' : 'false')
@@ -42,7 +43,7 @@ test('wraps with iife', async () => {
     .toMatch('exposed babel helpers: false')
 })
 
-test.skipIf(isBundledDev)('generates assets', async () => {
+test('generates assets', async () => {
   await expect
     .poll(() => page.textContent('#assets'))
     .toMatch(
@@ -56,15 +57,34 @@ test.skipIf(isBundledDev)('generates assets', async () => {
             'immutable-chunk-legacy: text/javascript',
             'polyfills-legacy: text/html',
           ].join('\n')
-        : [
-            'index: text/html',
-            'index-legacy: text/html',
-            'chunk-async: text/html',
-            'chunk-async-legacy: text/html',
-            'immutable-chunk: text/html',
-            'immutable-chunk-legacy: text/html',
-            'polyfills-legacy: text/html',
-          ].join('\n'),
+        : isBundledDev
+          ? [
+              // bundled dev serves the entry at /assets/index.js. That name
+              // has no hash, so the request finds it and gets JavaScript.
+              // Legacy chunks do not exist at all, because the legacy plugin
+              // only runs on build.
+              // Every other chunk name has a hash. A request for the plain
+              // name finds nothing and falls back to index.html.
+              // `immutable-chunk` gets a hash here too, because the dev bundle
+              // ignores `build.rolldownOptions.output` naming. Whether it
+              // should ignore it is still undecided (vitejs/vite#23028).
+              'index: text/javascript',
+              'index-legacy: text/html',
+              'chunk-async: text/html',
+              'chunk-async-legacy: text/html',
+              'immutable-chunk: text/html',
+              'immutable-chunk-legacy: text/html',
+              'polyfills-legacy: text/html',
+            ].join('\n')
+          : [
+              'index: text/html',
+              'index-legacy: text/html',
+              'chunk-async: text/html',
+              'chunk-async-legacy: text/html',
+              'immutable-chunk: text/html',
+              'immutable-chunk-legacy: text/html',
+              'polyfills-legacy: text/html',
+            ].join('\n'),
     )
 })
 
@@ -78,9 +98,9 @@ test('should load dynamic import with css', async () => {
   await expect.poll(() => getColor('#dynamic-css')).toBe('red')
 })
 
-test.skipIf(isBundledDev)('asset url', async () => {
+test('asset url', async () => {
   expect(await page.textContent('#asset-path')).toMatch(
-    isBuild ? /\/assets\/vite-[-\w]+\.svg/ : '/vite.svg',
+    isBundled ? /\/assets\/vite-[-\w]+\.svg/ : '/vite.svg',
   )
 })
 
@@ -136,9 +156,7 @@ describe.runIf(isBuild)('build', () => {
   })
 
   test('should emit css file', async () => {
-    expect(
-      listAssets().some((filename) => filename.endsWith('.css')),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(expect.stringMatching(/\.css$/))
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {
@@ -147,22 +165,16 @@ describe.runIf(isBuild)('build', () => {
   })
 
   test('should generate legacy sourcemap file', async () => {
-    expect(
-      listAssets().some((filename) =>
-        /chunk-main-legacy\.[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-legacy-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/chunk-main-legacy\.[-\w]{8}\.js\.map$/),
+    )
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-legacy-[-\w]{8}\.js\.map$/),
+    )
     // also for modern polyfills
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-[-\w]{8}\.js\.map$/),
+    )
   })
 
   test('should have only modern entry files guarded', async () => {
