@@ -1,8 +1,11 @@
 import path from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { PartialEnvironment } from '../../baseEnvironment'
 import { resolveConfig } from '../../config'
+import { reloadOnTsconfigChange } from '../../plugins/esbuild'
 import { oxcPlugin, transformWithOxc } from '../../plugins/oxc'
+import type { ViteDevServer } from '../../server'
+import { normalizePath } from '../../utils'
 
 describe('oxcPlugin', () => {
   test('preserves the language of modules with extensions in queries', async () => {
@@ -212,5 +215,47 @@ describe('transformWithOxc', () => {
       config,
     )
     expect(actual.code).toBe(expected.code)
+  })
+})
+
+describe('reloadOnTsconfigChange', () => {
+  const fixtures = path.resolve(
+    import.meta.dirname,
+    './fixtures/oxc-tsconfigs/configured-name',
+  )
+
+  async function createServer() {
+    const config = await resolveConfig(
+      { root: fixtures, tsconfig: 'tsconfig.app.json', configFile: false },
+      'serve',
+    )
+    const environment = {
+      moduleGraph: { invalidateAll: vi.fn() },
+      hot: { send: vi.fn() },
+    }
+    const server = {
+      config,
+      environments: { client: environment },
+    } as unknown as ViteDevServer
+    return { config, environment, server }
+  }
+
+  test('reloads when the configured tsconfig changes', async () => {
+    const { config, environment, server } = await createServer()
+    reloadOnTsconfigChange(server, normalizePath(config.tsconfig!))
+    expect(environment.moduleGraph.invalidateAll).toHaveBeenCalledOnce()
+    expect(environment.hot.send).toHaveBeenCalledWith({
+      type: 'full-reload',
+      path: '*',
+    })
+  })
+
+  test('does not reload for other json files', async () => {
+    const { environment, server } = await createServer()
+    reloadOnTsconfigChange(
+      server,
+      normalizePath(path.resolve(fixtures, 'package.json')),
+    )
+    expect(environment.hot.send).not.toHaveBeenCalled()
   })
 })

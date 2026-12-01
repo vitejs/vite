@@ -482,7 +482,11 @@ export function reloadOnTsconfigChange(
   // any json file in the tsconfig cache could have been used to compile ts
   if (changedFile.endsWith('.json')) {
     const cache = getTSConfigResolutionCache(server.config)
-    if (changedFile.endsWith('/tsconfig.json')) {
+    if (
+      changedFile.endsWith('/tsconfig.json') ||
+      // the configured `tsconfig` may have another name, such as tsconfig.app.json
+      changedFile === server.config.tsconfig
+    ) {
       server.config.logger.info(
         `changed tsconfig file detected: ${changedFile} - Clearing cache and forcing full-reload to ensure TypeScript is compiled with updated config values.`,
         { clear: server.config.clearScreen, timestamp: true },
