@@ -258,15 +258,26 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           return
         }
 
-        id = removeUrlQuery(id)
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
+          id = removeUrlQuery(id)
           resolved = {
             type: 'string',
             value: await fileToDevUrl(this.environment, id),
           }
         } else {
-          resolved = await resolveBuiltAsset(this, id)
+          // An asset that is an entry is emitted rather than inlined. Check the
+          // module being loaded (e.g. `foo.svg?url` as an input): whether the
+          // file without the query is marked as an entry yet depends on the
+          // order modules are loaded in.
+          const isEntry = !!this.getModuleInfo(id)?.isEntry
+          id = removeUrlQuery(id)
+          resolved = await resolveBuiltAsset(
+            this,
+            id,
+            false,
+            isEntry ? false : undefined,
+          )
         }
 
         // Inherit HMR timestamp if this asset was invalidated
