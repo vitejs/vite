@@ -463,7 +463,12 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
             importer,
           )
           if (resolved) {
-            if (environment.mode === 'dev') {
+            if (
+              environment.mode === 'dev' &&
+              // Only `server.fs.strict: 'extended'` checks every module, so
+              // only then is a reference written in a module safe to register.
+              environment.config.server.fs.strict === 'extended'
+            ) {
               environment.safeModulePaths.addId(resolved)
             }
             if (fragment) resolved += '#' + fragment
