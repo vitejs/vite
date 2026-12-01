@@ -1531,8 +1531,6 @@ function mergeWithDefaultsRecursively<
   return merged as MergeWithDefaultsResult<D, V>
 }
 
-const environmentPathRE = /^environments\.[^.]+$/
-
 export function mergeWithDefaults<
   D extends Record<string, any>,
   V extends Record<string, any>,
@@ -1757,13 +1755,12 @@ function mergeConfigRecursively(
       continue
     }
     if (isObject(existing) && isObject(value)) {
+      const nestedPath = rootPath ? `${rootPath}.${key}` : key
       merged[key] = mergeConfigRecursively(
         existing,
         value,
-        // treat environment.* as root
-        rootPath && !environmentPathRE.test(rootPath)
-          ? `${rootPath}.${key}`
-          : key,
+        // Treat each environment as a config root.
+        rootPath === 'environments' ? '' : nestedPath,
       )
       continue
     }
