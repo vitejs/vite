@@ -241,7 +241,12 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           if (urlWithoutPostfix[0] === '.') {
             file = path.resolve(path.dirname(id), urlWithoutPostfix)
             file = slash(tryFsResolve(file, fsResolveOptions) ?? file)
-            if (this.environment.mode === 'dev') {
+            if (
+              this.environment.mode === 'dev' &&
+              // Only `server.fs.strict: 'extended'` checks every module, so
+              // only then is a reference written in a module safe to register.
+              this.environment.config.server.fs.strict === 'extended'
+            ) {
               this.environment.safeModulePaths.add(file)
             }
           } else {
@@ -252,7 +257,12 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
             })
             file = await workerResolver(this.environment, urlWithoutPostfix, id)
             if (file !== undefined) {
-              if (this.environment.mode === 'dev') {
+              if (
+                this.environment.mode === 'dev' &&
+                // Only `server.fs.strict: 'extended'` checks every module, so
+                // only then is a reference written in a module safe to register.
+                this.environment.config.server.fs.strict === 'extended'
+              ) {
                 this.environment.safeModulePaths.addId(file)
               }
             } else {
@@ -260,7 +270,12 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
                 urlWithoutPostfix[0] === '/'
                   ? slash(path.join(config.publicDir, urlWithoutPostfix))
                   : slash(path.resolve(path.dirname(id), urlWithoutPostfix))
-              if (this.environment.mode === 'dev') {
+              if (
+                this.environment.mode === 'dev' &&
+                // Only `server.fs.strict: 'extended'` checks every module, so
+                // only then is a reference written in a module safe to register.
+                this.environment.config.server.fs.strict === 'extended'
+              ) {
                 this.environment.safeModulePaths.add(file)
               }
             }
