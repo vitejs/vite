@@ -105,4 +105,45 @@ describe('moduleGraph', () => {
       )
     })
   })
+
+  describe('onFileDelete', () => {
+    it('invalidates the deleted module so its transform is not reused', async () => {
+      const moduleGraph = new EnvironmentModuleGraph('client', async (url) => ({
+        id: url,
+      }))
+      const mod = await moduleGraph.ensureEntryFromUrl('/deleted.js', false)
+      moduleGraph.updateModuleTransformResult(mod, {
+        code: 'export const value = "old"',
+        map: null,
+        etag: 'deleted-etag',
+      })
+      expect(mod.transformResult).not.toBeNull()
+      expect(moduleGraph.getModuleByEtag('deleted-etag')).toBe(mod)
+
+      moduleGraph.onFileDelete('/deleted.js')
+
+      expect(mod.transformResult).toBeNull()
+      expect(moduleGraph.getModuleByEtag('deleted-etag')).toBeUndefined()
+    })
+
+    it('removes the deleted module from the importers of its imports', async () => {
+      const moduleGraph = new EnvironmentModuleGraph('client', async (url) => ({
+        id: url,
+      }))
+      const deletedMod = await moduleGraph.ensureEntryFromUrl(
+        '/deleted.js',
+        false,
+      )
+      const importedMod = await moduleGraph.ensureEntryFromUrl(
+        '/imported.js',
+        false,
+      )
+      deletedMod.importedModules.add(importedMod)
+      importedMod.importers.add(deletedMod)
+
+      moduleGraph.onFileDelete('/deleted.js')
+
+      expect(importedMod.importers.has(deletedMod)).toBe(false)
+    })
+  })
 })

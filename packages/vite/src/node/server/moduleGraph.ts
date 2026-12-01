@@ -155,7 +155,11 @@ export class EnvironmentModuleGraph {
   onFileDelete(file: string): void {
     const mods = this.getModulesByFile(file)
     if (mods) {
+      const seen = new Set<EnvironmentModuleNode>()
       mods.forEach((mod) => {
+        // Invalidate the module so that a later request re-reads the file from
+        // disk instead of being served from the cached transform result.
+        this.invalidateModule(mod, seen)
         mod.importedModules.forEach((importedMod) => {
           importedMod.importers.delete(mod)
         })
