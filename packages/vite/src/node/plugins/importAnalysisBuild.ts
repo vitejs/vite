@@ -799,19 +799,25 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
               if (markerStartPos > 0) {
                 const marker = findPreloadMarker(code, markerStartPos)!
-                // A lone JS target loads via import(). A stylesheet needs the preload helper.
-                let depsArray =
+                // A lone JS target loads via import().
+                const hasPreloadDeps =
                   deps.size > 1 ||
+                  // Keep a lone dependency if a removed CSS-only chunk contributed
+                  // CSS or the dependency's filename differs from the import target's.
                   (deps.size === 1 &&
                     (hasRemovedPureCssChunk ||
                       (normalizedFile &&
                         !deps.has(resolveFileName(normalizedFile)))))
-                    ? modulePreload === false
-                      ? // CSS deps use the same mechanism as module preloads, so even if disabled,
-                        // we still need to pass these deps to the preload helper in dynamic imports.
-                        [...deps].filter((d) => d.endsWith('.css'))
-                      : [...deps]
-                    : []
+
+                let depsArray: string[]
+                if (!hasPreloadDeps) {
+                  depsArray = []
+                } else if (modulePreload === false) {
+                  // Stylesheets still load through the helper when JS preloading is disabled.
+                  depsArray = [...deps].filter((d) => d.endsWith('.css'))
+                } else {
+                  depsArray = [...deps]
+                }
 
                 const resolveDependencies = modulePreload
                   ? modulePreload.resolveDependencies
