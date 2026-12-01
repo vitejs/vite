@@ -507,9 +507,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         .map(getKey)
 
       const staticImports =
-        modulePreload &&
-        !modulePreload.resolveDependencies &&
-        owner.dynamicImports.length > 0
+        modulePreload && owner.dynamicImports.length > 0
           ? collectStaticImports(owner, (fileName) => graph.chunks[fileName])
           : undefined
       const preloadSignatures = owner.dynamicImports.map((dynamicImport) =>
@@ -755,8 +753,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   cleanUrl(url),
                 )
 
-                // Custom resolvers receive the full list.
-                if (modulePreload && !resolveDependencies) {
+                if (modulePreload) {
                   staticImports ??= collectStaticImports(
                     chunk,
                     (fileName) => bundle[resolveFileName(fileName)],

@@ -7,6 +7,7 @@ import type {
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
 import { PartialEnvironment } from '../../baseEnvironment'
+import type { ResolveModulePreloadDependenciesFn } from '../../build'
 import { resolveConfig } from '../../config'
 import { getHookHandler } from '../../plugins'
 import {
@@ -22,8 +23,13 @@ beforeAll(async () => {
   await init()
 })
 
-for (const modulePreload of [true, false]) {
-  test(`reads the static import graph once per importer when JS preloads are enabled (modulePreload: ${modulePreload})`, async () => {
+for (const preloadMode of [true, false, 'custom resolver'] as const) {
+  test(`reads the static import graph once per importer when JS preloads are enabled (modulePreload: ${preloadMode})`, async () => {
+    const resolveDependencies = vi.fn<ResolveModulePreloadDependenciesFn>(
+      (_, deps) => deps,
+    )
+    const modulePreload =
+      preloadMode === 'custom resolver' ? { resolveDependencies } : preloadMode
     const config = await resolveConfig(
       { configFile: false, build: { chunkImportMap: true, modulePreload } },
       'build',
@@ -59,7 +65,9 @@ for (const modulePreload of [true, false]) {
         entry,
         bridge,
         createChunk('shared.js'),
-        ...entry.dynamicImports.map((file) => createChunk(file)),
+        createChunk('lazy-a.js', ['shared.js', 'extra.js']),
+        createChunk('lazy-b.js'),
+        createChunk('extra.js'),
       ].map((chunk) => [chunk.fileName, chunk]),
     )
     const options = { format: 'es' } as NormalizedOutputOptions
@@ -82,6 +90,13 @@ for (const modulePreload of [true, false]) {
       false,
     )
     expect(readBridgeImports).toHaveBeenCalledTimes(modulePreload ? 1 : 0)
+    if (preloadMode === 'custom resolver') {
+      expect(resolveDependencies).toHaveBeenCalledWith(
+        'lazy-a.js',
+        ['lazy-a.js', 'extra.js'],
+        { hostId: 'entry.js', hostType: 'js' },
+      )
+    }
   })
 }
 
