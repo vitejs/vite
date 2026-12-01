@@ -785,9 +785,18 @@ describe('build', () => {
       'lazy.css': `.lazy { color: red }`,
       'shared.css': `.shared { color: blue }`,
     }
-    const result = (await build({
+    const preloadLists: Record<string, string[]> = {}
+    await build({
       root: resolve(dirname, 'packages/build-project'),
       logLevel: 'silent',
+      experimental: {
+        renderBuiltUrl(fileName, { hostId, hostType }) {
+          if (hostType === 'js') {
+            const list = (preloadLists[hostId] ??= [])
+            list.push(fileName)
+          }
+        },
+      },
       build: {
         write: false,
         minify: false,
@@ -811,15 +820,8 @@ describe('build', () => {
           },
         },
       ],
-    })) as RolldownOutput
+    })
 
-    const preloadLists = Object.fromEntries(
-      result.output.flatMap((chunk) => {
-        const list =
-          chunk.type === 'chunk' && chunk.code.match(/m\.f=(\[.*?\])/)
-        return list ? [[chunk.fileName, JSON.parse(list[1])]] : []
-      }),
-    )
     // route.js already loads shared.js, so only its list drops it (CSS stays).
     expect(preloadLists).toMatchInlineSnapshot(`
       {
@@ -853,16 +855,20 @@ describe('build', () => {
         'route.js': `import 'route.css'; export const route = 'route'`,
         'route.css': `.route { color: red }`,
       }
+      const preloadFiles: string[] = []
       const result = (await build({
         root: resolve(dirname, 'packages/build-project'),
         logLevel: 'silent',
-        experimental: rewriteCssUrl
-          ? {
-              renderBuiltUrl(fileName) {
-                if (fileName.endsWith('.bin')) return '/cdn/route.css'
-              },
+        experimental: {
+          renderBuiltUrl(fileName, { hostId, hostType }) {
+            if (hostType === 'js' && hostId === '_entry.js') {
+              preloadFiles.push(fileName)
+              if (rewriteCssUrl && fileName.endsWith('.bin')) {
+                return '/cdn/route.css'
+              }
             }
-          : undefined,
+          },
+        },
         build: {
           write: false,
           minify: false,
@@ -891,8 +897,11 @@ describe('build', () => {
       assert(entry?.type === 'chunk')
       expect(entry.imports).toContain('_route.js')
       expect(entry.dynamicImports).toContain('_route.js')
-      expect(entry.code.match(/m\.f=(\[.*?\])/)?.[1]).toBe(
-        JSON.stringify([rewriteCssUrl ? '/cdn/route.css' : '_route.css']),
+      expect(preloadFiles).toStrictEqual([
+        rewriteCssUrl ? '_route.bin' : '_route.css',
+      ])
+      expect(entry.code).toContain(
+        rewriteCssUrl ? '/cdn/route.css' : '_route.css',
       )
     })
   }
