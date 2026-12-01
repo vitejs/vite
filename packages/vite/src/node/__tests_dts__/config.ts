@@ -17,7 +17,8 @@ import { mergeConfig } from '../utils'
 const resolvedConfig = {} as ResolvedConfig & ResolvedEnvironmentOptions
 isFileLoadingAllowed(
   {
-    ...resolvedConfig,
+    fsDenyGlob: resolvedConfig.fsDenyGlob,
+    safeModulePaths: resolvedConfig.safeModulePaths,
     server: { fs: resolvedConfig.server.fs },
   },
   '/path/to/file',
