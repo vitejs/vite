@@ -93,11 +93,29 @@ type PreloadDependency = {
   css?: Iterable<string>
 }
 
+function collectStaticImports(
+  owner: PreloadDependency,
+  getChunk: (fileName: string) => PreloadDependency | undefined,
+): Set<string> {
+  const staticImports = new Set([owner.fileName])
+  const stack = [owner]
+  while (stack.length) {
+    for (const fileName of stack.pop()!.imports ?? []) {
+      const chunk = getChunk(fileName)
+      if (chunk && !staticImports.has(chunk.fileName)) {
+        staticImports.add(chunk.fileName)
+        stack.push(chunk)
+      }
+    }
+  }
+  return staticImports
+}
+
 function collectPreloadDependencies(
   fileName: string,
   ownerFileName: string,
   getDependency: (fileName: string) => PreloadDependency | undefined,
-  skipOwnerJs: boolean,
+  staticImports: ReadonlySet<string> | undefined,
 ): string[] {
   const visited = new Set([ownerFileName])
   const dependencies: string[] = []
@@ -106,7 +124,7 @@ function collectPreloadDependencies(
     if (!dependency || visited.has(dependency.fileName)) return
     visited.add(dependency.fileName)
     const { js, imports = [], css = [] } = dependency
-    if (js !== undefined) {
+    if (js !== undefined && !staticImports?.has(dependency.fileName)) {
       dependencies.push(js)
     }
     imports.forEach(visit)
@@ -116,20 +134,7 @@ function collectPreloadDependencies(
     }
   }
   visit(fileName)
-  if (!skipOwnerJs) return dependencies
-
-  // The owner's static imports load first, so drop their JS; the preload helper skips loaded CSS.
-  const ownerJs = new Set<string>()
-  const ownerChunks = new Set<string>()
-  const stack = [ownerFileName]
-  while (stack.length) {
-    const dependency = getDependency(stack.pop()!)
-    if (!dependency || ownerChunks.has(dependency.fileName)) continue
-    ownerChunks.add(dependency.fileName)
-    if (dependency.js !== undefined) ownerJs.add(dependency.js)
-    stack.push(...(dependency.imports ?? []))
-  }
-  return dependencies.filter((dependency) => !ownerJs.has(dependency))
+  return dependencies
 }
 
 /**
@@ -501,6 +506,12 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         .filter((fileName) => graph.chunkInfo.get(fileName)?.isPureCss)
         .map(getKey)
 
+      const staticImports =
+        modulePreload &&
+        !modulePreload.resolveDependencies &&
+        owner.dynamicImports.length > 0
+          ? collectStaticImports(owner, (fileName) => graph.chunks[fileName])
+          : undefined
       const preloadSignatures = owner.dynamicImports.map((dynamicImport) =>
         collectPreloadDependencies(
           dynamicImport,
@@ -522,7 +533,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   : undefined,
             }
           },
-          !(modulePreload && modulePreload.resolveDependencies),
+          staticImports,
         ),
       )
 
@@ -645,6 +656,9 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
       }
       const buildSourcemap = this.environment.config.build.sourcemap
       const { modulePreload } = this.environment.config.build
+      const resolveDependencies = modulePreload
+        ? modulePreload.resolveDependencies
+        : undefined
 
       let importMapMapping: Record<string, string> | undefined
       let importMapReverseMapping: Record<string, string> | undefined
@@ -708,6 +722,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
           if (imports.length) {
             const importMarkerPos = matchImportsToPreloadMarkers(code, imports)
+            let staticImports: Set<string> | undefined
 
             for (let index = 0; index < imports.length; index++) {
               // Use the decoded specifier to handle escape sequences.
@@ -740,6 +755,13 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   cleanUrl(url),
                 )
 
+                // Custom resolvers receive the full list.
+                if (modulePreload && !resolveDependencies) {
+                  staticImports ??= collectStaticImports(
+                    chunk,
+                    (fileName) => bundle[resolveFileName(fileName)],
+                  )
+                }
                 let shouldRewriteImport = false
                 deps = new Set(
                   collectPreloadDependencies(
@@ -770,8 +792,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                         return { fileName, css }
                       }
                     },
-                    // Custom resolvers get the full list.
-                    !(modulePreload && modulePreload.resolveDependencies),
+                    staticImports,
                   ),
                 )
                 if (shouldRewriteImport) {
@@ -797,9 +818,6 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                       : [...deps]
                     : []
 
-                const resolveDependencies = modulePreload
-                  ? modulePreload.resolveDependencies
-                  : undefined
                 if (resolveDependencies && normalizedFile) {
                   // We can't let the user remove css deps as these aren't really preloads, they are just using
                   // the same mechanism as module preloads for this chunk

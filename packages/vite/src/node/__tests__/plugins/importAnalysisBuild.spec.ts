@@ -1,7 +1,16 @@
 import { init, parse as parseImports } from 'es-module-lexer'
-import { beforeAll, describe, expect, test } from 'vitest'
+import type {
+  NormalizedOutputOptions,
+  OutputChunk,
+  PluginContext,
+} from 'rolldown'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
+import { PartialEnvironment } from '../../baseEnvironment'
+import { resolveConfig } from '../../config'
+import { getHookHandler } from '../../plugins'
 import {
+  buildImportAnalysisPlugin,
   getChunkImportMapKeySignatures,
   isCssPreloadUrl,
   matchImportsToPreloadMarkers,
@@ -12,6 +21,69 @@ import {
 beforeAll(async () => {
   await init()
 })
+
+for (const modulePreload of [true, false]) {
+  test(`reads the static import graph once per importer when JS preloads are enabled (modulePreload: ${modulePreload})`, async () => {
+    const config = await resolveConfig(
+      { configFile: false, build: { chunkImportMap: true, modulePreload } },
+      'build',
+    )
+    const environment = new PartialEnvironment('client', config)
+    const context = { environment } as PluginContext
+    const [hashPlugin, preloadPlugin] = buildImportAnalysisPlugin(config)
+    const createChunk = (fileName: string, imports: string[] = []) =>
+      ({
+        type: 'chunk',
+        fileName,
+        imports,
+        code: '',
+        viteMetadata: { importedCss: new Set() },
+      }) as OutputChunk
+
+    const entry = createChunk('entry.js', ['bridge.js'])
+    entry.dynamicImports = ['lazy-a.js', 'lazy-b.js']
+    entry.code = entry.dynamicImports
+      .map(
+        (file) => `__vitePreload(() => import('./${file}'), ${preloadMarker})`,
+      )
+      .join(';\n')
+    const readBridgeImports = vi.fn(() => ['shared.js'])
+    const bridge = {
+      ...createChunk('bridge.js'),
+      get imports() {
+        return readBridgeImports()
+      },
+    }
+    const chunks = Object.fromEntries(
+      [
+        entry,
+        bridge,
+        createChunk('shared.js'),
+        ...entry.dynamicImports.map((file) => createChunk(file)),
+      ].map((chunk) => [chunk.fileName, chunk]),
+    )
+    const options = { format: 'es' } as NormalizedOutputOptions
+
+    getHookHandler(hashPlugin.renderChunk!).call(
+      context,
+      entry.code,
+      entry,
+      options,
+      { chunks },
+    )
+    getHookHandler(hashPlugin.augmentChunkHash!).call(context, entry)
+    expect(readBridgeImports).toHaveBeenCalledTimes(modulePreload ? 1 : 0)
+
+    readBridgeImports.mockClear()
+    await getHookHandler(preloadPlugin.generateBundle!).call(
+      context,
+      options,
+      chunks,
+      false,
+    )
+    expect(readBridgeImports).toHaveBeenCalledTimes(modulePreload ? 1 : 0)
+  })
+}
 
 test('chunk import map key signatures follow rendered chunk order', () => {
   const unhashed = {
