@@ -385,7 +385,7 @@ export async function workerFileToDevUrl(
     context.environment.config.server.fs.strict === 'extended'
   ) {
     const clientEnvironment =
-      context.environment.getTopLevelConfig().environments.client
+      context.environment.getTopLevelConfig().environments.client!
     clientEnvironment.safeModulePaths.addId(injectQuery(file + postfix, query))
   }
   return injectQuery(assetUrl + postfix, query)
