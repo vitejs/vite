@@ -347,15 +347,6 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           renderChunk: {
             filter: { code: [assetUrlRE, publicAssetUrlRE] },
             handler(code, chunk, opts) {
-              const importedFromFileUrl = importedAssetsFromFileUrl
-                .get(this.environment)
-                ?.get(chunk.fileName)
-              if (importedFromFileUrl) {
-                for (const file of importedFromFileUrl) {
-                  chunk.viteMetadata!.importedAssets.add(file)
-                }
-              }
-
               const s = renderAssetUrlInJS(this, chunk, opts, code)
 
               if (s) {
@@ -374,6 +365,22 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
       : {}),
 
     generateBundle(_, bundle) {
+      // The filtered renderChunk skips chunks without asset placeholders, so
+      // these are recorded here instead.
+      const importedByChunk = importedAssetsFromFileUrl.get(this.environment)
+      if (importedByChunk) {
+        for (const file in bundle) {
+          const chunk = bundle[file]
+          if (chunk.type !== 'chunk') continue
+          const files = importedByChunk.get(chunk.preliminaryFileName)
+          if (files) {
+            for (const f of files) {
+              chunk.viteMetadata!.importedAssets.add(f)
+            }
+          }
+        }
+      }
+
       // Remove empty entry point file
       let importedFiles: Set<string> | undefined
       for (const file in bundle) {
