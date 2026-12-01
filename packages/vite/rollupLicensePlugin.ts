@@ -1,14 +1,21 @@
 import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import colors from 'picocolors'
 import type { Plugin, PluginContext } from 'rollup'
 import license from 'rollup-plugin-license'
 import type { Dependency } from 'rollup-plugin-license'
 
+interface LicenseOptions {
+  additionalSection?: string
+  /** Resolved module URLs for separately shipped dependencies. */
+  additionalDeps?: readonly string[]
+}
+
 export default function licensePlugin(
   licenseFilePath: string,
   licenseTitle: string,
   packageName: string,
-  additionalSection?: string,
+  { additionalSection, additionalDeps = [] }: LicenseOptions = {},
 ): Plugin {
   const originalPlugin = license({
     thirdParty(dependencies) {
@@ -116,6 +123,16 @@ export default function licensePlugin(
       }
     },
   })
+  if (additionalDeps.length) {
+    const scanChunk = originalPlugin.renderChunk as Function
+    const modules = Object.fromEntries(
+      additionalDeps.map((url) => [fileURLToPath(url), { renderedLength: 1 }]),
+    )
+    originalPlugin.buildStart = function () {
+      if (this.meta.watchMode) return
+      scanChunk.call(this, '', { modules }, { sourcemap: false })
+    }
+  }
   // skip for watch mode
   for (const hook of ['renderChunk', 'generateBundle'] as const) {
     const originalHook = originalPlugin[hook]!
