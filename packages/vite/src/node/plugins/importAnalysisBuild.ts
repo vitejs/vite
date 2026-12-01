@@ -663,6 +663,8 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           delete bundle[getImportMapFilename(this.environment.config)]
         }
       }
+      const resolveFileName = (fileName: string) =>
+        importMapMapping?.[fileName] ?? fileName
 
       for (const file in bundle) {
         const chunk = bundle[file]
@@ -744,8 +746,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                     normalizedFile,
                     chunk.fileName,
                     (rawFilename) => {
-                      const fileName =
-                        importMapMapping?.[rawFilename] ?? rawFilename
+                      const fileName = resolveFileName(rawFilename)
                       const dependency = bundle[fileName]
                       if (dependency?.type === 'chunk') {
                         return {
@@ -782,11 +783,13 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
               if (markerStartPos > 0) {
                 const marker = findPreloadMarker(code, markerStartPos)!
-                // the dep list includes the main chunk, so only need to reload when there are actual other deps.
+                // A lone JS target loads via import(). A stylesheet needs the preload helper.
                 let depsArray =
                   deps.size > 1 ||
-                  // main chunk is removed
-                  (hasRemovedPureCssChunk && deps.size > 0)
+                  (deps.size === 1 &&
+                    (hasRemovedPureCssChunk ||
+                      (normalizedFile &&
+                        !deps.has(resolveFileName(normalizedFile)))))
                     ? modulePreload === false
                       ? // CSS deps use the same mechanism as module preloads, so even if disabled,
                         // we still need to pass these deps to the preload helper in dynamic imports.

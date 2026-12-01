@@ -843,6 +843,60 @@ describe('build', () => {
     `)
   })
 
+  for (const rewriteCssUrl of [false, true]) {
+    test(`preload lists keep a lone stylesheet when the dynamic target is loaded statically (rewriteCssUrl: ${rewriteCssUrl})`, async () => {
+      const modules: Record<string, string> = {
+        'entry.js': `
+        import { route } from 'route.js'
+        console.log(route)
+        window.load = () => import('route.js')`,
+        'route.js': `import 'route.css'; export const route = 'route'`,
+        'route.css': `.route { color: red }`,
+      }
+      const result = (await build({
+        root: resolve(dirname, 'packages/build-project'),
+        logLevel: 'silent',
+        experimental: rewriteCssUrl
+          ? {
+              renderBuiltUrl(fileName) {
+                if (fileName.endsWith('.bin')) return '/cdn/route.css'
+              },
+            }
+          : undefined,
+        build: {
+          write: false,
+          minify: false,
+          rolldownOptions: {
+            input: ['entry.js', 'route.js'],
+            output: {
+              entryFileNames: '[name].js',
+              assetFileNames: rewriteCssUrl ? '[name].bin' : '[name][extname]',
+            },
+          },
+        },
+        plugins: [
+          {
+            name: 'preload-statically-loaded-target',
+            resolveId(id) {
+              if (id in modules) return `\0${id}`
+            },
+            load(id) {
+              return modules[id.slice(1)]
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      const entry = result.output.find((file) => file.fileName === '_entry.js')
+      assert(entry?.type === 'chunk')
+      expect(entry.imports).toContain('_route.js')
+      expect(entry.dynamicImports).toContain('_route.js')
+      expect(entry.code.match(/m\.f=(\[.*?\])/)?.[1]).toBe(
+        JSON.stringify([rewriteCssUrl ? '/cdn/route.css' : '_route.css']),
+      )
+    })
+  }
+
   test.for([
     [true, true],
     [true, false],
