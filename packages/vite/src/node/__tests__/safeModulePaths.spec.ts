@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { createServer } from '..'
 import type { ViteDevServer } from '..'
+import { normalizePath, safeRealpathSync } from '../utils'
 
 // References written in a module are only safe to register automatically when
 // every module is checked against the `server.fs` check, which is what
@@ -15,6 +16,12 @@ describe('safe module registration in dev', () => {
   let base: string
   let outsideFile: string
   let outsideWorker: string
+
+  // `safeModulePaths` holds the canonical path of every reference, so the
+  // expected paths are resolved and normalized the same way before comparing.
+  // Without this the assertion fails wherever `os.tmpdir()` is a symlink (macOS
+  // `/var` -> `/private/var`) or uses short names and backslashes (Windows).
+  const canonical = (file: string) => normalizePath(safeRealpathSync(file))
 
   beforeEach(() => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-safe-module-'))
@@ -56,13 +63,13 @@ describe('safe module registration in dev', () => {
 
   test('does not register references outside the allow list with fs.strict: true', async () => {
     const safeModulePaths = await startServer(true)
-    expect(safeModulePaths.has(outsideFile)).toBe(false)
-    expect(safeModulePaths.has(outsideWorker)).toBe(false)
+    expect(safeModulePaths.has(canonical(outsideFile))).toBe(false)
+    expect(safeModulePaths.has(canonical(outsideWorker))).toBe(false)
   })
 
   test('registers references with fs.strict: extended', async () => {
     const safeModulePaths = await startServer('extended')
-    expect(safeModulePaths.has(outsideFile)).toBe(true)
-    expect(safeModulePaths.has(outsideWorker)).toBe(true)
+    expect(safeModulePaths.has(canonical(outsideFile))).toBe(true)
+    expect(safeModulePaths.has(canonical(outsideWorker))).toBe(true)
   })
 })
