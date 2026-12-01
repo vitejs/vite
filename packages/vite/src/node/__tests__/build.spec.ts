@@ -22,7 +22,11 @@ import {
   vi,
 } from 'vitest'
 import { BuildEnvironment, normalizePath, resolveConfig } from '..'
-import type { LibraryFormats, LibraryOptions } from '../build'
+import type {
+  LibraryFormats,
+  LibraryOptions,
+  ResolveModulePreloadDependenciesFn,
+} from '../build'
 import {
   ChunkMetadataMap,
   build,
@@ -767,7 +771,7 @@ describe('build', () => {
     })
   }
 
-  test('preload lists skip JS the importing chunk loads statically', async () => {
+  test('preload lists skip already-loaded JS with a custom resolver', async () => {
     const modules: Record<string, string> = {
       'entry.js': `window.load = () => import('route.js')`,
       'other-entry.js': `window.load = () => import('lazy.js')`,
@@ -786,6 +790,9 @@ describe('build', () => {
       'shared.css': `.shared { color: blue }`,
     }
     const preloadLists: Record<string, string[]> = {}
+    const resolveDependencies = vi.fn<ResolveModulePreloadDependenciesFn>(
+      (_, deps) => deps,
+    )
     await build({
       root: resolve(dirname, 'packages/build-project'),
       logLevel: 'silent',
@@ -800,6 +807,7 @@ describe('build', () => {
       build: {
         write: false,
         minify: false,
+        modulePreload: { resolveDependencies },
         rolldownOptions: {
           input: ['entry.js', 'other-entry.js'],
           output: {
@@ -822,6 +830,10 @@ describe('build', () => {
       ],
     })
 
+    expect(resolveDependencies).toHaveBeenCalledWith('_lazy.js', ['_lazy.js'], {
+      hostId: '_route.js',
+      hostType: 'js',
+    })
     // route.js already loads shared.js, so only its list drops it (CSS stays).
     expect(preloadLists).toMatchInlineSnapshot(`
       {
