@@ -1,4 +1,7 @@
 import { simd } from 'wasm-feature-detect'
+import { createDebugger } from './utils'
+
+const debug = createDebugger('vite:es-module-lexer')
 
 type Parse = typeof import('es-module-lexer').parse
 
@@ -23,4 +26,9 @@ async function loadLexer(): Promise<void> {
     : await import('es-module-lexer/js')
   await lexer.init()
   parse = lexer.parse
+  debug?.(
+    supportsSimd
+      ? 'es-module-lexer initialized with the wasm implementation'
+      : 'wasm simd is not supported, using the slower JS implementation of es-module-lexer',
+  )
 }
