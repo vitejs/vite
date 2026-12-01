@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import type { Plugin } from '../../plugin'
+import { createServer } from '../index'
 import type { ModuleNode } from '../mixedModuleGraph'
 import { ModuleGraph } from '../mixedModuleGraph'
 import { EnvironmentModuleGraph } from '../moduleGraph'
@@ -104,5 +109,82 @@ describe('moduleGraph', () => {
         ssrModule1importersValues[1],
       )
     })
+  })
+
+  describe('onFileDelete', () => {
+    async function setup(hmr: boolean, plugins: Plugin[] = []) {
+      const root = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), 'vite-file-delete-')),
+      )
+      const file = path.join(root, 'a.js')
+      fs.writeFileSync(file, 'export const a = "old"\n')
+      const server = await createServer({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null, hmr },
+        plugins,
+      })
+      onTestFinished(async () => {
+        await server.close()
+        fs.rmSync(root, { recursive: true, force: true })
+      })
+      const deleteFile = async () => {
+        const deleted = new Promise<void>((resolve) => {
+          server.watcher.once('unlink', () => setTimeout(resolve))
+        })
+        fs.rmSync(file)
+        server.watcher.emit('unlink', file)
+        await deleted
+        // wait for the watcher handler to reach the module graph
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      return { file, environment: server.environments.ssr, deleteFile }
+    }
+
+    it.for([false, true])(
+      'does not serve a cached transform of a deleted file (hmr: %s)',
+      async (hmr) => {
+        const { environment, deleteFile } = await setup(hmr)
+        const result = await environment.transformRequest('/a.js')
+        expect(result?.code).toContain('old')
+
+        await deleteFile()
+        await expect(environment.transformRequest('/a.js')).rejects.toThrow(
+          expect.objectContaining({ code: 'ERR_LOAD_URL' }),
+        )
+      },
+    )
+
+    it.for([false, true])(
+      'does not cache a transform that was in flight when the file was deleted (hmr: %s)',
+      async (hmr) => {
+        let started!: () => void
+        const transformStarted = new Promise<void>((r) => (started = r))
+        let release!: () => void
+        const transformReleased = new Promise<void>((r) => (release = r))
+        const { environment, deleteFile } = await setup(hmr, [
+          {
+            name: 'slow-transform',
+            async transform(_code, id) {
+              if (id.endsWith('/a.js')) {
+                started()
+                await transformReleased
+              }
+            },
+          },
+        ])
+
+        const inFlight = environment.transformRequest('/a.js')
+        await transformStarted
+        await deleteFile()
+        release()
+        await inFlight
+
+        await expect(environment.transformRequest('/a.js')).rejects.toThrow(
+          expect.objectContaining({ code: 'ERR_LOAD_URL' }),
+        )
+      },
+    )
   })
 })
