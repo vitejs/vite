@@ -620,6 +620,10 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           }
         }
 
+        if (!ms.hasChanged()) {
+          return null
+        }
+
         if (this.environment.config.build.sourcemap) {
           return {
             code: ms.toString(),
