@@ -27,7 +27,8 @@ test('imported css', transformIndexHtmlTodo, async () => {
 })
 
 test('dynamic css', transformIndexHtmlTodo, async () => {
-  expect(await getColor('.dynamic')).toBe('red')
+  // applied by a dynamic import, which the page load does not wait for
+  await expect.poll(() => getColor('.dynamic')).toBe('red')
 })
 
 test('script tag', transformIndexHtmlTodo, async () => {
