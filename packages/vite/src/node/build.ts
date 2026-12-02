@@ -43,6 +43,7 @@ import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
   ROLLUP_HOOKS,
   VERSION,
+  CSS_LANGS_RE,
 } from './constants'
 import {
   isFutureDeprecationEnabled,
@@ -54,11 +55,11 @@ import { findNearestMainPackageData, findNearestPackageData } from './packages'
 import type { PackageCache } from './packages'
 import { perEnvironmentPlugin } from './plugin'
 import type { MinimalPluginContextWithoutEnvironment, Plugin } from './plugin'
-import { getHookHandler } from './plugins'
+import { getHookHandler, getPluginHookHandler } from './plugins'
 import { buildEsbuildPlugin } from './plugins/esbuild'
 import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
 import { type LicenseOptions, licensePlugin } from './plugins/license'
-import { manifestPlugin } from './plugins/manifest'
+import { type Manifest, manifestPlugin } from './plugins/manifest'
 import { prepareOutDirPlugin } from './plugins/prepareOutDir'
 import { buildReporterPlugin } from './plugins/reporter'
 import { type TerserOptions, terserPlugin } from './plugins/terser'
@@ -90,9 +91,9 @@ import {
 
 export interface BuildEnvironmentOptions {
   /**
-   * Compatibility transform target. The transform is performed with esbuild
-   * and the lowest supported target is es2015. Note this only handles
-   * syntax transformation and does not cover polyfills
+   * Compatibility transform target. The transform is performed with Oxc
+   * Transformer and the lowest supported target is es2015. Note this only
+   * handles syntax transformation and does not cover polyfills
    *
    * Default: 'baseline-widely-available' - transpile targeting browsers that
    * are included in the Baseline Widely Available on 2026-01-01.
@@ -101,8 +102,8 @@ export interface BuildEnvironmentOptions {
    * Another special value is 'esnext' - which only performs minimal transpiling
    * (for minification compat).
    *
-   * For custom targets, see https://esbuild.github.io/api/#target and
-   * https://esbuild.github.io/content-types/#javascript for more details.
+   * For custom targets, see the Oxc Transformer docs for more details:
+   * https://oxc.rs/docs/guide/usage/transformer/lowering#target
    * @default 'baseline-widely-available'
    */
   target?: 'baseline-widely-available' | EsbuildTarget | false
@@ -151,8 +152,8 @@ export interface BuildEnvironmentOptions {
   cssCodeSplit?: boolean
   /**
    * An optional separate target for CSS minification.
-   * As esbuild only supports configuring targets to mainstream
-   * browsers, users may need this option when they are targeting
+   * As targets can only be configured for mainstream browsers,
+   * users may need this option when they are targeting
    * a niche browser that comes with most modern JavaScript features
    * but has poor CSS support, e.g. Android WeChat WebView, which
    * doesn't support the #RGBA syntax.
@@ -464,7 +465,7 @@ export function resolveBuildEnvironmentOptions(
     } satisfies BuildEnvironmentOptions,
     raw,
   )
-  setupRollupOptionCompat(merged, 'build')
+  setupRollupOptionCompat(merged)
   if (isBundledDev) {
     merged.chunkImportMap = false
   }
@@ -520,7 +521,7 @@ export function resolveBuildEnvironmentOptions(
   }
   // The object spread above evaluates the `rollupOptions` getter set up on
   // `merged` and copies it as a plain data property.
-  setupRollupOptionCompat(resolved, 'build')
+  setupRollupOptionCompat(resolved)
 
   return resolved
 }
@@ -642,7 +643,7 @@ export function resolveRolldownOptions(
         : Array.isArray(input)
           ? input
           : Object.values(input)
-    if (inputs.some((input) => input.endsWith('.css'))) {
+    if (inputs.some((input) => CSS_LANGS_RE.test(input))) {
       throw new Error(
         `When "build.cssCodeSplit: false" is set, "rolldownOptions.input" should not include CSS files.`,
       )
@@ -1546,14 +1547,34 @@ function injectSsrFlag<T extends Record<string, any>>(
   let ssr = environment.config.consumer === 'server'
   // spreading the options would drop non-enumerable properties (e.g. the lazy
   // `magicString` and `ast` getters rolldown attaches to the transform meta),
-  // so copy the property descriptors instead
-  const newOptions = Object.defineProperties(
-    {},
-    {
-      ...(options ? Object.getOwnPropertyDescriptors(options) : {}),
-      ssr: { value: ssr, writable: true, enumerable: true, configurable: true },
-    },
-  ) as T & { ssr?: boolean }
+  // so copy the property descriptors instead. Plain data properties are
+  // assigned directly because `Object.getOwnPropertyDescriptors` +
+  // `Object.defineProperties` is several times slower on this hot path.
+  const newOptions = {} as T & { ssr?: boolean }
+  let hasSsr = false
+  if (options) {
+    for (const key of Reflect.ownKeys(options)) {
+      if (key === 'ssr') {
+        newOptions.ssr = ssr
+        hasSsr = true
+        continue
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
+      if (
+        descriptor.writable &&
+        descriptor.enumerable &&
+        descriptor.configurable &&
+        key !== '__proto__'
+      ) {
+        ;(newOptions as any)[key] = descriptor.value
+      } else {
+        Object.defineProperty(newOptions, key, descriptor)
+      }
+    }
+  }
+  if (!hasSsr) {
+    newOptions.ssr = ssr
+  }
 
   if (
     isFutureDeprecationEnabled(
@@ -1761,6 +1782,18 @@ export class BuildEnvironment extends BaseEnvironment {
   mode = 'build' as const
 
   isBuilt = false
+
+  /**
+   * The build manifest for this environment. It is populated once the
+   * environment has been built and is available regardless of the
+   * `build.manifest` option, which only controls whether the manifest file is
+   * written to disk. This allows accessing the manifest in the `buildApp` hook
+   * without reading it from the file system.
+   *
+   * @experimental
+   */
+  manifest?: Manifest
+
   constructor(
     name: string,
     config: ResolvedConfig,
@@ -1884,7 +1917,7 @@ export async function createBuilder(
           configBuilderBuildAppCalled = true
           await configBuilder.buildApp(builder)
         }
-        const handler = getHookHandler(hook)
+        const handler = getPluginHookHandler(p, 'buildApp')
         await handler.call(pluginContext, builder)
       }
       if (!configBuilderBuildAppCalled) {

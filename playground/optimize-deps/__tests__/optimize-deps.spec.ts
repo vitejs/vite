@@ -410,14 +410,22 @@ describe('optimize-deps', clientOptimizerUnsupported, () => {
       .toBe('foo bar')
   })
 
+  test('named import from TypeScript enum', async () => {
+    await expect
+      .poll(() => page.textContent('.ts-enum-named-import'))
+      .toBe('GREEN:All good')
+  })
+
   test.runIf(isServe)(
     'discovers deep imports with custom html-like extensions during dep scan',
     async () => {
       await expect
         .poll(() => page.textContent('.svelte-deep-import'))
         .toBe('[success]')
-      expect(serverLogs.join('\n')).not.toContain(
-        "Could not resolve './relative.svelte' in virtual-module:",
+      expect(serverLogs).not.toContainEqual(
+        expect.stringContaining(
+          "Could not resolve './relative.svelte' in virtual-module:",
+        ),
       )
     },
   )

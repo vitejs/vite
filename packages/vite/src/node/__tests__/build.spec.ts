@@ -121,11 +121,11 @@ describe('build', () => {
           transform(_code, id, options) {
             if (id === '\0entry.js') {
               metaTypes.push([
-                typeof options?.magicString,
-                typeof options?.ast,
-                options?.ssr,
+                typeof options.magicString,
+                typeof options.ast,
+                options.ssr,
               ])
-              const magicString = options!.magicString!
+              const magicString = options.magicString!
               magicString.replaceAll(`'foo'`, `'bar'`)
               return { code: magicString }
             }
@@ -467,6 +467,175 @@ describe('build', () => {
     expect(chunk?.code).toContain('from-virtual-top-level-input')
   })
 
+  test('throws early for a CSS input when cssCodeSplit is false', async () => {
+    await expect(
+      build({
+        root: resolve(dirname, 'packages/build-project'),
+        logLevel: 'silent',
+        build: {
+          write: false,
+          cssCodeSplit: false,
+          rolldownOptions: { input: 'entry.scss' },
+        },
+      }),
+    ).rejects.toThrow('should not include CSS files')
+  })
+
+  test('throws for an input resolved to CSS when cssCodeSplit is false', async () => {
+    const input = 'virtual:entry'
+    const resolvedInput = '\0virtual-entry.css'
+    await expect(
+      build({
+        root: resolve(dirname, 'packages/build-project'),
+        logLevel: 'silent',
+        build: {
+          write: false,
+          cssCodeSplit: false,
+          rolldownOptions: { input },
+        },
+        plugins: [
+          {
+            name: 'virtual-css-entry',
+            resolveId(id) {
+              if (id === input) {
+                return resolvedInput
+              }
+            },
+            load(id) {
+              if (id === resolvedInput) {
+                return `.entry { color: red }`
+              }
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow('CSS files cannot be used as entry points')
+  })
+
+  describe('empty CSS assets', () => {
+    async function buildProject(
+      css: string,
+      cssCodeSplit: boolean,
+      input = 'entry.js',
+    ) {
+      return (await build({
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        input,
+        logLevel: 'silent',
+        build: {
+          write: false,
+          cssCodeSplit,
+        },
+        plugins: [
+          {
+            name: 'test-empty-css',
+            resolveId(id) {
+              if (id === 'entry.js' || id === 'empty.css') {
+                return '\0' + id
+              }
+            },
+            load(id) {
+              if (id === '\0entry.js') {
+                return `import 'empty.css'; console.log('entry')`
+              }
+              if (id === '\0empty.css') return css
+            },
+          },
+        ],
+      })) as RolldownOutput
+    }
+
+    for (const css of ['', '.empty {}']) {
+      for (const cssCodeSplit of [true, false]) {
+        test(`skips empty CSS ${JSON.stringify(css)} (cssCodeSplit: ${cssCodeSplit})`, async () => {
+          const { output } = await buildProject(css, cssCodeSplit)
+          expect(output.filter((file) => file.type === 'chunk')).toHaveLength(1)
+          expect(
+            output.filter((file) => file.fileName.endsWith('.css')),
+          ).toHaveLength(0)
+        })
+      }
+
+      test(`preserves an empty CSS entrypoint (${JSON.stringify(css)})`, async () => {
+        const { output } = await buildProject(css, true, 'empty.css')
+        expect(output).toHaveLength(1)
+        expect(output[0]).toMatchObject({
+          type: 'asset',
+          fileName: expect.stringMatching(/\.css$/),
+          source: '',
+        })
+      })
+    }
+  })
+
+  describe('shared CSS and inline common chunks', () => {
+    async function buildProject(emitAssets: boolean) {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-chunk-size-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'a.js': "import './shared.css'; import './a.css'; console.log('a')",
+        'b.js': "import './shared.css'; import './b.css'; console.log('b')",
+        'a.css': '.local-a { color: red; }\n',
+        'b.css': '.local-b { color: blue; }\n',
+        // 133 UTF-16 code units and 333 UTF-8 bytes straddle the limit.
+        'shared.css': `.shared::before { content: "${'界'.repeat(100)}"; }\n`,
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      return (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          emitAssets,
+          minify: false,
+          write: false,
+          rolldownOptions: {
+            input: { a: join(root, 'a.js'), b: join(root, 'b.js') },
+            output: {
+              codeSplitting: {
+                experimentalInlineCommonChunks: { maxSize: 256 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+    }
+
+    test('keeps a large shared stylesheet in a single asset', async () => {
+      const { output } = await buildProject(true)
+      const sharedAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' &&
+          item.fileName.endsWith('.css') &&
+          String(item.source).includes('.shared::before'),
+      )
+      expect(sharedAssets).toHaveLength(1)
+      expect(sharedAssets[0].source).not.toContain('.local-')
+    })
+
+    test('keeps the shared stylesheet module out of entry chunks when emitAssets is false', async () => {
+      const { output } = await buildProject(false)
+      expect(
+        output.filter(
+          (item) =>
+            item.type === 'chunk' &&
+            item.isEntry &&
+            item.moduleIds.some((id) => basename(id) === 'shared.css'),
+        ),
+      ).toHaveLength(0)
+    })
+  })
+
   test('file hash should change when pure css chunk changes', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
@@ -528,6 +697,46 @@ describe('build', () => {
       }
     `)
     assertOutputHashContentChange(result[0], result[1])
+  })
+
+  test('cssCodeSplit: false emits the CSS of an inlined common chunk once', async () => {
+    const root = resolve(
+      dirname,
+      'fixtures/css-single-bundle-inline-common-chunks',
+    )
+    const result = (await build({
+      root,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        cssCodeSplit: false,
+        cssMinify: false,
+        rolldownOptions: {
+          input: [resolve(root, 'a.js'), resolve(root, 'b.js')],
+          output: {
+            codeSplitting: {
+              experimentalInlineCommonChunks: { maxSize: 10_000 },
+            },
+          },
+        },
+      },
+    })) as RolldownOutput
+
+    const sharedCarriers = result.output.filter(
+      (o) =>
+        o.type === 'chunk' &&
+        o.moduleIds.some((id) => id.endsWith('shared.css')),
+    )
+    expect(sharedCarriers).toHaveLength(2)
+    const css = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName.endsWith('.css'),
+    )!
+    // shared.css comes once, before the a.css rule that overrides it
+    expect(css.source.toString().match(/color: \w+/g)).toStrictEqual([
+      'color: red',
+      'color: blue',
+    ])
   })
 
   test('css entries with the same basename should not cross-link manifest assets', async () => {
@@ -683,8 +892,8 @@ describe('build', () => {
       const foo = esBundle.output.find(
         (chunk) => chunk.type === 'chunk' && chunk.isEntry,
       ) as OutputChunk
-      expect(foo.code).not.contains('JSON_ARR')
-      expect(foo.code).not.contains('JSON_OBJ')
+      expect(foo.code).not.toContain('JSON_ARR')
+      expect(foo.code).not.toContain('JSON_OBJ')
     },
   )
 
@@ -2007,7 +2216,7 @@ describe('onRollupLog', () => {
     const logs = loggerSpy.mock.calls.map((args) =>
       stripVTControlCharacters(args[0]),
     )
-    expect(logs).contain(`[plugin ${pluginName}] ${msgInfo}`)
+    expect(logs).toContain(`[plugin ${pluginName}] ${msgInfo}`)
   })
 
   test('Rollup logs of warn should be handled by vite', async () => {
@@ -2018,7 +2227,7 @@ describe('onRollupLog', () => {
     const logs = loggerSpy.mock.calls.map((args) =>
       stripVTControlCharacters(args[0]),
     )
-    expect(logs).contain(`[plugin ${pluginName}] ${msgWarn}`)
+    expect(logs).toContain(`[plugin ${pluginName}] ${msgWarn}`)
   })
 
   test('onLog passed by user is called', async () => {
@@ -2146,6 +2355,105 @@ test('watch rebuild manifest', async (ctx) => {
       "entry.js",
     ]
   `)
+})
+
+test('environment.manifest is populated when build.manifest is disabled without emitting a file', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: false,
+    },
+  })
+
+  const environment = builder.environments.client
+  const result = (await builder.build(environment)) as RolldownOutput
+
+  // the manifest file should not be emitted
+  expect(
+    result.output.find((o) => o.fileName === '.vite/manifest.json'),
+  ).toBeUndefined()
+
+  // but the manifest should be available on the environment
+  expect(environment.manifest).toBeDefined()
+  expect(Object.keys(environment.manifest!)).toMatchInlineSnapshot(`
+    [
+      "dep.js",
+      "entry.js",
+    ]
+  `)
+})
+
+test('environment.manifest matches the emitted manifest file when build.manifest is enabled', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: true,
+    },
+  })
+
+  const environment = builder.environments.client
+  const result = (await builder.build(environment)) as RolldownOutput
+
+  const manifestFile = result.output.find(
+    (o) => o.fileName === '.vite/manifest.json',
+  )
+  expect(manifestFile).toBeDefined()
+  assert(manifestFile?.type === 'asset')
+  expect(environment.manifest).toStrictEqual(
+    JSON.parse(manifestFile.source.toString()),
+  )
+})
+
+test('environment.manifest is populated for the ssr environment', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      ssr: {
+        build: {
+          ssr: true,
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: false,
+    },
+  })
+
+  const environment = builder.environments.ssr
+  await builder.build(environment)
+
+  expect(environment.manifest).toBeDefined()
+  expect(Object.keys(environment.manifest!)).toContain('entry.js')
 })
 
 test('copies public directory after building same environment with write false first', async (ctx) => {
