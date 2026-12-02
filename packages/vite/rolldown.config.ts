@@ -1,8 +1,8 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ImportType, init, parse } from 'es-module-lexer'
+import { init, parse } from 'es-module-lexer'
 import MagicString from 'magic-string'
-import type { Plugin } from 'rolldown'
+import type { OutputOptions, Plugin } from 'rolldown'
 import { defineConfig } from 'rolldown'
 import pkg from './package.json' with { type: 'json' }
 import licensePlugin from './rollupLicensePlugin'
@@ -44,7 +44,7 @@ const bundledDevClientConfig = defineConfig({
   transform: {
     target: 'es2020',
   },
-  // the runtime is served from the installed rolldown at dev time (`getRolldownDevRuntimeFiles`)
+  // the runtime is served from the installed rolldown at dev time (`getRolldownDevRuntime`)
   external: ['@vite/env', 'rolldown/experimental/runtime'],
   output: {
     dir: path.resolve(dirname, 'dist'),
@@ -77,22 +77,22 @@ const sharedNodeOptions = defineConfig({
   },
 })
 
+const nodeSourceDir = path.resolve(dirname, 'src/node')
+
 const nodeConfig = defineConfig({
   ...sharedNodeOptions,
   input: {
-    index: path.resolve(dirname, 'src/node/index.ts'),
-    cli: path.resolve(dirname, 'src/node/cli.ts'),
-    internal: path.resolve(dirname, 'src/node/internalIndex.ts'),
+    index: path.join(nodeSourceDir, 'index.ts'),
+    cli: path.join(nodeSourceDir, 'cli.ts'),
+    internal: path.join(nodeSourceDir, 'internalIndex.ts'),
   },
   external: [
     /^vite\//,
-    'fsevents',
+    ...Object.keys(pkg.optionalDependencies),
     /^rolldown\//,
     /^tsx\//,
     /^@vitejs\/devtools\//,
     /^#/,
-    'sugarss', // postcss-import -> sugarss
-    'supports-color',
     'utf-8-validate', // ws
     'bufferutil', // ws
     ...Object.keys(pkg.dependencies),
@@ -132,10 +132,12 @@ const nodeConfig = defineConfig({
       ],
     }),
     buildTimeImportMetaUrlPlugin(),
+    copyEsModuleLexerPlugin(),
     licensePlugin(
       path.resolve(dirname, 'LICENSE.md'),
       'Vite core license',
       'Vite',
+      { additionalDeps: [import.meta.resolve('es-module-lexer')] },
     ),
     writeTypesPlugin(),
     enableSourceMapsInWatchModePlugin(),
@@ -148,15 +150,10 @@ const moduleRunnerConfig = defineConfig({
   input: {
     'module-runner': path.resolve(dirname, 'src/module-runner/index.ts'),
   },
-  external: [
-    'fsevents',
-    'lightningcss',
-    /^rolldown\//,
-    ...Object.keys(pkg.dependencies),
-  ],
-  plugins: [bundleSizeLimit(55), enableSourceMapsInWatchModePlugin()],
+  external: [/^rolldown\//, ...Object.keys(pkg.dependencies)],
+  plugins: [bundleSizeLimit(71), enableSourceMapsInWatchModePlugin()],
   output: {
-    ...sharedNodeOptions.output,
+    ...(sharedNodeOptions.output as OutputOptions),
     minify: {
       compress: true,
       mangle: false,
@@ -174,6 +171,40 @@ export default defineConfig([
 ])
 
 // #region Plugins
+
+/** Bundling reformats the pre-minified lexer files and increases their size. */
+function copyEsModuleLexerPlugin(): Plugin {
+  const files: Record<string, string> = {
+    'es-module-lexer': 'node/chunks/lexer.js',
+    'es-module-lexer/js': 'node/chunks/lexer.asm.js',
+  }
+  return {
+    name: 'copy-es-module-lexer',
+    resolveId: {
+      filter: { id: /^es-module-lexer(?:\/js)?$/ },
+      handler(specifier) {
+        if (this.meta.watchMode) return
+        // Rolldown rebases relative externals from the common source entry directory.
+        return {
+          id: path.join(nodeSourceDir, files[specifier]),
+          external: 'relative',
+        }
+      },
+    },
+    buildStart() {
+      if (this.meta.watchMode) return
+
+      for (const [specifier, fileName] of Object.entries(files)) {
+        this.emitFile({
+          type: 'prebuilt-chunk',
+          fileName,
+          code: readFileSync(new URL(import.meta.resolve(specifier)), 'utf8'),
+          exports: ['init', 'parse'],
+        })
+      }
+    },
+  }
+}
 
 function enableSourceMapsInWatchModePlugin(): Plugin {
   return {
@@ -242,9 +273,9 @@ function shimDepsPlugin(deps: Record<string, ShimOptions[]>): Plugin {
         )
         if (!file) return
 
-        for (const { src, replacement, pattern } of deps[file]) {
-          const magicString = new MagicString(code)
+        const magicString = new MagicString(code)
 
+        for (const { src, replacement, pattern } of deps[file]) {
           if (src) {
             const pos = code.indexOf(src)
             if (pos < 0) {
@@ -274,13 +305,14 @@ function shimDepsPlugin(deps: Record<string, ShimOptions[]>): Plugin {
               )
             }
           }
-
-          code = magicString.toString()
         }
 
         console.log(`shimmed: ${file}`)
 
-        return code
+        return {
+          code: magicString.toString(),
+          map: magicString.generateMap({ source: id, hires: 'boundary' }),
+        }
       },
     },
     buildEnd(err) {
@@ -325,23 +357,23 @@ function buildTimeImportMetaUrlPlugin(): Plugin {
           lastIndex++
         }
 
-        await init
+        await init()
 
         const s = new MagicString(code)
         const [imports] = parse(code)
-        for (const { t, ss, se } of imports) {
+        for (const { type, importStart, importEnd } of imports) {
           if (
-            t === ImportType.ImportMeta &&
-            code.slice(se, se + 4) === '.url'
+            type === 'import-meta' &&
+            code.slice(importEnd, importEnd + 4) === '.url'
           ) {
             // ignore import.meta.url with /** #__KEEP__ */ comment
-            if (keepCommentRE.test(code.slice(0, ss))) {
+            if (keepCommentRE.test(code.slice(0, importStart))) {
               keepCommentRE.lastIndex = 0
               continue
             }
 
             // import.meta.url
-            s.overwrite(ss, se + 4, `${prefix}${index}`)
+            s.overwrite(importStart, importEnd + 4, `${prefix}${index}`)
           }
         }
         return s.hasChanged()

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { type ImportSpecifier, init, parse } from 'es-module-lexer'
+import type { Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
 import type {
@@ -20,6 +20,7 @@ import {
 import type { ResolvedConfig } from '../config'
 import { ENV_ENTRY, ENV_PUBLIC_PATH } from '../constants'
 import type { Environment } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import {
@@ -30,10 +31,24 @@ import {
   urlRE,
 } from '../utils'
 import { fileToUrl, toOutputFilePathInJSForBundledDev } from './asset'
+import { getChunkOriginalFileName, type Manifest } from './manifest'
+
+type WorkerChunkManifest = {
+  fileName: string
+  name: string
+  originalFileName: string | undefined
+  isEntry: boolean
+  isDynamicEntry: boolean
+  imports: string[]
+  dynamicImports: string[]
+  importedCss: string[]
+  importedAssets: string[]
+}
 
 type WorkerBundle = {
   entryFilename: string
   entryCode: string
+  chunkManifests: WorkerChunkManifest[]
   referencedAssets: Set<string>
   moduleIds: Set<string>
   watchedFiles: string[]
@@ -59,6 +74,14 @@ type WorkerBundleId = string
 
 /** `undefined` identifies the main bundle. */
 type BundleId = WorkerBundleId | undefined
+
+const workerManifests = new WeakMap<Environment, Manifest>()
+
+export function getWorkerManifest(
+  environment: Environment,
+): Manifest | undefined {
+  return workerManifests.get(environment)
+}
 
 class WorkerOutputCache {
   /**
@@ -90,6 +113,7 @@ class WorkerOutputCache {
     watchedFiles: string[],
     outputEntryFilename: string,
     outputEntryCode: string,
+    chunkManifests: WorkerChunkManifest[],
     outputAssets: WorkerBundleAsset[],
     moduleIds: Set<string>,
     logger: Logger,
@@ -100,6 +124,7 @@ class WorkerOutputCache {
     const bundle: WorkerBundle = {
       entryFilename: outputEntryFilename,
       entryCode: outputEntryCode,
+      chunkManifests: chunkManifests,
       referencedAssets: new Set(outputAssets.map((asset) => asset.fileName)),
       moduleIds,
       watchedFiles,
@@ -176,9 +201,12 @@ class WorkerOutputCache {
     childBundleIds.add(childBundleId)
   }
 
-  getLiveAssetFileNames(mainLiveModuleIds: Set<string>): Set<string> {
+  getLiveAssetFileNames(
+    rootBundleId: BundleId,
+    rootLiveModuleIds: Set<string>,
+  ): Set<string> {
     const liveBundles = new Set<string>()
-    const queue: [BundleId, Set<string>][] = [[undefined, mainLiveModuleIds]]
+    const queue: [BundleId, Set<string>][] = [[rootBundleId, rootLiveModuleIds]]
     while (queue.length > 0) {
       const [bundleId, moduleIds] = queue.shift()!
       const referencesByModule = this.bundleReferences.get(bundleId)
@@ -242,6 +270,50 @@ class WorkerOutputCache {
     return this.assets.values()
   }
 
+  getChunkManifest(liveFileNames?: Set<string>): Manifest {
+    const manifest: Manifest = {}
+    for (const bundle of this.bundles.values()) {
+      // Inline workers are bundled but their entry is not emitted.
+      if (!this.assets.has(bundle.entryFilename)) continue
+
+      const keysByFileName = new Map(
+        bundle.chunkManifests.map((chunk) => [
+          chunk.fileName,
+          `_worker_${chunk.fileName}`,
+        ]),
+      )
+
+      for (const chunk of bundle.chunkManifests) {
+        if (liveFileNames && !liveFileNames.has(chunk.fileName)) continue
+
+        const imports = chunk.imports.flatMap((fileName) => {
+          const key = keysByFileName.get(fileName)
+          return key ? [key] : []
+        })
+        const dynamicImports = chunk.dynamicImports.flatMap((fileName) => {
+          const key = keysByFileName.get(fileName)
+          return key ? [key] : []
+        })
+
+        manifest[keysByFileName.get(chunk.fileName)!] = {
+          src: chunk.originalFileName,
+          file: chunk.fileName,
+          css: chunk.importedCss.length > 0 ? chunk.importedCss : undefined,
+          assets:
+            chunk.importedAssets.length > 0 ? chunk.importedAssets : undefined,
+          isWorkerEntry: chunk.isEntry,
+          name: chunk.name,
+          isDynamicEntry: chunk.isDynamicEntry,
+          isWorker: true,
+          imports: imports.length > 0 ? imports : undefined,
+          dynamicImports:
+            dynamicImports.length > 0 ? dynamicImports : undefined,
+        }
+      }
+    }
+    return manifest
+  }
+
   /**
    * Emit the worker entry as an asset (once per build) and return the JS
    * expression referencing it: `import.meta.ROLLDOWN_FILE_URL_<referenceId>`. The
@@ -299,6 +371,26 @@ export function splitWorkerRequest(id: string): {
 }
 
 export const WORKER_FILE_ID = 'worker_file'
+
+export async function workerFileToDevUrl(
+  context: PluginContext,
+  file: string,
+  postfix: string,
+  workerType: WorkerType,
+): Promise<string> {
+  const assetUrl = await fileToUrl(context, file, 'string')
+  const query = `${WORKER_FILE_ID}&type=${workerType}`
+  if (
+    context.environment.mode === 'dev' &&
+    context.environment.config.server.fs.strict === 'extended'
+  ) {
+    const clientEnvironment =
+      context.environment.getTopLevelConfig().environments.client
+    clientEnvironment.safeModulePaths.addId(injectQuery(file + postfix, query))
+  }
+  return injectQuery(assetUrl + postfix, query)
+}
+
 const workerOutputCaches = new WeakMap<ResolvedConfig, WorkerOutputCache>()
 
 export function recordWorkerReference(
@@ -436,6 +528,29 @@ async function bundleWorkerEntry(
   }
 
   const moduleIds = collectIncludedModuleIds(result.output)
+  const chunkManifests = result.output.flatMap(
+    (output): WorkerChunkManifest[] => {
+      if (output.type !== 'chunk') return []
+      const metadata = chunkMetadataMap.get(output)
+      return [
+        {
+          fileName: output.fileName,
+          name: output.name,
+          originalFileName: getChunkOriginalFileName(
+            output,
+            config.root,
+            false,
+          ),
+          isEntry: output.isEntry,
+          isDynamicEntry: output.isDynamicEntry,
+          imports: output.imports,
+          dynamicImports: output.dynamicImports,
+          importedCss: [...metadata.importedCss],
+          importedAssets: [...metadata.importedAssets],
+        },
+      ]
+    },
+  )
 
   const {
     output: [outputChunk, ...outputChunks],
@@ -469,6 +584,7 @@ async function bundleWorkerEntry(
       watchedFiles,
       outputChunk.fileName,
       outputChunk.code,
+      chunkManifests,
       assets,
       moduleIds,
       config.logger,
@@ -537,11 +653,11 @@ export function webWorkerPostPlugin(_config: ResolvedConfig): Plugin {
       async handler(code, id) {
         // import.meta is unavailable in the IIFE worker, so we need to replace it
         if (this.environment.config.worker.format === 'iife') {
-          await init
+          await initEsModuleLexer()
 
-          let imports: readonly ImportSpecifier[]
+          let imports: readonly Import[]
           try {
-            imports = parse(code)[0]
+            imports = parseWithEsModuleLexer(code)[0]
           } catch {
             // ignore if parse fails
             return
@@ -549,9 +665,9 @@ export function webWorkerPostPlugin(_config: ResolvedConfig): Plugin {
 
           let injectedImportMeta = false
           let s: MagicString | undefined
-          for (const { s: start, e: end, d: dynamicIndex } of imports) {
+          for (const { type, start, end } of imports) {
             // is import.meta
-            if (dynamicIndex === -2) {
+            if (type === 'import-meta') {
               const prop = code.slice(end, end + 4)
               if (prop === '.url') {
                 s ||= new MagicString(code)
@@ -593,6 +709,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
     buildStart() {
       if (isWorker) return
       emittedAssets.clear()
+      workerManifests.delete(this.environment)
       workerOutputCaches.get(config)!.clearEntryReferenceIds(this.environment)
     },
 
@@ -630,6 +747,12 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
             const result = await bundleWorkerEntry(config, id)
             for (const file of result.watchedFiles) {
               this.addWatchFile(file)
+            }
+            // The entry is inlined, but assets referenced by the worker
+            // still need to be emitted during `load` since an HMR patch
+            // skips the generate phase.
+            if (this.environment.config.command === 'serve') {
+              emitWorkerAssetsForBundledDev(this, config)
             }
 
             const jsContent = `const jsContent = ${JSON.stringify(result.entryCode)};`
@@ -704,11 +827,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
           }
         } else {
           const { file, postfix } = splitWorkerRequest(id)
-          let url = await fileToUrl(this, file, 'string')
-          url = injectQuery(
-            `${url}${postfix}`,
-            `${WORKER_FILE_ID}&type=${workerType}`,
-          )
+          const url = await workerFileToDevUrl(this, file, postfix, workerType)
           urlCode = JSON.stringify(url)
         }
 
@@ -792,12 +911,18 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
       // Rolldown later tree-shakes the module that referenced them. This also
       // needs to run for worker sub-builds so dead nested workers don't become
       // referenced assets of their parent worker bundle.
-      if (shouldFilter) {
-        const rootBundleId = isWorker ? config.bundleChain.at(-1) : undefined
+      const rootBundleId = isWorker ? config.bundleChain.at(-1) : undefined
+      const liveFileNames = shouldFilter
+        ? cache.getLiveAssetFileNames(rootBundleId, liveModuleIds)
+        : undefined
+      if (liveFileNames) {
         for (const workerBundle of cache.getDeadDirectlyReferencedBundles(
           rootBundleId,
           liveModuleIds,
         )) {
+          // Still used through another live worker (e.g. its importer is
+          // tree-shaken here but kept in a worker).
+          if (liveFileNames.has(workerBundle.entryFilename)) continue
           const emittedAsset = bundle[workerBundle.entryFilename]
           if (emittedAsset?.type === 'asset') {
             delete bundle[workerBundle.entryFilename]
@@ -807,9 +932,11 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
 
       if (isWorker) return
 
-      const liveFileNames = shouldFilter
-        ? cache.getLiveAssetFileNames(liveModuleIds)
-        : undefined
+      workerManifests.set(
+        this.environment,
+        cache.getChunkManifest(liveFileNames),
+      )
+
       for (const asset of cache.getAssets()) {
         if (liveFileNames && !liveFileNames.has(asset.fileName)) continue
         if (emittedAssets.has(asset.fileName)) continue
