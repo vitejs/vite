@@ -156,7 +156,7 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
     (
       this: PluginContext,
       id: string,
-      options: LoadExtraOptions & {
+      options?: LoadExtraOptions & {
         /** Vite-only option to indicate SSR mode */
         ssr?: boolean | undefined
       },
@@ -168,7 +168,7 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
       this: TransformPluginContext,
       code: string,
       id: string,
-      options: TransformExtraOptions & {
+      options?: TransformExtraOptions & {
         /** Vite-only option to indicate SSR mode */
         ssr?: boolean | undefined
         /**
