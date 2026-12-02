@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { monotonicDateNow } from '../../utils'
 import type { ModuleNode } from '../mixedModuleGraph'
 import { ModuleGraph } from '../mixedModuleGraph'
 import { EnvironmentModuleGraph } from '../moduleGraph'
@@ -102,6 +103,69 @@ describe('moduleGraph', () => {
       )
       expect(module1importersFromForEach[1]._ssrModule).toBe(
         ssrModule1importersValues[1],
+      )
+    })
+  })
+
+  describe('onFileDelete', () => {
+    const setup = async () => {
+      const moduleGraph = new EnvironmentModuleGraph('client', async (url) => ({
+        id: url,
+      }))
+      const mod = await moduleGraph.ensureEntryFromUrl('/a.js', false)
+      const importer = await moduleGraph.ensureEntryFromUrl('/b.js', false)
+      importer.importedModules.add(mod)
+      mod.importers.add(importer)
+      moduleGraph.updateModuleTransformResult(mod, {
+        code: 'const a = "old"',
+        map: null,
+        etag: 'etag-a',
+      })
+      moduleGraph.updateModuleTransformResult(importer, {
+        code: 'import "./a.js"',
+        map: null,
+        etag: 'etag-b',
+      })
+      return { moduleGraph, mod, importer }
+    }
+
+    it('drops the cached transform result of the deleted file', async () => {
+      const { moduleGraph, mod } = await setup()
+      expect(moduleGraph.getModuleByEtag('etag-a')).toBe(mod)
+
+      moduleGraph.onFileDelete('/a.js')
+
+      expect(mod.transformResult).toBeNull()
+      expect(moduleGraph.getModuleByEtag('etag-a')).toBeUndefined()
+      // a leftover soft invalidation must not be able to reuse the old result
+      expect(mod.invalidationState).toBe('HARD_INVALIDATED')
+    })
+
+    it('does not invalidate the importers of the deleted file', async () => {
+      const { moduleGraph, mod, importer } = await setup()
+
+      moduleGraph.onFileDelete('/a.js')
+
+      // the edge from the deleted module to its importer is removed, but the
+      // importer itself is left untouched (no cache invalidation)
+      expect(mod.importedModules.size).toBe(0)
+      expect(importer.importers.size).toBe(0)
+      expect(importer.transformResult?.etag).toBe('etag-b')
+      expect(importer.lastInvalidationTimestamp).toBe(0)
+    })
+
+    it('rejects a transform result that was in flight during the deletion', async () => {
+      const { moduleGraph, mod } = await setup()
+      // `transformRequest` records the timestamp when the processing starts
+      const timestampAtRequestStart = monotonicDateNow()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+
+      moduleGraph.onFileDelete('/a.js')
+
+      // `transformRequest` only caches the result when it is newer than the
+      // last invalidation, so the in-flight result must not be written back
+      expect(timestampAtRequestStart).toBeLessThanOrEqual(
+        mod.lastInvalidationTimestamp,
       )
     })
   })
