@@ -3,14 +3,15 @@ import type {
   ImportKind,
   LoadResult,
   MinimalPluginContext,
-  ModuleType,
   ModuleTypeFilter,
   ObjectHook,
   PluginContext,
   PluginContextMeta,
+  LoadExtraOptions,
   ResolveIdResult,
   Plugin as RolldownPlugin,
   RolldownMagicString,
+  ResolveIdExtraOptions,
   TransformPluginContext,
   TransformResult,
 } from 'rolldown'
@@ -33,6 +34,11 @@ import type { HmrContext, HotUpdateOptions } from './server/hmr'
 import type { ModuleNode } from './server/mixedModuleGraph'
 import type { EnvironmentModuleNode } from './server/moduleGraph'
 import { arraify, asyncFlatten } from './utils'
+
+// TODO: use type from `rolldown`
+type TransformExtraOptions = Parameters<
+  Extract<RolldownPlugin['transform'], Function>
+>[2]
 
 /**
  * Vite plugins extends the Rollup plugin interface with a few extra
@@ -134,15 +140,14 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
       this: PluginContext,
       source: string,
       importer: string | undefined,
-      options: {
+      options: Omit<ResolveIdExtraOptions, 'kind'> & {
         kind?: ImportKind
-        custom?: CustomPluginOptions
+        /** Vite-only option to indicate SSR mode */
         ssr?: boolean | undefined
         /**
          * @internal
          */
         scan?: boolean | undefined
-        isEntry: boolean
       },
     ) => Promise<ResolveIdResult> | ResolveIdResult,
     { filter?: { id?: StringFilter<RegExp> } }
@@ -151,12 +156,9 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
     (
       this: PluginContext,
       id: string,
-      options?: {
+      options: LoadExtraOptions & {
+        /** Vite-only option to indicate SSR mode */
         ssr?: boolean | undefined
-        /** The module id without import attributes. Passed by Rolldown. */
-        rawId?: string
-        /** The import attributes the module was imported with. Passed by Rolldown. */
-        attributes?: Record<string, string>
       },
     ) => Promise<LoadResult> | LoadResult,
     { filter?: { id?: StringFilter } }
@@ -166,8 +168,8 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
       this: TransformPluginContext,
       code: string,
       id: string,
-      options?: {
-        moduleType: ModuleType
+      options: TransformExtraOptions & {
+        /** Vite-only option to indicate SSR mode */
         ssr?: boolean | undefined
         /**
          * A lazily-created MagicString instance for the module's code.

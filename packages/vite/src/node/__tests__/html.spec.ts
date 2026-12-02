@@ -1,13 +1,13 @@
-import { init, parse as parseImports } from 'es-module-lexer'
 import type { OutputBundle, OutputChunk } from 'rolldown'
 import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
 import { normalizePath } from '../utils'
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
-  await init()
+  await initEsModuleLexer()
 
   const config = await resolveConfig(
     { configFile: false, build: { modulePreload: false } },
@@ -24,7 +24,7 @@ test('buildHtmlPlugin escapes HTML proxy imports', async () => {
   `
   // @ts-expect-error transform.handler should exist
   const result = await plugin.transform.handler.call({ environment }, html, id)
-  const [imports] = parseImports(result.code)
+  const [imports] = parseWithEsModuleLexer(result.code)
   expect(imports.map((specifier) => specifier.specifier)).toStrictEqual([
     `${id}?html-proxy&index=0.js`,
     `${id}?html-proxy&inline-css&style-attr&index=1.css`,

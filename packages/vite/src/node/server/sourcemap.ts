@@ -51,7 +51,7 @@ export function getNodeModulesPackageRoot(
 const virtualSourceRE = /^(?:dep:|browser-external:|virtual:)|\0/
 
 export interface SourceMapLike {
-  sources: string[]
+  sources: (string | null)[]
   sourcesContent?: (string | null)[]
   sourceRoot?: string
 }
