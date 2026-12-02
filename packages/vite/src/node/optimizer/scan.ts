@@ -496,6 +496,25 @@ function rolldownScanPlugin(
         const src = srcMatch[1] || srcMatch[2] || srcMatch[3]
         js += `import ${JSON.stringify(src)}\n`
       } else if (content.trim()) {
+        let isSvelteInstanceScript = false
+        if (id.endsWith('.svelte')) {
+          let isModule = svelteModuleRE.test(openTag) // test for svelte5 <script module> syntax
+          if (!isModule) {
+            // fallback, test for svelte4 <script context="module"> syntax
+            const contextMatch = svelteScriptModuleRE.exec(openTag)
+            const context =
+              contextMatch &&
+              (contextMatch[1] || contextMatch[2] || contextMatch[3])
+            isModule = context === 'module'
+          }
+          if (isModule && raw.includes('#snippet')) {
+            // A module script can export snippets declared in the template.
+            js += `${extractImportPaths(content)}\n`
+            continue
+          }
+          isSvelteInstanceScript = !isModule
+        }
+
         // The reason why virtual modules are needed:
         // 1. There can be module scripts (`<script context="module">` in Svelte and `<script>` in Vue)
         // or local scripts (`<script>` in Svelte and `<script setup>` in Vue)
@@ -522,28 +541,12 @@ function rolldownScanPlugin(
 
         const virtualModulePath = JSON.stringify(virtualModulePrefix + key)
 
-        let addedImport = false
-
-        // For Svelte files, exports in <script context="module"> or <script module> means module exports,
-        // exports in <script> means component props. To avoid having two same export name from the
-        // star exports, we need to ignore exports in <script>
-        if (id.endsWith('.svelte')) {
-          let isModule = svelteModuleRE.test(openTag) // test for svelte5 <script module> syntax
-          if (!isModule) {
-            // fallback, test for svelte4 <script context="module"> syntax
-            const contextMatch = svelteScriptModuleRE.exec(openTag)
-            const context =
-              contextMatch &&
-              (contextMatch[1] || contextMatch[2] || contextMatch[3])
-            isModule = context === 'module'
-          }
-          if (!isModule) {
-            addedImport = true
-            js += `import ${virtualModulePath}\n`
-          }
-        }
-
-        if (!addedImport) {
+        if (isSvelteInstanceScript) {
+          // exports in <script context="module"> or <script module> means module exports,
+          // exports in <script> means component props. To avoid having two same export name from the
+          // star exports, we need to ignore exports in <script>
+          js += `import ${virtualModulePath}\n`
+        } else {
           js += `export * from ${virtualModulePath}\n`
         }
       }
