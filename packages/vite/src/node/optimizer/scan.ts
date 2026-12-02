@@ -104,8 +104,8 @@ const htmlTypesRE = /\.(?:html|vue|svelte|astro|imba)$/
 
 // A simple regex to detect import sources. This is only used on
 // <script lang="ts"> blocks in vue (setup only) or svelte files, since
-// seemingly unused imports are dropped by esbuild when transpiling TS which
-// prevents it from crawling further.
+// seemingly unused imports are dropped when transpiling TS which
+// prevents the scanner from crawling further.
 // We can't use es-module-lexer because it can't handle TS, and don't want to
 // use Acorn because it's slow. Luckily this doesn't have to be bullet proof
 // since even missed imports can be caught at runtime, and false positives will
@@ -502,7 +502,7 @@ function rolldownScanPlugin(
         // 2. There can be multiple module scripts in html
         // We need to handle these separately in case variable names are reused between them
 
-        // append imports in TS to prevent esbuild from removing them
+        // append imports in TS to prevent the transpiler from removing them
         // since they may be used in the template
         const contents =
           content + (loader.startsWith('ts') ? extractImportPaths(content) : '')
@@ -657,8 +657,8 @@ function rolldownScanPlugin(
         }
 
         // Externalized file types -----------------------------------------------
-        // these are done on raw ids using esbuild's native regex filter so it
-        // should be faster than doing it in the catch-all via js
+        // these are checked on raw ids before attempting resolution, so that
+        // known non-JS types can be externalized early.
         // they are done after the bare import resolve because a package name
         // may end with these extensions
 
@@ -718,7 +718,7 @@ function rolldownScanPlugin(
     },
     // for jsx/tsx, we need to access the content and check for
     // presence of import.meta.glob, since it results in import relationships
-    // but isn't crawled by esbuild.
+    // but isn't crawled by the scanner.
     ...(environment.config.oxc && environment.config.oxc.jsxInject
       ? [
           {
@@ -762,10 +762,10 @@ function rolldownScanPlugin(
 
 /**
  * when using TS + (Vue + `<script setup>`) or Svelte, imports may seem
- * unused to esbuild and dropped in the build output, which prevents
- * esbuild from crawling further.
+ * unused to the transpiler and dropped in the output, which prevents
+ * the scanner from crawling further.
  * the solution is to add `import 'x'` for every source to force
- * esbuild to keep crawling due to potential side effects.
+ * the scanner to keep crawling due to potential side effects.
  */
 function extractImportPaths(code: string) {
   // empty singleline & multiline comments to avoid matching comments
