@@ -16,6 +16,8 @@ The transform is performed with Oxc Transformer and the value should be a valid 
 
 Note the build will output a warning if the code contains features that cannot be safely transpiled by Oxc. See [Oxc docs](https://oxc.rs/docs/guide/usage/transformer/lowering#warnings) for more details.
 
+`build.target` only applies to `vite build`. It does not change how code is transformed during `vite dev`; use [`oxc.target`](/config/shared-options#oxc) to control the transform target in development (it defaults to `esnext` for minimal transpilation).
+
 ## build.modulePreload
 
 - **Type:** `boolean | { polyfill?: boolean, resolveDependencies?: ResolveModulePreloadDependenciesFn }`
