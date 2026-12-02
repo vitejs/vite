@@ -426,11 +426,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
   const hasPartialImportMap = (environment: PartialEnvironment) => {
     const options =
       environment.config.build.rolldownOptions.experimental?.chunkImportMap
-    return (
-      typeof options === 'object' &&
-      'include' in options &&
-      options.include != null
-    )
+    return typeof options === 'object' && options.include != null
   }
 
   const renderBuiltUrl = config.experimental.renderBuiltUrl
