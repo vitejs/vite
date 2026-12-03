@@ -35,18 +35,11 @@ const fetchPath = (p: string) => {
   })
 }
 
-test(
-  'should have no 404s',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so its relative `url()` gives a 404',
-    { vite: [22863] },
-  ),
-  () => {
-    browserLogs.forEach((msg) => {
-      expect(msg).not.toMatch('404')
-    })
-  },
-)
+test('should have no 404s', () => {
+  browserLogs.forEach((msg) => {
+    expect(msg).not.toMatch('404')
+  })
+})
 
 test.runIf(isBuild)(
   'should not warn about VITE_ASSET tokens in image-set',
@@ -420,26 +413,19 @@ describe('css url() references', () => {
     expect(await getBg('.css-image-set-svg')).toMatch(/data:image\/svg\+xml,.+/)
   })
 
-  test(
-    'url() with svg in .css?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so the svg in its `url()` is not inlined',
-      { vite: [22863] },
-    ),
-    async () => {
-      const bg = await getBg('.css-url-svg-in-url')
-      expect(bg).toMatch(/data:image\/svg\+xml,.+/)
-      expect(bg).toContain('blue')
-      expect(bg).not.toContain('red')
+  test('url() with svg in .css?url', async () => {
+    const bg = await getBg('.css-url-svg-in-url')
+    expect(bg).toMatch(/data:image\/svg\+xml,.+/)
+    expect(bg).toContain('blue')
+    expect(bg).not.toContain('red')
 
-      if (isServe) {
-        editFile('nested/fragment-bg-hmr2.svg', (code) =>
-          code.replace('fill="blue"', 'fill="red"'),
-        )
-        await expect.poll(() => getBg('.css-url-svg')).toMatch('red')
-      }
-    },
-  )
+    if (isServe) {
+      editFile('nested/fragment-bg-hmr2.svg', (code) =>
+        code.replace('fill="blue"', 'fill="red"'),
+      )
+      await expect.poll(() => getBg('.css-url-svg-in-url')).toMatch('red')
+    }
+  })
 
   test.runIf(isServe)('non inlined url() HMR', async () => {
     const bg = await getBg('.css-url-non-inline-hmr')
@@ -663,21 +649,14 @@ test('?url import', async () => {
   )
 })
 
-test(
-  '?url import on css',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, instead of being emitted as a CSS file',
-    { vite: [22863] },
-  ),
-  async () => {
-    const txt = await page.textContent('.url-css')
-    expect(txt).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
-        : '/foo/bar/css/icons.css',
-    )
-  },
-)
+test('?url import on css', async () => {
+  const txt = await page.textContent('.url-css')
+  expect(txt).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
+      : '/foo/bar/css/icons.css',
+  )
+})
 
 describe('unicode url', () => {
   test('from js import', async () => {

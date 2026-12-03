@@ -333,6 +333,34 @@ describe.runIf(isServe)('serve', () => {
     `)
   })
 
+  test('css imported with ?url', async () => {
+    const url = await page.textContent('.url-imported-url')
+    const res = await page.request.get(new URL(url, page.url()).href, {
+      headers: {
+        accept: 'text/css',
+      },
+    })
+    const css = await res.text()
+    expect(css).toContain('sourceMappingURL')
+    const map = extractSourcemap(css)
+    expect(map.mappings).not.toBe('')
+    expect(map.sources).toStrictEqual([
+      expect.stringMatching(/(?:^|\/)be-imported\.css$/),
+      expect.stringMatching(/(?:^|\/)url-imported\.css$/),
+    ])
+  })
+
+  test.runIf(isBundledDev)('css ?url sourcemap with one source', async () => {
+    await expect.poll(() => page.textContent('.single-source-url')).toBeTruthy()
+    const url = await page.textContent('.single-source-url')
+    const response = await page.request.get(new URL(url, page.url()).href)
+    const map = extractSourcemap(await response.text())
+    expect(map.mappings).not.toBe('')
+    expect(map.sources).toStrictEqual([
+      expect.stringMatching(/(?:^|\/)imported\.less$/),
+    ])
+  })
+
   test('should not output missing source file warning', () => {
     serverLogs.forEach((log) => {
       expect(log).not.toMatch(/Sourcemap for .+ points to missing source files/)
