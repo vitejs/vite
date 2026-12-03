@@ -1,1 +1,3 @@
-export const value = 'initial'
+export const value = 'updated-again'
+
+import.meta.hot?.accept()

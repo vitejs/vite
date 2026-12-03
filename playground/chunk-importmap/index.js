@@ -8,9 +8,7 @@ import myWorker from './worker.js?worker'
 document.querySelector('.js').textContent = 'js: ok'
 
 document.querySelector('.importmap').textContent = JSON.stringify(
-  JSON.parse(
-    document.head.querySelector('script[type="importmap"]')?.textContent,
-  ),
+  JSON.parse(document.getElementById('authored-importmap').textContent),
   null,
   2,
 )
