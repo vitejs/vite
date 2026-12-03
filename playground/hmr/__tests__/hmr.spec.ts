@@ -898,6 +898,19 @@ if (!isBuild) {
       })
 
       describe('dynamic import(...)', () => {
+        if (isBundledDev) {
+          // Bundled dev compiles `import()`ed modules lazily, on the first
+          // request. Rolldown starts watching a lazily compiled file only after
+          // the compile returns, so an edit made a few ms after a file's first
+          // compile can be missed (seen on Windows). Load the page once so the
+          // modules are compiled and watched before a test edits them.
+          beforeAll(async () => {
+            await untilBrowserLogAfterNavigation(
+              () => openPage(`${baseDir}/dynamic-imports`),
+              [CONNECTED, '>>> ready <<<'],
+            )
+          })
+        }
         testStarExports('dynamic-imports')
       })
     })
