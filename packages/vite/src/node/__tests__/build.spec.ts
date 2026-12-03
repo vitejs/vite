@@ -1798,6 +1798,43 @@ test('chunkImportMap with a non-root base', async () => {
   expect(entry.code).toContain(JSON.stringify(cssSpecifier.slice(base.length)))
 })
 
+test('chunkImportMap takes precedence over an existing import map', async () => {
+  const root = await fsp.mkdtemp(join(tmpdir(), 'vite-chunk-import-map-'))
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+  const existingImportMap = '{"imports":{"example":"/example.js"}}'
+  await fsp.writeFile(
+    join(root, 'index.html'),
+    `<script type="importmap">${existingImportMap}</script>
+     <script type="module">import('./lazy.js')</script>`,
+  )
+  await fsp.writeFile(join(root, 'lazy.js'), 'console.log("lazy chunk")')
+
+  const result = await build({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    build: { chunkImportMap: true, write: false },
+  })
+  assert('output' in result)
+  const html = result.output.find((output) => output.fileName === 'index.html')
+  const generatedImportMap = result.output.find(
+    (output) => output.fileName === 'importmap.json',
+  )
+  assert(html?.type === 'asset' && generatedImportMap?.type === 'asset')
+
+  const importMaps = Array.from(
+    html.source
+      .toString()
+      .matchAll(/<script type="importmap">(.*?)<\/script>/gs),
+    (match) => match[1],
+  )
+  expect(importMaps).toStrictEqual([
+    generatedImportMap.source.toString(),
+    existingImportMap,
+  ])
+})
+
 test('chunkImportMap file names do not depend on the build folder', async () => {
   const fixture = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
   const parent = await fsp.realpath(
