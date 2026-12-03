@@ -158,15 +158,21 @@ export function expandGlobIds(id: string, config: ResolvedConfig): string[] {
 }
 
 function getFirstExportStringValue(
-  obj: string | string[] | Record<string, any>,
+  obj: string | string[] | Record<string, any> | null | undefined,
 ): string | undefined {
-  if (typeof obj === 'string') {
+  if (!obj) {
+    return undefined
+  } else if (typeof obj === 'string') {
     return obj
   } else if (Array.isArray(obj)) {
-    return obj[0]
+    for (const item of obj) {
+      const value = getFirstExportStringValue(item)
+      if (value) return value
+    }
   } else {
     for (const key in obj) {
-      return getFirstExportStringValue(obj[key])
+      const value = getFirstExportStringValue(obj[key])
+      if (value) return value
     }
   }
 }
