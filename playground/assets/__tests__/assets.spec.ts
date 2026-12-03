@@ -503,26 +503,14 @@ describe('meta', () => {
 
 describe('svg fragments', () => {
   // 404 is checked already, so here we just ensure the urls end with #fragment
-  test(
-    'img url',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      const img = await page.$('.svg-frag-img')
-      expect(await img.getAttribute('src')).toMatch(/svg#icon-clock-view$/)
-    },
-  )
+  test('img url', async () => {
+    const img = await page.$('.svg-frag-img')
+    expect(await img.getAttribute('src')).toMatch(/svg#icon-clock-view$/)
+  })
 
-  test(
-    'via css url()',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      expect(await getBg('.icon')).toMatch(/svg#icon-clock-view"\)$/)
-    },
-  )
+  test('via css url()', async () => {
+    expect(await getBg('.icon')).toMatch(/svg#icon-clock-view"\)$/)
+  })
 
   test('from js import', async () => {
     const img = await page.$('.svg-frag-import')
@@ -532,17 +520,11 @@ describe('svg fragments', () => {
     )
   })
 
-  test(
-    'url with an alias',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      expect(await getBg('.icon-clock-alias')).toMatch(
-        /\.svg#icon-clock-view"\)$/,
-      )
-    },
-  )
+  test('url with an alias', async () => {
+    expect(await getBg('.icon-clock-alias')).toMatch(
+      /\.svg#icon-clock-view"\)$/,
+    )
+  })
 })
 
 test('Unknown extension assets import', async () => {
@@ -608,19 +590,13 @@ test('?no-inline svg import', async () => {
   )
 })
 
-test(
-  '?no-inline svg import -- multiple postfix',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(await page.textContent('.no-inline-svg-mp')).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/fragment-[-\w]{8}\.svg\?foo=bar/
-        : '/foo/bar/nested/fragment.svg?no-inline&foo=bar',
-    )
-  },
-)
+test('?no-inline svg import -- multiple postfix', async () => {
+  expect(await page.textContent('.no-inline-svg-mp')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/fragment-[-\w]{8}\.svg\?foo=bar/
+      : '/foo/bar/nested/fragment.svg?no-inline&foo=bar',
+  )
+})
 
 test('?inline png import', async () => {
   expect(await page.textContent('.inline-png')).toMatch(
@@ -751,43 +727,27 @@ test('new URL(`${dynamic}`, import.meta.url)', async () => {
   )
 })
 
-test(
-  'new URL(`./${dynamic}?abc`, import.meta.url)',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(await page.textContent('.dynamic-import-meta-url-1-query')).toMatch(
-      isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
-    )
-    expect(await page.textContent('.dynamic-import-meta-url-2-query')).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
-        : '/foo/bar/nested/asset.png?abc',
-    )
-  },
-)
+test('new URL(`./${dynamic}?abc`, import.meta.url)', async () => {
+  expect(await page.textContent('.dynamic-import-meta-url-1-query')).toMatch(
+    isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
+  )
+  expect(await page.textContent('.dynamic-import-meta-url-2-query')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
+      : '/foo/bar/nested/asset.png?abc',
+  )
+})
 
-test(
-  'new URL(`./${1 === 0 ? static : dynamic}?abc`, import.meta.url)',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(
-      await page.textContent('.dynamic-import-meta-url-1-ternary'),
-    ).toMatch(
-      isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
-    )
-    expect(
-      await page.textContent('.dynamic-import-meta-url-2-ternary'),
-    ).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
-        : '/foo/bar/nested/asset.png?abc',
-    )
-  },
-)
+test('new URL(`./${1 === 0 ? static : dynamic}?abc`, import.meta.url)', async () => {
+  expect(await page.textContent('.dynamic-import-meta-url-1-ternary')).toMatch(
+    isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
+  )
+  expect(await page.textContent('.dynamic-import-meta-url-2-ternary')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
+      : '/foo/bar/nested/asset.png?abc',
+  )
+})
 
 test("new URL(/* @vite-ignore */ 'non-existent', import.meta.url)", async () => {
   // the inlined script tag is extracted in a separate file
