@@ -28,6 +28,8 @@
   <p class="imported-sugarss">&lt;imported sugarss&gt;</p>
 
   <p class="input-map">&lt;input source-map&gt;</p>
+
+  <p>&lt;imported with ?url&gt;: <span class="url-imported-url"></span></p>
 </div>
 
 <script type="module">
@@ -48,6 +50,10 @@
   import './imported.sss'
 
   import './input-map.css'
+
+  import urlImportedUrl from './url-imported.css?url'
+
+  document.querySelector('.url-imported-url').textContent = urlImportedUrl
 </script>
 
 <iframe src="virtual.html"></iframe>
