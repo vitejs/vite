@@ -5,6 +5,7 @@ import {
   parseWithEsModuleLexer,
 } from '../../es-module-lexer'
 import {
+  findPreloadMarker,
   getChunkImportMapKeySignatures,
   isCssPreloadUrl,
   matchImportsToPreloadMarkers,
@@ -181,6 +182,14 @@ function match(code: string) {
   )
   return matchImportsToPreloadMarkers(code, imports)
 }
+
+test.for(['"', '`'])(
+  'findPreloadMarker matches the string argument of a marker (quote: %s)',
+  (quote) => {
+    const marker = `${preloadMarker}(${quote}assets/it's.js,assets/b.js${quote})`
+    expect(findPreloadMarker(`a();\n${marker};`)?.[0]).toBe(marker)
+  },
+)
 
 describe('matchImportsToPreloadMarkers', () => {
   test('returns an empty array when there are no imports', () => {
