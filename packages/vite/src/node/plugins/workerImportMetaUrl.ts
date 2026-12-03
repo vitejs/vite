@@ -9,7 +9,7 @@ import type { ResolvedConfig } from '../config'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Plugin } from '../plugin'
-import { evalValue, transformStableResult } from '../utils'
+import { argsSep, evalValue, transformStableResult } from '../utils'
 import { toOutputFilePathInJSForBundledDev } from './asset'
 import { hasViteIgnoreRE } from './importAnalysis'
 import type { InternalResolveOptions } from './resolve'
@@ -187,8 +187,10 @@ async function getWorkerType(
   return 'classic'
 }
 
-export const workerImportMetaUrlRE: RegExp =
-  /\bnew\s+(?:Worker|SharedWorker)\s*\(\s*(new\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\))/dg
+export const workerImportMetaUrlRE: RegExp = new RegExp(
+  `\\bnew\\s+(?:Worker|SharedWorker)\\s*\\(\\s*(new\\s+URL\\s*\\(\\s*('[^']+'|"[^"]+"|\`[^\`]+\`)${argsSep},${argsSep}import\\.meta\\.url${argsSep}(?:,${argsSep})?\\))`,
+  'dg',
+)
 
 export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
   let workerResolver: ResolveIdFn
