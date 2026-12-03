@@ -1,0 +1,4 @@
+.lib {
+  background: url(./image.png);
+  mask: url('#shape');
+}

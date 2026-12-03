@@ -595,6 +595,21 @@ describe('preprocessCSS', () => {
     `)
   })
 
+  test('rebases the urls of inlined imports', async () => {
+    const resolvedConfig = await resolveConfig({ configFile: false }, 'serve')
+    const result = await preprocessCSS(
+      `@import "./nested/lib.css";`,
+      path.resolve(dirname, 'fixtures/preprocess-css-import-url/entry.css'),
+      resolvedConfig,
+    )
+    expect(result.code).toMatchInlineSnapshot(`
+      ".lib {
+        background: url(nested/image.png);
+        mask: url('#shape');
+      }"
+    `)
+  })
+
   test('works with lightningcss', async () => {
     const resolvedConfig = await resolveConfig(
       {
