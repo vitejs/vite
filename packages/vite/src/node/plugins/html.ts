@@ -1269,34 +1269,29 @@ export function postImportMapHook(
       config.command === 'build' &&
       config.environments.client.build.chunkImportMap
 
+    let existingImportMap: string | undefined
     if (importMapAppendRE.test(html)) {
-      let importMap: string | undefined
       html = html.replace(importMapRE, (match) => {
-        importMap = match
+        existingImportMap = match
         return ''
       })
 
-      if (importMap) {
-        html = html.replace(
-          importMapAppendRE,
-          (match) => `${importMap}\n${match}`,
+      if (existingImportMap && chunkImportMapEnabled) {
+        // https://caniuse.com/mdn-html_elements_script_type_importmap_multiple_import_maps
+        this.warn(
+          `The \`build.chunkImportMap\` option is enabled but an import map also exists in the input HTML file.` +
+            ` This leads to multiple import maps generated in the output HTML, which is not supported by older browsers and Firefox.`,
         )
-        if (chunkImportMapEnabled) {
-          // https://caniuse.com/mdn-html_elements_script_type_importmap_multiple_import_maps
-          this.warn(
-            `The \`build.chunkImportMap\` option is enabled but an import map also exists in the input HTML file.` +
-              ` This leads to multiple import maps generated in the output HTML, which is not supported by older browsers and Firefox.`,
-          )
-        }
       }
     }
 
+    let generatedImportMap: string | undefined
     if (chunkImportMapEnabled) {
       const nonce = config.html?.cspNonce
       const importMap = bundle![
         getImportMapFilename(config.environments.client)
       ] as OutputAsset
-      const importMapHtml = serializeTag({
+      generatedImportMap = serializeTag({
         tag: 'script',
         attrs: { type: 'importmap', ...(nonce ? { nonce } : {}) },
         children:
@@ -1304,18 +1299,20 @@ export function postImportMapHook(
             ? importMap.source
             : decoder.decode(importMap.source),
       })
-      if (importMapAppendRE.test(html)) {
-        // NOTE: insert before the existing import map so that our import map takes precedence
-        html = html.replace(
-          importMapAppendRE,
-          (match) => `${importMapHtml}\n${match}`,
-        )
-      } else {
-        html = `${importMapHtml}\n${html}`
-      }
     }
 
-    return html
+    // The first import map takes precedence when entries conflict.
+    const importMaps = [generatedImportMap, existingImportMap]
+      .filter(Boolean)
+      .join('\n')
+    if (importMaps && importMapAppendRE.test(html)) {
+      return html.replace(
+        importMapAppendRE,
+        (match) => `${importMaps}\n${match}`,
+      )
+    }
+
+    return generatedImportMap ? `${generatedImportMap}\n${html}` : html
   }
 }
 
