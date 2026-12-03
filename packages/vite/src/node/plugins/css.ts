@@ -657,27 +657,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           dataToEsm(modules, { namedExports: true, preferConst: true })
 
         if (config.command === 'serve') {
-          if (this.environment.config.isBundled && transformOnlyRE.test(id)) {
-            const filename = cleanUrl(id)
-            const referenceId = this.emitFile({
-              type: 'asset',
-              name: path.basename(filename, path.extname(filename)) + '.css',
-              originalFileName: normalizePath(
-                path.relative(config.root, filename),
-              ),
-              source: css,
-            })
-            const outputUrl = toOutputFilePathInJSForBundledDev(
-              this.environment,
-              this.getFileName(referenceId),
-            )
-            return {
-              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
-              moduleSideEffects: false,
-              moduleType: 'js',
-            }
-          }
-
           const getContentWithSourcemap = async (content: string) => {
             if (this.environment.config.dev.sourcemap.css) {
               const sourcemap = this.getCombinedSourcemap()
@@ -691,6 +670,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               return getCodeWithSourcemap('css', content, sourcemap)
             }
             return content
+          }
+
+          if (this.environment.config.isBundled && transformOnlyRE.test(id)) {
+            const filename = cleanUrl(id)
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: path.basename(filename, path.extname(filename)) + '.css',
+              originalFileName: normalizePath(
+                path.relative(config.root, filename),
+              ),
+              source: await getContentWithSourcemap(css),
+            })
+            const outputUrl = toOutputFilePathInJSForBundledDev(
+              this.environment,
+              this.getFileName(referenceId),
+            )
+            return {
+              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+              moduleSideEffects: false,
+              moduleType: 'js',
+            }
           }
 
           if (isDirectCSSRequest(id)) {
