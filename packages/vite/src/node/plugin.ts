@@ -150,7 +150,7 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
         scan?: boolean | undefined
       },
     ) => Promise<ResolveIdResult> | ResolveIdResult,
-    { filter?: { id?: StringFilter<RegExp> } }
+    { filter?: { id?: StringFilter<RegExp> }; cache?: boolean }
   >
   load?: ObjectHook<
     (
@@ -161,7 +161,7 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
         ssr?: boolean | undefined
       },
     ) => Promise<LoadResult> | LoadResult,
-    { filter?: { id?: StringFilter } }
+    { filter?: { id?: StringFilter }; cache?: boolean }
   >
   transform?: ObjectHook<
     (
@@ -191,6 +191,7 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
         code?: StringFilter
         moduleType?: ModuleTypeFilter
       }
+      cache?: boolean
     }
   >
   /**
