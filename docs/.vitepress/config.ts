@@ -475,6 +475,7 @@ const config = defineConfig({
       ctx.head.push(
         ['link', { rel: 'canonical', href: canonicalUrl }],
         ['meta', { property: 'og:title', content: ctx.pageData.title }],
+        ['meta', { property: 'og:url', content: canonicalUrl }],
       )
     }
 
