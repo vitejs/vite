@@ -1,5 +1,7 @@
+import { stripVTControlCharacters } from 'node:util'
+import { x } from 'tinyexec'
 import { expect, test } from 'vitest'
-import { editFile, isServe, page } from '~utils'
+import { editFile, isServe, page, rootDir, viteBinPath } from '~utils'
 import { port, streams } from './serve'
 
 test('cli should work', async () => {
@@ -18,6 +20,19 @@ test('cli should work', async () => {
   } finally {
     page.off('console', onConsole)
   }
+})
+
+test.runIf(isServe)('prints the plugin above the stack', async () => {
+  const { stderr } = await x(
+    viteBinPath,
+    ['build', '--config', 'vite.config.throws.mjs'],
+    { nodeOptions: { cwd: rootDir } },
+  )
+  const output = stripVTControlCharacters(stderr)
+
+  expect(output).toContain(
+    'error during build:\n  Plugin: throws\n  Error: missing apiKey',
+  )
 })
 
 test.runIf(isServe)('should restart', async () => {
