@@ -1,7 +1,21 @@
-import type { LoadResult } from 'rolldown'
-import { describe, expect, onTestFinished, test, vi } from 'vitest'
+import { execSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { LoadResult, RolldownOutput } from 'rolldown'
+import {
+  type TestContext,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest'
+import { isWindows } from '../../../shared/utils'
+import { build } from '../../build'
 import { browserExternalId, optionalPeerDepId } from '../../plugins/resolve'
 import { createServer } from '../../server'
+import { normalizePath } from '../../utils'
 
 describe('externalized module error stubs escape module names', () => {
   // If this payload is interpolated into the generated code without escaping,
@@ -80,5 +94,78 @@ describe('externalized module error stubs escape module names', () => {
         `Could not resolve "${peerDep}" imported by "${parentDep}". Is it installed?`,
       ),
     )
+  })
+})
+
+// https://github.com/vitejs/vite/issues/24250
+describe.runIf(isWindows)('link target with an 8.3 short name', () => {
+  // `linked` is a junction to `lib`, whose target has the short name of the root
+  function createRoot(skip: TestContext['skip']) {
+    const root = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'vite-resolve-')),
+    )
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
+
+    const shortName = execSync('for %I in (.) do @echo %~snxI', {
+      cwd: root,
+      encoding: 'utf-8',
+    }).trim()
+    skip(shortName === path.basename(root), 'the drive has no short names')
+
+    fs.mkdirSync(path.join(root, 'lib'))
+    fs.writeFileSync(
+      path.join(root, 'lib/state.js'),
+      'export const state = {}\n',
+    )
+    fs.writeFileSync(
+      path.join(root, 'main.js'),
+      `import { state } from './lib/state.js'
+import { state as linkedState } from './linked/state.js'
+console.log(state === linkedState)
+`,
+    )
+    fs.symlinkSync(
+      path.join(root, '..', shortName, 'lib'),
+      path.join(root, 'linked'),
+      'junction',
+    )
+    return root
+  }
+
+  test('resolves to the long path in dev', async ({ skip }) => {
+    const root = createRoot(skip)
+    const server = await createServer({
+      configFile: false,
+      root,
+      logLevel: 'error',
+      server: { middlewareMode: true, ws: false },
+    })
+    onTestFinished(() => server.close())
+
+    const resolved = await server.environments.client.pluginContainer.resolveId(
+      './linked/state.js',
+      path.join(root, 'main.js'),
+    )
+    expect(resolved?.id).toBe(normalizePath(path.join(root, 'lib/state.js')))
+  })
+
+  test('is bundled once in build', async ({ skip }) => {
+    const root = createRoot(skip)
+    const result = (await build({
+      configFile: false,
+      root,
+      logLevel: 'error',
+      build: {
+        write: false,
+        rolldownOptions: { input: path.join(root, 'main.js') },
+      },
+    })) as RolldownOutput
+
+    const moduleIds = result.output.flatMap((item) =>
+      item.type === 'chunk' ? item.moduleIds : [],
+    )
+    expect(
+      moduleIds.filter((id) => path.basename(id) === 'state.js'),
+    ).toStrictEqual([normalizePath(path.join(root, 'lib/state.js'))])
   })
 })
