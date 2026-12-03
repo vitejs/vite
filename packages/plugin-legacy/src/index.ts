@@ -209,6 +209,10 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
   let targets: Options['targets']
   const modernTargets: Options['modernTargets'] =
     options.modernTargets || modernTargetsBabel
+  const resolveLegacyTargets = (root: string) =>
+    options.targets ||
+    browserslistLoadConfig({ path: root }) ||
+    'last 2 versions and not dead, > 0.3%, Firefox ESR'
 
   const genLegacy = options.renderLegacyChunks !== false
   const genModern = options.renderModernChunks !== false
@@ -278,15 +282,6 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           config.build = {}
         }
 
-        if (genLegacy && !config.build.cssTarget) {
-          // Hint for esbuild that we are targeting legacy browsers when minifying CSS.
-          // Full CSS compat table available at https://github.com/evanw/esbuild/blob/78e04680228cf989bdd7d471e02bbc2c8d345dc9/internal/compat/css_table.go
-          // But note that only the `HexRGBA` feature affects the minify outcome.
-          // HSL & rebeccapurple values will be minified away regardless the target.
-          // So targeting `chrome61` suffices to fix the compatibility issue.
-          config.build.cssTarget = 'chrome61'
-        }
-
         if (genLegacy) {
           // Vite's default target browsers are **not** the same.
           // See https://github.com/vitejs/vite/pull/10052#issuecomment-1242076461
@@ -303,6 +298,27 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           config.build.target = browserslistToEsbuild(options.modernTargets)
         } else {
           config.build.target = modernTargetsEsbuild
+        }
+
+        if (genLegacy && !config.build.cssTarget) {
+          // The CSS is shared by the legacy and modern chunks, and Lightning CSS
+          // uses the target to decide which syntax to lower and which vendor
+          // prefixes to keep, so target both sets of browsers.
+          // `chrome61` is kept so that no `#RRGGBBAA` colors are generated.
+          const { default: browserslistToEsbuild } =
+            await import('browserslist-to-esbuild')
+          const legacyTargets = resolveLegacyTargets(
+            path.resolve(config.root ?? ''),
+          )
+          config.build.cssTarget = [
+            'chrome61',
+            // babel-style object targets cannot be converted
+            ...(typeof legacyTargets === 'object' &&
+            !Array.isArray(legacyTargets)
+              ? []
+              : browserslistToEsbuild(legacyTargets)),
+            ...config.build.target,
+          ]
         }
       }
 
@@ -483,10 +499,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
         return
       }
 
-      targets =
-        options.targets ||
-        browserslistLoadConfig({ path: config.root }) ||
-        'last 2 versions and not dead, > 0.3%, Firefox ESR'
+      targets = resolveLegacyTargets(config.root)
       if (isDebug) {
         console.log(`[@vitejs/plugin-legacy] targets:`, targets)
       }
