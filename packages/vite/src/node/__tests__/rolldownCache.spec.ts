@@ -32,7 +32,9 @@ const createProject = (files: Record<string, string | Buffer>) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     writeOld(path.join(root, file), content)
   }
-  return normalizePath(fs.realpathSync(root))
+  // Like `config.root`. On Windows, only the native realpath turns a short
+  // name such as `RUNNER~1` into the long name.
+  return normalizePath(fs.realpathSync.native(root))
 }
 
 describe('hashForCacheKey', () => {
