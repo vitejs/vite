@@ -1,7 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
-import { isBuild, testDir } from '~utils'
+import { isBuild, page, serverLogs, testDir } from '~utils'
+
+test('does not warn for CSS ?url imports in workers', async () => {
+  await expect.poll(() => page.textContent('.css-url')).toBeTruthy()
+  expect(serverLogs.join('\n')).not.toMatch(
+    /Sourcemap is likely to be incorrect[^\n]*vite:css-post/,
+  )
+})
 
 describe.runIf(isBuild)('build', () => {
   // assert correct files

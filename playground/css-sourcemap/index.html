@@ -30,6 +30,9 @@
   <p class="input-map">&lt;input source-map&gt;</p>
 
   <p>&lt;imported with ?url&gt;: <span class="url-imported-url"></span></p>
+  <p>
+    &lt;single source with ?url&gt;: <span class="single-source-url"></span>
+  </p>
 </div>
 
 <script type="module">
@@ -54,6 +57,12 @@
   import urlImportedUrl from './url-imported.css?url'
 
   document.querySelector('.url-imported-url').textContent = urlImportedUrl
+
+  if (import.meta.env.DEV) {
+    import('./imported.less?url').then(({ default: url }) => {
+      document.querySelector('.single-source-url').textContent = url
+    })
+  }
 </script>
 
 <iframe src="virtual.html"></iframe>

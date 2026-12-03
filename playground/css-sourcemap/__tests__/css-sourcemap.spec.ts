@@ -350,6 +350,17 @@ describe.runIf(isServe)('serve', () => {
     ])
   })
 
+  test.runIf(isBundledDev)('css ?url sourcemap with one source', async () => {
+    await expect.poll(() => page.textContent('.single-source-url')).toBeTruthy()
+    const url = await page.textContent('.single-source-url')
+    const response = await page.request.get(new URL(url, page.url()).href)
+    const map = extractSourcemap(await response.text())
+    expect(map.mappings).not.toBe('')
+    expect(map.sources).toStrictEqual([
+      expect.stringMatching(/(?:^|\/)imported\.less$/),
+    ])
+  })
+
   test('should not output missing source file warning', () => {
     serverLogs.forEach((log) => {
       expect(log).not.toMatch(/Sourcemap for .+ points to missing source files/)
