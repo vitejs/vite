@@ -762,6 +762,21 @@ describe('plugin hook errors', () => {
     })
   }
 
+  for (const hook of ['load', 'transform'] as const) {
+    test(`${hook} hook error has the module id`, async () => {
+      const plugin = {
+        name: 'throws',
+        [hook]() {
+          throw new Error('missing apiKey')
+        },
+      } as Plugin
+
+      await expect(transformRequestWithPlugin(plugin)).rejects.toMatchObject({
+        id: RESOLVED_ENTRY_ID,
+      })
+    })
+  }
+
   for (const hook of ['hotUpdate', 'handleHotUpdate'] as const) {
     test(`${hook} hook error sent to the client has the plugin`, async () => {
       const server = await createServerWithPlugin({
@@ -790,18 +805,24 @@ describe('plugin hook errors', () => {
     })
   }
 
-  test('keeps the plugin of an error that already has one', async () => {
-    const error = Object.assign(new Error('bad syntax'), { plugin: 'inner' })
+  for (const [hook, run] of [
+    ['configureServer', createServerWithPlugin],
+    ['load', transformRequestWithPlugin],
+    ['transform', transformRequestWithPlugin],
+  ] as const) {
+    test(`${hook} hook keeps the plugin of an error that already has one`, async () => {
+      const error = Object.assign(new Error('bad syntax'), { plugin: 'inner' })
 
-    await expect(
-      createServerWithPlugin({
-        name: 'outer',
-        configureServer() {
-          throw error
-        },
-      }),
-    ).rejects.toMatchObject({ plugin: 'inner', message: 'bad syntax' })
-  })
+      await expect(
+        run({
+          name: 'outer',
+          [hook]() {
+            throw error
+          },
+        } as Plugin),
+      ).rejects.toMatchObject({ plugin: 'inner', message: 'bad syntax' })
+    })
+  }
 
   test('rethrows a non-error value as is', async () => {
     await expect(

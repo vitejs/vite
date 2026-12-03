@@ -330,7 +330,8 @@ describe('plugin container', () => {
         expect(mockedFn).toHaveBeenCalledOnce()
         expect(stripVTControlCharacters(mockedFn.mock.calls[0][0])).toBe(
           `${logFunction === 'warn' ? 'warning' : logFunction}: test\n` +
-            '  Plugin: p1',
+            '  Plugin: p1\n' +
+            '  File: foo',
         )
       })
     }
@@ -348,6 +349,7 @@ describe('plugin container', () => {
       await expect(() => environment.pluginContainer.load('foo')).rejects
         .toThrowErrorMatchingInlineSnapshot(`
         {
+          "id": "foo",
           "message": "test",
           "plugin": "p1",
           "pos": 12,
