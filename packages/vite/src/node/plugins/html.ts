@@ -1267,7 +1267,7 @@ export function postImportMapHook(
   return function (html, { bundle }) {
     const chunkImportMapEnabled =
       config.command === 'build' &&
-      config.environments.client.build.chunkImportMap
+      config.environments.client!.build.chunkImportMap
 
     if (importMapAppendRE.test(html)) {
       let importMap: string | undefined
@@ -1294,7 +1294,7 @@ export function postImportMapHook(
     if (chunkImportMapEnabled) {
       const nonce = config.html?.cspNonce
       const importMap = bundle![
-        getImportMapFilename(config.environments.client)
+        getImportMapFilename(config.environments.client!)
       ] as OutputAsset
       const importMapHtml = serializeTag({
         tag: 'script',
