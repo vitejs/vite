@@ -290,6 +290,9 @@ export const isExternalUrl = (url: string): boolean => externalRE.test(url)
 export const dataUrlRE: RegExp = /^\s*data:/i
 export const isDataUrl = (url: string): boolean => dataUrlRE.test(url)
 
+// whitespace and comments, both allowed between call arguments
+export const argsSep: string = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r]*)*`
+
 export const virtualModuleRE: RegExp = /^virtual-module:.*/
 export const virtualModulePrefix = 'virtual-module:'
 

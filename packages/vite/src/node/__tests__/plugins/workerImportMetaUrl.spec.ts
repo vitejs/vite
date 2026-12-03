@@ -31,6 +31,16 @@ describe('workerImportMetaUrlPlugin', async () => {
     )
   })
 
+  test('comment between the arguments', async () => {
+    expect(
+      await transform(
+        'new Worker(new URL("./worker.js", /* c */ import.meta.url))',
+      ),
+    ).toMatchInlineSnapshot(
+      `"new Worker(new URL(/* @vite-ignore */ "/worker.js?worker_file&type=classic", '' + import.meta.url))"`,
+    )
+  })
+
   test('with shared worker', async () => {
     expect(
       await transform(

@@ -9,6 +9,7 @@ import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Plugin } from '../plugin'
 import {
+  argsSep,
   injectQuery,
   isDataUrl,
   isParentDirectory,
@@ -31,8 +32,10 @@ import { tryFsResolve } from './resolve'
  * import.meta.glob('./dir/**.png', { eager: true, import: 'default' })[`./dir/${name}.png`]
  * ```
  */
-export const assetImportMetaUrlRE: RegExp =
-  /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/dg
+export const assetImportMetaUrlRE: RegExp = new RegExp(
+  `\\bnew\\s+URL\\s*\\(\\s*('[^']+'|"[^"]+"|\`[^\`]+\`)${argsSep},${argsSep}import\\.meta\\.url${argsSep}(?:,${argsSep})?\\)`,
+  'dg',
+)
 
 export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
   const { publicDir } = config
@@ -70,7 +73,7 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
         while ((match = re.exec(cleanString))) {
           const [[startIndex, endIndex], [urlStart, urlEnd]] =
             match.indices as Array<[number, number]>
-          if (hasViteIgnoreRE.test(code.slice(startIndex, urlStart))) continue
+          if (hasViteIgnoreRE.test(code.slice(startIndex, endIndex))) continue
 
           const rawUrl = code.slice(urlStart, urlEnd)
 
