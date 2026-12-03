@@ -105,17 +105,20 @@ jobs:
           binding=$(node -p "({ linux: 'linux-' + process.arch + '-gnu', darwin: 'darwin-' + process.arch, win32: 'win32-' + process.arch + '-msvc' })[process.platform]")
           rdir=$(node -p "require('fs').realpathSync('packages/vite/node_modules/rolldown')")
           bdir=$(node -p "require('fs').realpathSync(require('path').join(process.argv[1], '..', '@rolldown', 'binding-' + process.argv[2]))" "$rdir" "$binding")
+          tmp=$RUNNER_TEMP
+          # GNU tar on Windows reads a path with `D:` as a remote host.
           if command -v cygpath > /dev/null; then
             rdir=$(cygpath -u "$rdir")
             bdir=$(cygpath -u "$bdir")
+            tmp=$(cygpath -u "$tmp")
           fi
           echo "rolldown: $rdir"
           echo "binding: $bdir"
-          curl -fsSL "https://pkg.pr.new/rolldown/rolldown/rolldown@$ROLLDOWN_SHA" -o "$RUNNER_TEMP/rolldown.tgz"
-          curl -fsSL "https://pkg.pr.new/rolldown/rolldown/@rolldown/binding-$binding@$ROLLDOWN_SHA" -o "$RUNNER_TEMP/binding.tgz"
+          curl -fsSL "https://pkg.pr.new/rolldown/rolldown/rolldown@$ROLLDOWN_SHA" -o "$tmp/rolldown.tgz"
+          curl -fsSL "https://pkg.pr.new/rolldown/rolldown/@rolldown/binding-$binding@$ROLLDOWN_SHA" -o "$tmp/binding.tgz"
           rm -rf "${rdir:?}"/* "${bdir:?}"/*
-          tar -xzf "$RUNNER_TEMP/rolldown.tgz" --strip-components=1 -C "$rdir"
-          tar -xzf "$RUNNER_TEMP/binding.tgz" --strip-components=1 -C "$bdir"
+          tar -xzf "$tmp/rolldown.tgz" --strip-components=1 -C "$rdir"
+          tar -xzf "$tmp/binding.tgz" --strip-components=1 -C "$bdir"
           ls -l "$bdir"
 
       # Install playwright's binary under custom directory to cache
