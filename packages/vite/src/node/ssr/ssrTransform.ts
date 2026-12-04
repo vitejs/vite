@@ -156,6 +156,39 @@ async function ssrTransformScript(
     ESTree.ExportNamedDeclaration | ESTree.ExportAllDeclaration,
     string
   >()
+  const importEntries: {
+    node:
+      | ESTree.ImportDeclaration
+      | (ESTree.ExportNamedDeclaration & { source: ESTree.StringLiteral })
+      | ESTree.ExportAllDeclaration
+    importId: string
+  }[] = []
+  const importIndexByNode = new Map<
+    ESTree.ExportNamedDeclaration | ESTree.ExportAllDeclaration,
+    number
+  >()
+  const firstImportBySource = new Map<
+    string,
+    { index: number; importId: string }
+  >()
+
+  function recordImport(
+    node:
+      | ESTree.ImportDeclaration
+      | (ESTree.ExportNamedDeclaration & { source: ESTree.StringLiteral })
+      | ESTree.ExportAllDeclaration,
+    importId: string,
+  ) {
+    const entryIndex = importEntries.length
+    importEntries.push({ node, importId })
+    if (node.type !== 'ImportDeclaration') {
+      importIndexByNode.set(node, entryIndex)
+    }
+    const source = node.source.value
+    if (!firstImportBySource.has(source)) {
+      firstImportBySource.set(source, { index: entryIndex, importId })
+    }
+  }
 
   for (const node of ast.body) {
     if (node.type === 'ImportDeclaration') {
@@ -177,18 +210,16 @@ async function ssrTransformScript(
     if (node.type === 'ExportNamedDeclaration') {
       if (node.source) {
         // export { foo, bar } from './foo'
-        const importId = defineImport(
-          hoistIndex,
-          node as ESTree.ExportNamedDeclaration & {
-            source: ESTree.StringLiteral
-          },
-          {
-            importedNames: node.specifiers.map((s) =>
-              getIdentifierNameOrLiteralValue(s.local),
-            ),
-          },
-        )
+        const exportNode = node as ESTree.ExportNamedDeclaration & {
+          source: ESTree.StringLiteral
+        }
+        const importId = defineImport(hoistIndex, exportNode, {
+          importedNames: node.specifiers.map((s) =>
+            getIdentifierNameOrLiteralValue(s.local),
+          ),
+        })
         reExportImportIdMap.set(node, importId)
+        recordImport(exportNode, importId)
       }
       continue
     }
@@ -197,6 +228,7 @@ async function ssrTransformScript(
         // export * from './foo'
         const importId = defineImport(hoistIndex, node)
         reExportImportIdMap.set(node, importId)
+        recordImport(node, importId)
       }
       continue
     }
@@ -213,6 +245,7 @@ async function ssrTransformScript(
         })
         .filter(isDefined),
     })
+    recordImport(node, importId)
     for (const spec of node.specifiers) {
       if (spec.type === 'ImportSpecifier') {
         if (spec.imported.type === 'Identifier') {
@@ -236,6 +269,8 @@ async function ssrTransformScript(
   }
 
   // 2. check all export statements and define exports
+  let maxExportAllPos = -1
+  const exportedAllSources = new Set<string>()
   for (const node of exports) {
     // named exports
     if (node.type === 'ExportNamedDeclaration') {
@@ -321,7 +356,23 @@ async function ssrTransformScript(
         const exportedAs = getIdentifierNameOrLiteralValue(node.exported)
         defineExport(exportedAs, `${importId}`)
       } else {
-        s.appendLeft(node.end, `${ssrExportAllKey}(${importId});\n`)
+        const source = node.source.value
+        if (!exportedAllSources.has(source)) {
+          exportedAllSources.add(source)
+          const currentIndex = importIndexByNode.get(node)!
+          const firstImport = firstImportBySource.get(source)!
+          const targetPos = Math.max(firstImport.index, maxExportAllPos)
+          if (targetPos < currentIndex) {
+            s.appendLeft(
+              importEntries[targetPos].node.end,
+              `${ssrExportAllKey}(${firstImport.importId});\n`,
+            )
+            maxExportAllPos = targetPos
+          } else {
+            s.appendLeft(node.end, `${ssrExportAllKey}(${importId});\n`)
+            maxExportAllPos = currentIndex
+          }
+        }
       }
     }
   }
