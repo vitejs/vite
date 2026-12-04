@@ -12,13 +12,11 @@ export const cspNonce =
     ? document.querySelector<HTMLMetaElement>('meta[property=csp-nonce]')?.nonce
     : undefined
 
-// Create an element with provided attributes and optional children
-function h(
-  e: string,
-  attrs: Record<string, string | undefined> = {},
-  ...children: (string | Node)[]
-) {
-  const elem = document.createElement(e)
+function createEl<T extends Element>(
+  elem: T,
+  attrs: Record<string, string | undefined>,
+  children: (string | Node)[],
+): T {
   for (const [k, v] of Object.entries(attrs)) {
     if (v !== undefined) {
       elem.setAttribute(k, v)
@@ -26,6 +24,44 @@ function h(
   }
   elem.append(...children)
   return elem
+}
+
+// Create an element with provided attributes and optional children
+function h(
+  e: string,
+  attrs: Record<string, string | undefined> = {},
+  ...children: (string | Node)[]
+) {
+  return createEl(document.createElement(e), attrs, children)
+}
+
+function svg(
+  e: string,
+  attrs: Record<string, string | undefined> = {},
+  ...children: (string | Node)[]
+) {
+  return createEl(
+    document.createElementNS('http://www.w3.org/2000/svg', e),
+    attrs,
+    children,
+  )
+}
+
+async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    // oxlint-disable-next-line typescript/no-deprecated
+    document.execCommand('copy')
+    document.body.removeChild(textarea)
+  }
 }
 
 // set :host styles to make playwright detect the element as visible
@@ -172,32 +208,78 @@ kbd {
 
 .copy-button {
   position: absolute;
-  top: 18px;
-  right: 18px;
-  padding: 4px 8px;
-  background: transparent;
-  border: 1px solid var(--dim);
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background-color: #202127;
+  border: 1px solid #3c3f44;
   border-radius: 4px;
-  color: var(--dim);
-  font-family: var(--monospace);
-  font-size: 12px;
+  color: #98989f;
+  opacity: 0;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.25s,
+    background-color 0.25s,
+    color 0.25s,
+    opacity 0.25s;
 }
 
-.copy-button:hover {
+.window:hover .copy-button,
+.copy-button:focus-visible,
+.copy-button.copied {
+  opacity: 1;
+}
+
+.copy-button:hover,
+.copy-button.copied {
   color: var(--window-color);
-  border-color: var(--window-color);
-  background: rgba(255, 255, 255, 0.1);
+  border-color: #515c67;
+  background-color: #272930;
 }
 
-.copy-button:active {
-  transform: translateY(1px);
+.copy-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.copy-button .copy-check {
+  display: none;
 }
 
 .copy-button.copied {
-  color: var(--cyan);
-  border-color: var(--cyan);
+  border-radius: 0 4px 4px 0;
+}
+
+.copy-button.copied .copy-check {
+  display: block;
+}
+
+.copy-button.copied::before {
+  position: absolute;
+  top: -1px;
+  right: calc(100% + 1px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  border: 1px solid #515c67;
+  border-right: 0;
+  border-radius: 4px 0 0 4px;
+  padding: 0 10px;
+  height: 36px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--window-color);
+  background-color: #272930;
+  white-space: nowrap;
+  content: 'Copied';
 }
 `
 
@@ -218,7 +300,43 @@ const createTemplate = () =>
       h('pre', { class: 'file', part: 'file' }),
       h('pre', { class: 'frame', part: 'frame' }),
       h('pre', { class: 'stack', part: 'stack' }),
-      h('button', { class: 'copy-button', part: 'copy-button' }, 'Copy Error'),
+      h(
+        'button',
+        {
+          class: 'copy-button',
+          part: 'copy-button',
+          type: 'button',
+          'aria-label': 'Copy error',
+          title: 'Copy error',
+        },
+        svg(
+          'svg',
+          {
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '2',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true',
+          },
+          svg('rect', {
+            width: '8',
+            height: '4',
+            x: '8',
+            y: '2',
+            rx: '1',
+            ry: '1',
+          }),
+          svg('path', {
+            d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2',
+          }),
+          svg('path', {
+            class: 'copy-check',
+            d: 'm9 14 2 2 4-4',
+          }),
+        ),
+      ),
       h(
         'div',
         { class: 'tip', part: 'tip' },
@@ -281,6 +399,7 @@ export class ErrorOverlay extends HTMLElement {
     })
 
     const copyBtn = this.root.querySelector('.copy-button')!
+    let copyTimeoutId: ReturnType<typeof setTimeout> | undefined
     copyBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       const copyText = [
@@ -292,18 +411,19 @@ export class ErrorOverlay extends HTMLElement {
             ? file
             : '',
         hasFrame ? err.frame!.trim() : '',
-        err.stack || '',
+        err.stack ?? '',
       ]
         .filter(Boolean)
         .join('\n\n')
-      navigator.clipboard.writeText(copyText)
-
-      copyBtn.textContent = 'Copied!'
-      copyBtn.classList.add('copied')
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy Error'
-        copyBtn.classList.remove('copied')
-      }, 2000)
+      copyToClipboard(copyText).then(() => {
+        copyBtn.classList.add('copied')
+        copyBtn.setAttribute('aria-label', 'Copied')
+        clearTimeout(copyTimeoutId)
+        copyTimeoutId = setTimeout(() => {
+          copyBtn.classList.remove('copied')
+          copyBtn.setAttribute('aria-label', 'Copy error')
+        }, 2000)
+      })
     })
 
     this.addEventListener('click', () => {
