@@ -340,6 +340,65 @@ describe.runIf(!isBundled)('invalid', () => {
     expect(stack).toMatch(/^Error: someError/)
   })
 
+  test('copy error button appears on hover and copies error', async () => {
+    await untilBrowserLogAfter(
+      () => page.goto(viteTestUrl + '/invalid.html'),
+      /connected/,
+    )
+
+    const initialOverlay = await page.waitForSelector('vite-error-overlay')
+    const hiddenPromise = initialOverlay.waitForElementState('hidden')
+    await page.keyboard.press('Escape')
+    await hiddenPromise
+
+    const frame = '1 | const a =\n  |          ^\n'
+    const stack = 'Error: some error\n    at someMethod (/some/file.ts:1:2)'
+    viteServer.environments.client.hot.send({
+      type: 'error',
+      err: {
+        plugin: 'test-plugin',
+        message: 'some error',
+        loc: { file: '/some/file.ts', line: 1, column: 2 },
+        frame,
+        stack,
+      },
+    })
+
+    const overlay = page.locator('vite-error-overlay')
+    await overlay.waitFor({ state: 'visible' })
+    const overlayWindow = overlay.locator('.window')
+    const copyBtn = overlay.locator('.copy-button')
+
+    await page.mouse.move(0, 0)
+    await expect
+      .poll(() => copyBtn.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe('0')
+
+    await overlayWindow.hover()
+    await expect
+      .poll(() => copyBtn.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe('1')
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await copyBtn.click()
+
+    await expect
+      .poll(() => copyBtn.evaluate((el) => el.classList.contains('copied')))
+      .toBe(true)
+    expect(await overlay.isVisible()).toBe(true)
+
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.replaceAll('\r\n', '\n')).toBe(
+      [
+        '[plugin:test-plugin]',
+        'some error',
+        '/some/file.ts:1:2',
+        frame.trim(),
+        stack,
+      ].join('\n\n'),
+    )
+  })
+
   test('should reload when fixed', async () => {
     await untilBrowserLogAfter(
       () => page.goto(viteTestUrl + '/invalid.html'),
