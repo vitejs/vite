@@ -595,7 +595,7 @@ describe('preprocessCSS', () => {
     `)
   })
 
-  test('rebases the urls of inlined imports', async () => {
+  test('rebases the urls of inlined imports with postcss', async () => {
     const resolvedConfig = await resolveConfig({ configFile: false }, 'serve')
     const result = await preprocessCSS(
       `@import "./nested/lib.css";`,
