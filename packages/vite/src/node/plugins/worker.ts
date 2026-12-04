@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { type Import, init, parse } from 'es-module-lexer'
+import type { Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
 import type {
@@ -20,6 +20,7 @@ import {
 import type { ResolvedConfig } from '../config'
 import { ENV_ENTRY, ENV_PUBLIC_PATH } from '../constants'
 import type { Environment } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import {
@@ -370,6 +371,26 @@ export function splitWorkerRequest(id: string): {
 }
 
 export const WORKER_FILE_ID = 'worker_file'
+
+export async function workerFileToDevUrl(
+  context: PluginContext,
+  file: string,
+  postfix: string,
+  workerType: WorkerType,
+): Promise<string> {
+  const assetUrl = await fileToUrl(context, file, 'string')
+  const query = `${WORKER_FILE_ID}&type=${workerType}`
+  if (
+    context.environment.mode === 'dev' &&
+    context.environment.config.server.fs.strict === 'extended'
+  ) {
+    const clientEnvironment =
+      context.environment.getTopLevelConfig().environments.client
+    clientEnvironment.safeModulePaths.addId(injectQuery(file + postfix, query))
+  }
+  return injectQuery(assetUrl + postfix, query)
+}
+
 const workerOutputCaches = new WeakMap<ResolvedConfig, WorkerOutputCache>()
 
 export function recordWorkerReference(
@@ -632,11 +653,11 @@ export function webWorkerPostPlugin(_config: ResolvedConfig): Plugin {
       async handler(code, id) {
         // import.meta is unavailable in the IIFE worker, so we need to replace it
         if (this.environment.config.worker.format === 'iife') {
-          await init()
+          await initEsModuleLexer()
 
           let imports: readonly Import[]
           try {
-            imports = parse(code)[0]
+            imports = parseWithEsModuleLexer(code)[0]
           } catch {
             // ignore if parse fails
             return
@@ -806,11 +827,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
           }
         } else {
           const { file, postfix } = splitWorkerRequest(id)
-          let url = await fileToUrl(this, file, 'string')
-          url = injectQuery(
-            `${url}${postfix}`,
-            `${WORKER_FILE_ID}&type=${workerType}`,
-          )
+          const url = await workerFileToDevUrl(this, file, postfix, workerType)
           urlCode = JSON.stringify(url)
         }
 
