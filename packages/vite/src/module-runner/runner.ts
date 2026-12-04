@@ -174,9 +174,16 @@ export class ModuleRunner {
   }
 
   /** @internal */
-  public async _resetBundledDevRuntime(): Promise<void> {
+  public _clearEvaluatedModules(): void {
     this.evaluatedModules.clear()
+    // a module gets a new hot context when it is evaluated again, so that the
+    // accept callbacks of its previous evaluation are dropped
     this.moduleHotContexts.clear()
+  }
+
+  /** @internal */
+  public async _resetBundledDevRuntime(): Promise<void> {
+    this._clearEvaluatedModules()
 
     const oldClientId = this.rolldownDevRuntime!.clientId
     const runtime = this.createRolldownDevRuntime()
