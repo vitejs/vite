@@ -1879,3 +1879,51 @@ export * as A from "a";
     }
   `)
 })
+
+test('export * from already imported source attaches before subsequent imports', async () => {
+  expect(
+    await ssrTransformSimpleCode(
+      `import { createStart } from './core.js'\n` +
+        `export { client } from './client.js'\n` +
+        `export * from './core.js'\n` +
+        `export { createStart }`,
+    ),
+  ).toMatchInlineSnapshot(`
+    "__vite_ssr_exportName__("client", () => { try { return __vite_ssr_import_1__.client } catch {} });
+    __vite_ssr_exportName__("createStart", () => { try { return __vite_ssr_import_0__.createStart } catch {} });
+    const __vite_ssr_import_0__ = await __vite_ssr_import__("./core.js", {"importedNames":["createStart"]});
+    __vite_ssr_exportAll__(__vite_ssr_import_0__);
+    const __vite_ssr_import_1__ = await __vite_ssr_import__("./client.js", {"importedNames":["client"]});
+    ;const __vite_ssr_import_2__ = await __vite_ssr_import__("./core.js");
+    ;
+
+
+    "
+  `)
+})
+
+test('export * preserves declaration order when multiple sources are imported earlier', async () => {
+  expect(
+    await ssrTransformSimpleCode(
+      `import { b } from './b.js'\n` +
+        `import { a } from './a.js'\n` +
+        `export { client } from './client.js'\n` +
+        `export * from './a.js'\n` +
+        `export * from './b.js'`,
+    ),
+  ).toMatchInlineSnapshot(`
+    "__vite_ssr_exportName__("client", () => { try { return __vite_ssr_import_2__.client } catch {} });
+    const __vite_ssr_import_0__ = await __vite_ssr_import__("./b.js", {"importedNames":["b"]});
+    const __vite_ssr_import_1__ = await __vite_ssr_import__("./a.js", {"importedNames":["a"]});
+    __vite_ssr_exportAll__(__vite_ssr_import_1__);
+    __vite_ssr_exportAll__(__vite_ssr_import_0__);
+    const __vite_ssr_import_2__ = await __vite_ssr_import__("./client.js", {"importedNames":["client"]});
+    ;const __vite_ssr_import_3__ = await __vite_ssr_import__("./a.js");
+    ;const __vite_ssr_import_4__ = await __vite_ssr_import__("./b.js");
+
+
+
+
+    "
+  `)
+})

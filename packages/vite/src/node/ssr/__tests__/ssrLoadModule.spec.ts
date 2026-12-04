@@ -429,3 +429,55 @@ test('server.fs check is not applied to ssrLoadModule', async () => {
   const mod = await server.ssrLoadModule('/fixtures/basic/file.js')
   expect(mod.default).toBe('ok')
 })
+
+test('circular import observes export * from already imported module', async () => {
+  const modules: Record<string, string> = {
+    '\0virtual:core': `
+      export var createThing = (value) => value
+      export var createStart = () => ({ started: true })
+    `,
+    '\0virtual:facade': `
+      import { createStart } from 'virtual:core'
+      export { client } from 'virtual:client'
+      export * from 'virtual:core'
+      export { createStart }
+    `,
+    '\0virtual:client': `
+      import { start } from 'virtual:start'
+      export const client = start()
+    `,
+    '\0virtual:start': `
+      import { createStart } from 'virtual:facade'
+      import { middleware } from 'virtual:middleware'
+      export function start() {
+        return { ...createStart(), middleware }
+      }
+    `,
+    '\0virtual:middleware': `
+      import { createThing } from 'virtual:facade'
+      export const middleware = createThing('middleware')
+    `,
+  }
+
+  const server = await createServer({
+    configFile: false,
+    root,
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true },
+    plugins: [
+      {
+        name: 'circular-facade-test',
+        resolveId(id) {
+          if (`\0${id}` in modules) return `\0${id}`
+        },
+        load(id) {
+          return modules[id]
+        },
+      },
+    ],
+  })
+  onTestFinished(() => server.close())
+
+  const mod = await server.ssrLoadModule('virtual:facade')
+  expect(mod.client).toStrictEqual({ started: true, middleware: 'middleware' })
+})
