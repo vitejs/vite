@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { rolldownDepPlugin } from '../../optimizer/rolldownDepPlugin'
 import { optionalPeerDepId } from '../../plugins/resolve'
 import { SafeModulePaths } from '../../server/safeModulePaths'
 import { normalizePath } from '../../utils'
+import { createTestServer } from '../testUtils'
 
 function createRolldownDepPlugins(cacheDir: string) {
   const baseConfig = {
@@ -194,5 +198,78 @@ describe('rolldownDepPlugin transform', async () => {
     ).toMatchInlineSnapshot(
       `"new URL('' + "../../src/asset.js", import.meta.url)"`,
     )
+  })
+})
+
+describe('rolldownDepPlugin external packages with non-js extension specifiers', () => {
+  test('preserves external specifier when an excluded package exports a .vue specifier mapped to JS', async () => {
+    const root = fs.mkdtempSync(
+      path.join(fs.realpathSync(os.tmpdir()), 'vite-optimizer-exclude-vue-'),
+    )
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
+    const cacheDir = path.join(root, '.vite')
+
+    const stateLibDir = path.join(root, 'node_modules', 'state-lib')
+    fs.mkdirSync(stateLibDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(stateLibDir, 'package.json'),
+      JSON.stringify({
+        name: 'state-lib',
+        version: '1.0.0',
+        type: 'module',
+        exports: {
+          './client': './client.js',
+          './component.vue': './component.vue.js',
+        },
+      }),
+    )
+    fs.writeFileSync(
+      path.join(stateLibDir, 'client.js'),
+      'let value;\nexport function setClient(v) { value = v; }\nexport function read() { return value; }\n',
+    )
+    fs.writeFileSync(
+      path.join(stateLibDir, 'component.vue.js'),
+      "export { read } from './client.js';\n",
+    )
+
+    const pluginDepDir = path.join(root, 'node_modules', 'opt-plugin')
+    fs.mkdirSync(pluginDepDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(pluginDepDir, 'package.json'),
+      JSON.stringify({
+        name: 'opt-plugin',
+        version: '1.0.0',
+        type: 'module',
+        main: './index.js',
+      }),
+    )
+    fs.writeFileSync(
+      path.join(pluginDepDir, 'index.js'),
+      "export { read as direct } from 'state-lib/client';\nexport { read as component } from 'state-lib/component.vue';\n",
+    )
+
+    const server = await createTestServer({
+      configFile: false,
+      root,
+      cacheDir,
+      logLevel: 'silent',
+      optimizeDeps: {
+        force: true,
+        noDiscovery: true,
+        include: ['opt-plugin'],
+        exclude: ['state-lib'],
+      },
+      server: {
+        middlewareMode: true,
+        ws: false,
+      },
+    })
+    onTestFinished(() => server.close())
+
+    await server.environments.client.depsOptimizer?.init()
+    const optimizedFile = path.join(cacheDir, 'deps', 'opt-plugin.js')
+    const bundledCode = fs.readFileSync(optimizedFile, 'utf8')
+    expect(bundledCode).toContain('state-lib/client')
+    expect(bundledCode).toContain('state-lib/component.vue')
   })
 })

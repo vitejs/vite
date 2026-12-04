@@ -184,6 +184,13 @@ export function rolldownDepPlugin(
             }
           }
 
+          if (moduleListContains(external, id)) {
+            return {
+              id,
+              external: 'absolute',
+            }
+          }
+
           const resolved = await resolve(id, importer, kind)
           if (resolved) {
             // `resolved` can be javascript even when `id` matches `allExternalTypes`
