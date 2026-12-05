@@ -94,6 +94,15 @@ export interface MinimalPluginContextWithoutEnvironment extends Omit<
 declare module 'rolldown' {
   export interface MinimalPluginContext extends PluginContextExtension {}
   export interface PluginContextMeta extends PluginContextMetaExtension {}
+  export interface PluginContextResolveOptions {
+    /**
+     * Vite-only option to resolve without registering the id with the
+     * dependency optimizer.
+     *
+     * @internal
+     */
+    scan?: boolean | undefined
+  }
 }
 
 /**
