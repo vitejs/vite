@@ -1,3 +1,4 @@
+import net from 'node:net'
 import path from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
@@ -730,6 +731,81 @@ describe('closePreviewServer hook', () => {
 
     // `server.close()` does not resolve until the async hook has completed.
     expect(hookDone).toBe(true)
+  })
+})
+
+describe('preview startup failure', () => {
+  test('closes the server when configurePreviewServer throws', async () => {
+    const error = new Error('configurePreviewServer failed')
+    const closePreviewServer = vi.fn()
+
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [
+          {
+            name: 'throws',
+            configurePreviewServer() {
+              throw error
+            },
+          },
+          { name: 'test', closePreviewServer },
+        ],
+        logLevel: 'error',
+      }),
+    ).rejects.toBe(error)
+    // the caller never gets a server to call close() on, so the hooks run here
+    expect(closePreviewServer).toHaveBeenCalledOnce()
+  })
+
+  test('closes the server when a configurePreviewServer post hook throws', async () => {
+    const error = new Error('post hook failed')
+    const closePreviewServer = vi.fn()
+
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [
+          {
+            name: 'throws',
+            configurePreviewServer() {
+              return () => {
+                throw error
+              }
+            },
+          },
+          { name: 'test', closePreviewServer },
+        ],
+        logLevel: 'error',
+      }),
+    ).rejects.toBe(error)
+    expect(closePreviewServer).toHaveBeenCalledOnce()
+  })
+
+  test('closes the server when the port cannot be used', async () => {
+    const blocker = net.createServer()
+    await new Promise<void>((resolve) =>
+      blocker.listen(0, '127.0.0.1', resolve),
+    )
+    const port = (blocker.address() as net.AddressInfo).port
+    const closePreviewServer = vi.fn()
+
+    try {
+      await expect(
+        preview({
+          configFile: false,
+          root: import.meta.dirname,
+          plugins: [{ name: 'test', closePreviewServer }],
+          logLevel: 'error',
+          preview: { port, strictPort: true, host: '127.0.0.1' },
+        }),
+      ).rejects.toThrow(`Port ${port} is already in use`)
+      expect(closePreviewServer).toHaveBeenCalledOnce()
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+    }
   })
 })
 
