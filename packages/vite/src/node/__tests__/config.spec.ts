@@ -1397,6 +1397,15 @@ describe('resolveConfig', () => {
     expect(config.worker.format).toBe('es')
   })
 
+  test('allows explicitly setting worker.format to iife', async () => {
+    const config = await resolveConfig(
+      { configFile: false, worker: { format: 'iife' } },
+      'build',
+    )
+
+    expect(config.worker.format).toBe('iife')
+  })
+
   const keepScreenMergePlugin = (): PluginOption => {
     return {
       name: 'vite-plugin-keep-screen-merge',
