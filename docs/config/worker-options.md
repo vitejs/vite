@@ -5,7 +5,7 @@ Unless noted, the options in this section are applied to all dev, build, and pre
 ## worker.format
 
 - **Type:** `'es' | 'iife'`
-- **Default:** `'es'
+- **Default:** `'es'`
 
 Output format for worker bundle.
 
