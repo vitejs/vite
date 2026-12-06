@@ -628,6 +628,10 @@ export interface ExperimentalOptions {
    * Other environments default to `false` during `serve`. Any environment
    * can override its `isBundled` value via `environments[name].isBundled`.
    *
+   * Rolldown watches the module graph. `server.watcher` initially watches
+   * config dependencies, env files, and the public directory, not the entire
+   * root. Plugins can register additional paths with `server.watcher.add()`.
+   *
    * This is highly experimental.
    *
    * HMR semantics under full bundle mode differ from the middleware-based dev server
