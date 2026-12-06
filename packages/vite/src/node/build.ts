@@ -879,13 +879,26 @@ async function buildEnvironment(
         resolvedOutDirs,
         logger,
       )
+      const chokidarOptions = {
+        // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
+        ...(rolldownOptions.watch || {}).chokidar,
+        // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
+        ...options.watch.chokidar,
+      }
+      const unsupportedChokidarOptions = Object.keys(chokidarOptions).filter(
+        (option) => option !== 'usePolling' && option !== 'interval',
+      )
+      if (unsupportedChokidarOptions.length > 0) {
+        logger.warn(
+          colors.yellow(
+            `\n${colors.bold(`(!)`)} Chokidar options ${colors.white(
+              colors.dim(unsupportedChokidarOptions.join(', ')),
+            )} are not supported by the Rolldown watcher and will be ignored.\n`,
+          ),
+        )
+      }
       const resolvedChokidarOptions = resolveChokidarOptions(
-        {
-          // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
-          ...(rolldownOptions.watch || {}).chokidar,
-          // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
-          ...options.watch.chokidar,
-        },
+        chokidarOptions,
         resolvedOutDirs,
         emptyOutDir,
         environment.config.cacheDir,
@@ -897,7 +910,10 @@ async function buildEnvironment(
         watch: {
           ...rolldownOptions.watch,
           ...options.watch,
-          watcher: convertToWatcherOptions(resolvedChokidarOptions),
+          watcher: convertToWatcherOptions(resolvedChokidarOptions, {
+            ...(rolldownOptions.watch || {}).watcher,
+            ...options.watch.watcher,
+          }),
         },
       })
 
@@ -909,6 +925,7 @@ async function buildEnvironment(
           event.result.close()
           logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
+          event.result?.close()
           const e = event.error
           enhanceRollupError(e)
           clearLine()

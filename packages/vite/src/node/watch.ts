@@ -96,12 +96,14 @@ export function resolveChokidarOptions(
 
 export function convertToWatcherOptions(
   options: WatchOptions | undefined,
+  watcher?: WatcherOptions['watcher'],
 ): WatcherOptions['watcher'] {
-  if (!options) return
+  if (!options) return watcher
 
   return {
-    usePolling: options.usePolling,
-    pollInterval: options.interval,
+    ...watcher,
+    usePolling: watcher?.usePolling ?? options.usePolling,
+    pollInterval: watcher?.pollInterval ?? options.interval,
   }
 }
 
