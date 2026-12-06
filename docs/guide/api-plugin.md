@@ -103,6 +103,8 @@ export default function myPlugin() {
 }
 ```
 
+Some module ids carry a query, such as `?raw` and `?url`. If your transform parses the file by its extension, skip those ids, or exclude them in a [hook filter](#hook-filters).
+
 ### Importing a Virtual File
 
 Virtual modules allow you to pass build time information to the source files using normal ESM import syntax. See [Virtual Modules Convention](https://rolldown.rs/apis/plugin-api#virtual-modules) for the full convention.
