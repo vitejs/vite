@@ -1391,6 +1391,12 @@ describe('preview config', () => {
 })
 
 describe('resolveConfig', () => {
+  test('defaults worker.format to es', async () => {
+    const config = await resolveConfig({ configFile: false }, 'build')
+
+    expect(config.worker.format).toBe('es')
+  })
+
   const keepScreenMergePlugin = (): PluginOption => {
     return {
       name: 'vite-plugin-keep-screen-merge',

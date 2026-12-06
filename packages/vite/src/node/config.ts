@@ -506,7 +506,7 @@ export interface UserConfig extends DefaultEnvironmentOptions {
   worker?: {
     /**
      * Output format for worker bundle
-     * @default 'iife'
+     * @default 'es'
      */
     format?: 'es' | 'iife'
     /**
@@ -943,7 +943,7 @@ const configDefaults = Object.freeze({
   envDir: undefined,
   envPrefix: 'VITE_',
   worker: {
-    format: 'iife',
+    format: 'es',
     plugins: (): never[] => [],
     // rolldownOptions
   },
@@ -2029,7 +2029,7 @@ export async function resolveConfig(
   > & {
     rolldownOptions: ResolvedWorkerOptions['rolldownOptions'] | undefined
   } = {
-    format: config.worker?.format || 'iife',
+    format: config.worker?.format || 'es',
     plugins: createWorkerPlugins,
     rollupOptions: config.worker?.rollupOptions || {},
     rolldownOptions: config.worker?.rolldownOptions, // will be set by setupRollupOptionCompat if undefined
