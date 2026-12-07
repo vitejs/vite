@@ -22,7 +22,11 @@ import {
   vi,
 } from 'vitest'
 import { BuildEnvironment, normalizePath, resolveConfig } from '..'
-import type { LibraryFormats, LibraryOptions } from '../build'
+import type {
+  LibraryFormats,
+  LibraryOptions,
+  ResolveModulePreloadDependenciesFn,
+} from '../build'
 import {
   ChunkMetadataMap,
   build,
@@ -831,6 +835,153 @@ describe('build', () => {
         ).toBe(true)
         expect(entry.code).not.toMatch(/\bimport\s*\(/)
       })
+    })
+  }
+
+  test('preload lists skip already-loaded JS with a custom resolver', async () => {
+    const modules: Record<string, string> = {
+      'entry.js': `window.load = () => import('route.js')`,
+      'other-entry.js': `window.load = () => import('lazy.js')`,
+      'route.js': `
+        import { shared } from 'shared.js'
+        export const route = shared
+        export const load = () => import('lazy.js')`,
+      'lazy.js': `
+        import { shared } from 'shared.js'
+        import 'lazy.css'
+        export const lazy = shared`,
+      'shared.js': `
+        import 'shared.css'
+        export const shared = 'shared'`,
+      'lazy.css': `.lazy { color: red }`,
+      'shared.css': `.shared { color: blue }`,
+    }
+    const preloadLists: Record<string, string[]> = {}
+    const resolveDependencies = vi.fn<ResolveModulePreloadDependenciesFn>(
+      (_, deps) => deps,
+    )
+    await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      experimental: {
+        renderBuiltUrl(fileName, { hostId, hostType }) {
+          if (hostType === 'js') {
+            const list = (preloadLists[hostId] ??= [])
+            list.push(fileName)
+          }
+        },
+      },
+      build: {
+        write: false,
+        minify: false,
+        modulePreload: { resolveDependencies },
+        rolldownOptions: {
+          input: ['entry.js', 'other-entry.js'],
+          output: {
+            entryFileNames: '[name].js',
+            chunkFileNames: '[name].js',
+            assetFileNames: '[name][extname]',
+          },
+        },
+      },
+      plugins: [
+        {
+          name: 'preload-loaded-deps',
+          resolveId(id) {
+            if (id in modules) return `\0${id}`
+          },
+          load(id) {
+            return modules[id.slice(1)]
+          },
+        },
+      ],
+    })
+
+    expect(resolveDependencies).toHaveBeenCalledWith('_lazy.js', ['_lazy.js'], {
+      hostId: '_route.js',
+      hostType: 'js',
+    })
+    // route.js already loads shared.js, so only its list drops it (CSS stays).
+    expect(preloadLists).toMatchInlineSnapshot(`
+      {
+        "_entry.js": [
+          "_route.js",
+          "_shared.js",
+          "_shared.css",
+        ],
+        "_other-entry.js": [
+          "_lazy.js",
+          "_shared.js",
+          "_shared.css",
+          "_lazy.css",
+        ],
+        "_route.js": [
+          "_lazy.js",
+          "_shared.css",
+          "_lazy.css",
+        ],
+      }
+    `)
+  })
+
+  for (const rewriteCssUrl of [false, true]) {
+    test(`preload lists keep a lone stylesheet when the dynamic target is loaded statically (rewriteCssUrl: ${rewriteCssUrl})`, async () => {
+      const modules: Record<string, string> = {
+        'entry.js': `
+        import { route } from 'route.js'
+        console.log(route)
+        window.load = () => import('route.js')`,
+        'route.js': `import 'route.css'; export const route = 'route'`,
+        'route.css': `.route { color: red }`,
+      }
+      const preloadFiles: string[] = []
+      const result = (await build({
+        root: resolve(dirname, 'packages/build-project'),
+        logLevel: 'silent',
+        experimental: {
+          renderBuiltUrl(fileName, { hostId, hostType }) {
+            if (hostType === 'js' && hostId === '_entry.js') {
+              preloadFiles.push(fileName)
+              if (rewriteCssUrl && fileName.endsWith('.bin')) {
+                return '/cdn/route.css'
+              }
+            }
+          },
+        },
+        build: {
+          write: false,
+          minify: false,
+          rolldownOptions: {
+            input: ['entry.js', 'route.js'],
+            output: {
+              entryFileNames: '[name].js',
+              assetFileNames: rewriteCssUrl ? '[name].bin' : '[name][extname]',
+            },
+          },
+        },
+        plugins: [
+          {
+            name: 'preload-statically-loaded-target',
+            resolveId(id) {
+              if (id in modules) return `\0${id}`
+            },
+            load(id) {
+              return modules[id.slice(1)]
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      const entry = result.output.find((file) => file.fileName === '_entry.js')
+      assert(entry?.type === 'chunk')
+      expect(entry.imports).toContain('_route.js')
+      expect(entry.dynamicImports).toContain('_route.js')
+      expect(preloadFiles).toStrictEqual([
+        rewriteCssUrl ? '_route.bin' : '_route.css',
+      ])
+      expect(entry.code).toContain(
+        rewriteCssUrl ? '/cdn/route.css' : '_route.css',
+      )
     })
   }
 

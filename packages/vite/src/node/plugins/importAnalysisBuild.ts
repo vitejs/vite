@@ -93,10 +93,29 @@ type PreloadDependency = {
   css?: Iterable<string>
 }
 
+function collectStaticImports(
+  owner: PreloadDependency,
+  getChunk: (fileName: string) => PreloadDependency | undefined,
+): Set<string> {
+  const staticImports = new Set([owner.fileName])
+  const stack = [owner]
+  while (stack.length) {
+    for (const fileName of stack.pop()!.imports ?? []) {
+      const chunk = getChunk(fileName)
+      if (chunk && !staticImports.has(chunk.fileName)) {
+        staticImports.add(chunk.fileName)
+        stack.push(chunk)
+      }
+    }
+  }
+  return staticImports
+}
+
 function collectPreloadDependencies(
   fileName: string,
   ownerFileName: string,
   getDependency: (fileName: string) => PreloadDependency | undefined,
+  staticImports: ReadonlySet<string> | undefined,
 ): string[] {
   const visited = new Set([ownerFileName])
   const dependencies: string[] = []
@@ -105,7 +124,8 @@ function collectPreloadDependencies(
     if (!dependency || visited.has(dependency.fileName)) return
     visited.add(dependency.fileName)
     const { js, imports = [], css = [] } = dependency
-    if (js !== undefined) {
+    // The importer's static dependencies are loaded before it can call import().
+    if (js !== undefined && !staticImports?.has(dependency.fileName)) {
       dependencies.push(js)
     }
     imports.forEach(visit)
@@ -487,6 +507,10 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         .filter((fileName) => graph.chunkInfo.get(fileName)?.isPureCss)
         .map(getKey)
 
+      const staticImports =
+        modulePreload && owner.dynamicImports.length > 0
+          ? collectStaticImports(owner, (fileName) => graph.chunks[fileName])
+          : undefined
       const preloadSignatures = owner.dynamicImports.map((dynamicImport) =>
         collectPreloadDependencies(
           dynamicImport,
@@ -508,6 +532,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   : undefined,
             }
           },
+          staticImports,
         ),
       )
 
@@ -648,6 +673,8 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           delete bundle[getImportMapFilename(this.environment.config)]
         }
       }
+      const resolveFileName = (fileName: string) =>
+        importMapMapping?.[fileName] ?? fileName
 
       for (const file in bundle) {
         const chunk = bundle[file]
@@ -691,6 +718,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
           if (imports.length) {
             const importMarkerPos = matchImportsToPreloadMarkers(code, imports)
+            let staticImports: Set<string> | undefined
 
             for (let index = 0; index < imports.length; index++) {
               // Use the decoded specifier to handle escape sequences.
@@ -723,14 +751,19 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   cleanUrl(url),
                 )
 
+                if (modulePreload) {
+                  staticImports ??= collectStaticImports(
+                    chunk,
+                    (fileName) => bundle[resolveFileName(fileName)],
+                  )
+                }
                 let shouldRewriteImport = false
                 deps = new Set(
                   collectPreloadDependencies(
                     normalizedFile,
                     chunk.fileName,
                     (rawFilename) => {
-                      const fileName =
-                        importMapMapping?.[rawFilename] ?? rawFilename
+                      const fileName = resolveFileName(rawFilename)
                       const dependency = bundle[fileName]
                       if (dependency?.type === 'chunk') {
                         return {
@@ -754,6 +787,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                         return { fileName, css }
                       }
                     },
+                    staticImports,
                   ),
                 )
                 if (shouldRewriteImport) {
@@ -765,17 +799,25 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
               if (markerStartPos > 0) {
                 const marker = findPreloadMarker(code, markerStartPos)!
-                // the dep list includes the main chunk, so only need to reload when there are actual other deps.
-                let depsArray =
+                // A lone JS target loads via import().
+                const hasPreloadDeps =
                   deps.size > 1 ||
-                  // main chunk is removed
-                  (hasRemovedPureCssChunk && deps.size > 0)
-                    ? modulePreload === false
-                      ? // CSS deps use the same mechanism as module preloads, so even if disabled,
-                        // we still need to pass these deps to the preload helper in dynamic imports.
-                        [...deps].filter((d) => d.endsWith('.css'))
-                      : [...deps]
-                    : []
+                  // Keep a lone dependency if a removed CSS-only chunk contributed
+                  // CSS or the dependency's filename differs from the import target's.
+                  (deps.size === 1 &&
+                    (hasRemovedPureCssChunk ||
+                      (normalizedFile &&
+                        !deps.has(resolveFileName(normalizedFile)))))
+
+                let depsArray: string[]
+                if (!hasPreloadDeps) {
+                  depsArray = []
+                } else if (modulePreload === false) {
+                  // Stylesheets still load through the helper when JS preloading is disabled.
+                  depsArray = [...deps].filter((d) => d.endsWith('.css'))
+                } else {
+                  depsArray = [...deps]
+                }
 
                 const resolveDependencies = modulePreload
                   ? modulePreload.resolveDependencies
