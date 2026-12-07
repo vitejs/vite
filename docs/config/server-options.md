@@ -381,7 +381,7 @@ createServer()
 - **Type:** `boolean | 'extended'`
 - **Default:** `true` (enabled by default since Vite 2.7)
 
-Restrict serving files outside of workspace root.
+Restrict serving files outside of [`server.fs.allow`](#server-fs-allow), which defaults to the workspace root.
 
 Set to `'extended'` to also apply the access checks to modules `load`ed by plugins except with the IDs starting with `\0`.
 
@@ -389,7 +389,7 @@ Set to `'extended'` to also apply the access checks to modules `load`ed by plugi
 
 - **Type:** `string[]`
 
-Restrict files that could be served via `/@fs/`. When `server.fs.strict` is set to `true` or `'extended'`, accessing files outside this directory list that aren't imported from an allowed file will result in a 403.
+Restrict which files the dev server can serve, both under the project root and through `/@fs/`. When `server.fs.strict` is set to `true` or `'extended'`, accessing files outside this directory list that aren't imported from an allowed file will result in a 403.
 
 Both directories and files can be provided.
 
