@@ -30,6 +30,8 @@ server.bindCLIShortcuts({ print: true })
 ```
 
 ::: tip NOTE
+If `process.env.NODE_ENV` is not already set, calling `createServer` (via `resolveConfig`) sets `process.env.NODE_ENV` to `'development'` (while `build` and `preview` set it to `'production'`) because some dependencies rely on `NODE_ENV` early during config resolution.
+
 When using `createServer` and `build` in the same Node.js process, both functions rely on `process.env.NODE_ENV` to work properly, which also depends on the `mode` config option. To prevent conflicting behavior, set `process.env.NODE_ENV` or the `mode` of the two APIs to `development`. Otherwise, you can spawn a child process to run the APIs separately.
 :::
 
@@ -296,7 +298,7 @@ async function resolveConfig(
 ): Promise<ResolvedConfig>
 ```
 
-The `command` value is `serve` in dev and preview, and `build` in build.
+The `command` value is `serve` in dev and preview, and `build` in build. If `process.env.NODE_ENV` is not already set, `resolveConfig` sets it to `defaultNodeEnv` (`'development'` by default).
 
 ## `mergeConfig`
 
