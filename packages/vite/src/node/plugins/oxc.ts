@@ -293,9 +293,6 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
         } = environment.config.oxc as Exclude<OxcOptions, false | undefined>
 
         const transformOptions: OxcTransformOptions = _transformOptions
-        // Use `command`, not `config.mode`: `config.mode` is the user's mode
-        // (for example `production`). `environment.mode` is not available here,
-        // because `applyToEnvironment` gets a `PartialEnvironment`.
         transformOptions.sourcemap =
           environment.config.command !== 'build' ||
           !!environment.config.build.sourcemap
