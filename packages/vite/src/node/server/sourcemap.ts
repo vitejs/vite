@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import convertSourceMap from 'convert-source-map'
+import MagicString from 'magic-string'
 import colors from 'picocolors'
 import type { ExistingRawSourceMap, SourceMap } from 'rolldown'
 import { cleanUrl } from '../../shared/utils'
@@ -144,6 +145,37 @@ export function genSourceMapUrl(map: SourceMap | string): string {
     map = JSON.stringify(map)
   }
   return `data:application/json;base64,${Buffer.from(map).toString('base64')}`
+}
+
+/**
+ * Generate the fallback sourcemap `send()` synthesizes for a js response
+ * with no sourcemap of its own: a boundary map of the served code, so
+ * devtools can still step into readable (if untransformed) source.
+ * Extracted from `send()` so the `.map` request handler can regenerate
+ * the same map on demand when the sourcemap is served externally.
+ * https://github.com/vitejs/vite/pull/13514#issuecomment-1592431496
+ */
+export function genFallbackSourceMap(code: string, source: string): SourceMap {
+  const ms = new MagicString(code)
+  return ms.generateMap({
+    source,
+    hires: 'boundary',
+    includeContent: true,
+  }) as SourceMap
+}
+
+export function getCodeWithSourcemapUrl(
+  type: 'js' | 'css',
+  code: string,
+  url: string,
+): string {
+  if (type === 'js') {
+    code += `\n//# sourceMappingURL=${url}`
+  } else if (type === 'css') {
+    code += `\n/*# sourceMappingURL=${url} */`
+  }
+
+  return code
 }
 
 export function getCodeWithSourcemap(

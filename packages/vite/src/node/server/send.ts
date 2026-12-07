@@ -6,10 +6,13 @@ import type {
 import path from 'node:path'
 import convertSourceMap from 'convert-source-map'
 import getEtag from 'etag'
-import MagicString from 'magic-string'
 import type { SourceMap } from 'rolldown'
 import { createDebugger, removeTimestampQuery } from '../utils'
-import { getCodeWithSourcemap } from './sourcemap'
+import {
+  genFallbackSourceMap,
+  getCodeWithSourcemap,
+  getCodeWithSourcemapUrl,
+} from './sourcemap'
 
 const debug = createDebugger('vite:send', {
   onlyWhenFocused: true,
@@ -27,6 +30,34 @@ export interface SendOptions {
   cacheControl?: string
   headers?: OutgoingHttpHeaders
   map?: SourceMap | { mappings: '' } | null
+}
+
+/**
+ * Sourcemaps larger than this (JSON size in bytes) are served as a separate
+ * `.map` request instead of being inlined as a base64 data URL. Inlining
+ * bloats a large module's response (the map in #23407 was 72% of a 7.85MB
+ * response), and when the tab's renderer is starved the oversized response
+ * sits in socket backpressure while the request looks pending. Below the
+ * threshold the whole response fits in the OS socket buffers and finishes
+ * even while the renderer is frozen, so inlining is kept for the common
+ * case. The 1MB value is a judgement call, not a measurement: a maintainer
+ * read on the threshold (and whether it should be configurable) is still
+ * open on #23407.
+ */
+export const INLINE_SOURCEMAP_LIMIT: number = 1024 * 1024
+
+function getExternalSourcemapUrl(req: IncomingMessage): string {
+  // Reference the sourcemap as a separate request, served by
+  // transformMiddleware's `.map` handler from the module's transform
+  // result (or regenerated there for the fallback map). The timestamp
+  // query is stripped so the URL matches the module's registered URL;
+  // any other query is kept after `.map` so the handler resolves the
+  // same module (getModuleByUrl strips `?import` and the timestamp).
+  const url = removeTimestampQuery(req.url!)
+  const queryIndex = url.indexOf('?')
+  return queryIndex === -1
+    ? `${url}.map`
+    : `${url.slice(0, queryIndex)}.map${url.slice(queryIndex)}`
 }
 
 export function send(
@@ -66,7 +97,15 @@ export function send(
   // inject source map reference
   if (map && 'version' in map && map.mappings) {
     if (type === 'js' || type === 'css') {
-      content = getCodeWithSourcemap(type, content.toString(), map)
+      const code = content.toString()
+      // Above the size threshold, reference the sourcemap as a separate
+      // request instead of inlining it: the inflated bytes are what hold
+      // the response in socket backpressure when the client renderer is
+      // frozen (#23407). Below it, keep inlining.
+      content =
+        JSON.stringify(map).length > INLINE_SOURCEMAP_LIMIT
+          ? getCodeWithSourcemapUrl(type, code, getExternalSourcemapUrl(req))
+          : getCodeWithSourcemap(type, code, map)
     }
   }
   // inject fallback sourcemap for js for improved debugging
@@ -78,16 +117,14 @@ export function send(
       debug?.(`Skipped injecting fallback sourcemap for ${req.url}`)
     } else {
       const urlWithoutTimestamp = removeTimestampQuery(req.url!)
-      const ms = new MagicString(code)
-      content = getCodeWithSourcemap(
-        type,
+      const fallbackMap = genFallbackSourceMap(
         code,
-        ms.generateMap({
-          source: path.basename(urlWithoutTimestamp),
-          hires: 'boundary',
-          includeContent: true,
-        }) as SourceMap,
+        path.basename(urlWithoutTimestamp),
       )
+      content =
+        JSON.stringify(fallbackMap).length > INLINE_SOURCEMAP_LIMIT
+          ? getCodeWithSourcemapUrl(type, code, getExternalSourcemapUrl(req))
+          : getCodeWithSourcemap(type, code, fallbackMap)
     }
   }
 

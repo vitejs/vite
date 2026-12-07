@@ -1,4 +1,6 @@
 import fsp from 'node:fs/promises'
+import path from 'node:path'
+import convertSourceMap from 'convert-source-map'
 import colors from 'picocolors'
 import type { ExistingRawSourceMap } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
@@ -29,7 +31,7 @@ import type { DevEnvironment } from '../environment'
 import { moduleUrlToFilePath } from '../moduleUrl'
 import { ERR_CLOSED_SERVER } from '../pluginContainer'
 import { send } from '../send'
-import { applySourcemapIgnoreList } from '../sourcemap'
+import { applySourcemapIgnoreList, genFallbackSourceMap } from '../sourcemap'
 import { ERR_DENIED_ID, ERR_LOAD_URL } from '../transformRequest'
 import { checkLoadingAccess, respondWithAccessDenied } from './static'
 
@@ -173,9 +175,28 @@ export function transformMiddleware(
       // since we generate source map references, handle those requests here
       if (isSourceMap) {
         const depsOptimizer = environment.depsOptimizer
+        // the query, if any, sits after the `.map` extension (e.g. `foo.js.map?v=123`)
+        // mirror the `?import`-stripping and id-unwrapping done below for the
+        // module itself, since that's how it was registered in the module graph
+        const originalUrl = unwrapId(
+          removeImportQuery(
+            withoutQuery.replace(/\.map$/, '') + url.slice(withoutQuery.length),
+          ),
+        )
         if (depsOptimizer?.isOptimizedDepUrl(url)) {
           // If the browser is requesting a source map for an optimized dep, it
           // means that the dependency has already been pre-bundled and loaded
+          // Prefer the transform result's map when available, since it accounts
+          // for follow-up transforms applied on top of the pre-bundled output;
+          // fall back to the map written to disk by the optimizer otherwise.
+          const transformResultMap = (
+            await environment.moduleGraph.getModuleByUrl(originalUrl)
+          )?.transformResult?.map
+          if (transformResultMap && transformResultMap.mappings) {
+            return send(req, res, JSON.stringify(transformResultMap), 'json', {
+              headers: server.config.server.headers,
+            })
+          }
           const sourcemapPath = moduleUrlToFilePath(
             withoutQuery,
             server.config.root,
@@ -217,17 +238,34 @@ export function transformMiddleware(
             })
           }
         } else {
-          const originalUrl = url.replace(/\.map($|\?)/, '$1')
-          const map = (
-            await environment.moduleGraph.getModuleByUrl(originalUrl)
-          )?.transformResult?.map
+          const mod = await environment.moduleGraph.getModuleByUrl(originalUrl)
+          const map = mod?.transformResult?.map
           if (map) {
             return send(req, res, JSON.stringify(map), 'json', {
               headers: server.config.server.headers,
             })
-          } else {
-            return next()
           }
+          // No real map: regenerate the same boundary map `send()` would have
+          // inlined for a js response with no sourcemap of its own, so that
+          // devtools can still step into readable (if untransformed) source.
+          // Only for js: `send()` never synthesizes a fallback map for CSS.
+          // Without this, a large fallback map served externally (see
+          // INLINE_SOURCEMAP_LIMIT in send.ts) would 404 here.
+          const code = mod?.transformResult?.code
+          if (
+            code !== undefined &&
+            !isDirectCSSRequest(originalUrl) &&
+            !convertSourceMap.mapFileCommentRegex.test(code)
+          ) {
+            const fallbackMap = genFallbackSourceMap(
+              code,
+              path.basename(removeTimestampQuery(originalUrl)),
+            )
+            return send(req, res, JSON.stringify(fallbackMap), 'json', {
+              headers: server.config.server.headers,
+            })
+          }
+          return next()
         }
       }
 

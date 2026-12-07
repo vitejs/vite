@@ -1,3 +1,6 @@
+import fsp from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import type { ResolvedServerUrls } from 'vite'
 import { describe, expect, test, vi } from 'vitest'
@@ -854,5 +857,80 @@ describe('the dev server', () => {
     expect(forced).toStrictEqual([false, false, true])
     // The user-facing server retains the config from the forced follow-up.
     expect(server.config.environments.client.optimizeDeps.force).toBe(true)
+  })
+
+  test('serves large dev sourcemaps as a separate request (fix #23407)', async () => {
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vite-sourcemap-'))
+    await fsp.writeFile(path.join(root, 'big.js'), 'export default 1\n')
+    await fsp.writeFile(path.join(root, 'small.js'), 'export default 2\n')
+    await fsp.writeFile(
+      path.join(root, 'huge.js'),
+      `export default '${'x'.repeat(1_200_000)}'\n`,
+    )
+
+    const server = await createTestServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      // `server.listen()` would otherwise start a dep scan that crawls every
+      // HTML fixture under `__tests__`
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { port: 0, ws: false },
+      plugins: [
+        {
+          name: 'large-map',
+          transform(code, id) {
+            if (id.endsWith('/big.js')) {
+              // The code must change for the map to be kept: when a
+              // transform returns the code unchanged, transformRequest
+              // treats it as "no transform applied" and drops the map.
+              return {
+                code: code + '\n',
+                map: {
+                  version: 3,
+                  sources: ['big.js'],
+                  sourcesContent: ['x'.repeat(1_100_000)],
+                  names: [],
+                  mappings: 'AAAA',
+                },
+              }
+            }
+          },
+        },
+      ],
+    })
+    await server.listen()
+    const { port } = server.httpServer!.address() as AddressInfo
+    const base = `http://localhost:${port}`
+
+    try {
+      // Large real map: served externally, and the `.map` request returns it.
+      const bigText = await (await fetch(`${base}/big.js`)).text()
+      expect(bigText).toContain('//# sourceMappingURL=/big.js.map')
+      expect(bigText).not.toContain('data:application/json;base64,')
+      const bigMap = await (await fetch(`${base}/big.js.map`)).json()
+      expect(bigMap.sourcesContent[0]).toHaveLength(1_100_000)
+
+      // Same through an `?import` request: the map URL keeps the query.
+      const bigImportText = await (await fetch(`${base}/big.js?import`)).text()
+      expect(bigImportText).toContain('//# sourceMappingURL=/big.js.map?import')
+      const bigImportMap = await (
+        await fetch(`${base}/big.js.map?import`)
+      ).json()
+      expect(bigImportMap.sourcesContent[0]).toHaveLength(1_100_000)
+
+      // Small module: the (fallback) map stays inline.
+      const smallText = await (await fetch(`${base}/small.js`)).text()
+      expect(smallText).toContain('data:application/json;base64,')
+
+      // Large module with no map: the fallback map is served externally,
+      // and the `.map` request regenerates it.
+      const hugeText = await (await fetch(`${base}/huge.js`)).text()
+      expect(hugeText).toContain('//# sourceMappingURL=/huge.js.map')
+      const hugeMap = await (await fetch(`${base}/huge.js.map`)).json()
+      expect(hugeMap.sourcesContent[0]).toContain('x'.repeat(1_200_000))
+    } finally {
+      await fsp.rm(root, { recursive: true, force: true })
+    }
   })
 })
