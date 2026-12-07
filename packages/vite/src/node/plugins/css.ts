@@ -3826,6 +3826,9 @@ async function compileLightningCSS(
         break
       }
       case 'glob': {
+        // Like a `dir-dependency` of PostCSS: a file that matches later also
+        // changes the result, and no dependency covers it.
+        markNotCacheable?.('lightningcss depends on a glob')
         for (const file of globSync(dep.glob)) {
           deps.add(file)
         }
