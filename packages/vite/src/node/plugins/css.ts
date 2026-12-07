@@ -377,6 +377,11 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
       removedPureCssFilesCache.set(config, new Map<string, RenderedChunk>())
 
+      // Drop the user-plugin CSS resolvers so a rebuild never reuses the
+      // resolvers — and the user plugins they captured — from an earlier
+      // build. See `resetCSSResolvers` and #23052.
+      resetCSSResolvers(config)
+
       preprocessorWorkerController = createPreprocessorWorkerController(
         normalizeMaxWorkers(config.css.preprocessorMaxWorkers),
       )
@@ -1440,13 +1445,17 @@ export interface CSSAtImportResolvers {
 
 export function createCSSResolvers(
   config: ResolvedConfig,
+  userPrePlugins = true,
 ): CSSAtImportResolvers {
+  const userPlugins = userPrePlugins ? { userPrePlugins } : undefined
+
   let cssResolve: ResolveIdFn | undefined
   let sassResolve: ResolveIdFn | undefined
   let lessResolve: ResolveIdFn | undefined
   return {
     get css() {
       return (cssResolve ??= createBackCompatIdResolver(config, {
+        ...userPlugins,
         extensions: ['.css'],
         mainFields: ['style'],
         conditions: ['style', DEV_PROD_CONDITION],
@@ -1461,6 +1470,7 @@ export function createCSSResolvers(
     get sass() {
       if (!sassResolve) {
         const resolver = createBackCompatIdResolver(config, {
+          ...userPlugins,
           extensions: ['.scss', '.sass', '.css'],
           mainFields: ['sass', 'style'],
           conditions: ['sass', 'style', DEV_PROD_CONDITION],
@@ -1490,6 +1500,7 @@ export function createCSSResolvers(
 
     get less() {
       return (lessResolve ??= createBackCompatIdResolver(config, {
+        ...userPlugins,
         extensions: ['.less', '.css'],
         mainFields: ['less', 'style'],
         conditions: ['less', 'style', DEV_PROD_CONDITION],
@@ -1575,6 +1586,33 @@ function getAtImportResolvers(config: ResolvedConfig) {
     configToAtImportResolvers.set(config, atImportResolvers)
   }
   return atImportResolvers
+}
+
+const configToRebaseResolvers = new WeakMap<
+  ResolvedConfig,
+  CSSAtImportResolvers
+>()
+
+function getRebaseResolvers(environment: PartialEnvironment) {
+  const config = environment.getTopLevelConfig()
+  let resolvers = configToRebaseResolvers.get(config)
+  if (!resolvers) {
+    resolvers = createCSSResolvers(config, false)
+    configToRebaseResolvers.set(config, resolvers)
+  }
+  return resolvers
+}
+
+/**
+ * Drop the cached user-plugin CSS resolvers for a config. Called from the
+ * css plugin's `buildStart`, which runs on every build (including every
+ * rebuild in watch mode), so CSS `@import` resolution always uses the
+ * current build's plugins and never a resolver captured by an earlier
+ * watch-mode build. See #23052.
+ * @internal
+ */
+export function resetCSSResolvers(config: ResolvedConfig): void {
+  configToAtImportResolvers.delete(config)
 }
 
 async function compileCSS(
@@ -2689,12 +2727,7 @@ function cleanScssBugUrl(url: string) {
 
 // #region Sass
 // .scss/.sass processor
-const makeScssWorker = (
-  environment: PartialEnvironment,
-  resolvers: CSSAtImportResolvers,
-  sassPath: string,
-  _maxWorkers: number | undefined,
-) => {
+const makeScssWorker = (sassPath: string, _maxWorkers: number | undefined) => {
   const importSass = createCachedImport<typeof Sass>(() => import(sassPath))
   let compilerPromise: Promise<Sass.AsyncCompiler> | undefined
 
@@ -2703,6 +2736,8 @@ const makeScssWorker = (
   type WorkerType = InstanceType<
     typeof WorkerWithFallback<
       [
+        environment: PartialEnvironment,
+        resolvers: CSSAtImportResolvers,
         data: string,
         // additionalData can a function that is not cloneable but it won't be used
         options: SassStylePreprocessorInternalOptions & {
@@ -2714,7 +2749,7 @@ const makeScssWorker = (
   >
 
   const worker: WorkerType = {
-    async run(data, options) {
+    async run(environment, resolvers, data, options) {
       const sass = await importSass()
       compilerPromise ??= sass.initAsyncCompiler()
       const compiler = await compilerPromise
@@ -2766,6 +2801,7 @@ const makeScssWorker = (
             fileURLToPath(canonicalUrl),
             options.filename,
             resolvers.sass,
+            'sass',
             skipRebaseUrls,
           )
           const contents =
@@ -2832,8 +2868,6 @@ const scssProcessor = (
       }
 
       worker ??= makeScssWorker(
-        environment,
-        resolvers,
         pathToFileURL(sassPackage.path).href,
         maxWorkers,
       )
@@ -2850,7 +2884,12 @@ const scssProcessor = (
         additionalData: undefined,
       }
       try {
-        const result = await worker.run(data, optionsWithoutAdditionalData)
+        const result = await worker.run(
+          environment,
+          resolvers,
+          data,
+          optionsWithoutAdditionalData,
+        )
         const deps = result.stats.includedFiles.map((f) => cleanScssBugUrl(f))
         const map: ExistingRawSourceMap | undefined = result.map
           ? JSON.parse(result.map.toString())
@@ -2906,7 +2945,8 @@ async function rebaseUrls(
   environment: PartialEnvironment,
   file: string,
   rootFile: string,
-  resolver: ResolveIdFn,
+  importResolver: ResolveIdFn,
+  lang: 'sass' | 'less',
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
   file = path.resolve(file) // ensure os-specific flashes
@@ -2930,35 +2970,42 @@ async function rebaseUrls(
   }
 
   let rebased
-  const rebaseFn = async (unquotedUrl: string, rawUrl: string) => {
-    if (ignoreUrl?.(unquotedUrl, rawUrl)) return false
-    if (unquotedUrl[0] === '/') return unquotedUrl
-    const resolved = await resolveCssUrl(
-      resolver,
-      environment,
-      unquotedUrl,
-      file,
-    )
-    if (!resolved && unquotedUrl[0] === '#') {
-      // Keep the fragment's package scope through the final URL rewrite pass.
-      return `__VITE_CSS_LOCAL_FRAGMENT__${Buffer.from(rawUrl).toString('hex')}__`
+  const rebaseWith =
+    (resolver: ResolveIdFn) =>
+    async (unquotedUrl: string, rawUrl: string) => {
+      if (ignoreUrl?.(unquotedUrl, rawUrl)) return false
+      if (unquotedUrl[0] === '/') return unquotedUrl
+      const resolved = await resolveCssUrl(
+        resolver,
+        environment,
+        unquotedUrl,
+        file,
+      )
+      if (!resolved && unquotedUrl[0] === '#') {
+        // Keep the fragment's package scope through the final URL rewrite pass.
+        return `__VITE_CSS_LOCAL_FRAGMENT__${Buffer.from(rawUrl).toString('hex')}__`
+      }
+      const absolute = resolved || path.resolve(fileDir, unquotedUrl)
+      const relative = path.relative(rootDir, absolute)
+      return normalizePath(relative)
     }
-    const absolute = resolved || path.resolve(fileDir, unquotedUrl)
-    const relative = path.relative(rootDir, absolute)
-    return normalizePath(relative)
-  }
 
   // fix css imports in less such as `@import "foo.css"`
   if (hasImportCss) {
-    rebased = await rewriteImportCss(content, rebaseFn)
+    rebased = await rewriteImportCss(content, rebaseWith(importResolver))
   }
 
-  if (hasUrls) {
-    rebased = await rewriteCssUrls(rebased || content, rebaseFn)
-  }
-
-  if (hasDataUris) {
-    rebased = await rewriteCssDataUris(rebased || content, rebaseFn)
+  if (hasUrls || hasDataUris) {
+    // `url()` and data URIs are asset references, not imports: they are
+    // rebased with resolvers that never run user plugins, so a user hook
+    // can only ever redirect `@import` specifiers. See #23052.
+    const rebaseAsset = rebaseWith(getRebaseResolvers(environment)[lang])
+    if (hasUrls) {
+      rebased = await rewriteCssUrls(rebased || content, rebaseAsset)
+    }
+    if (hasDataUris) {
+      rebased = await rewriteCssDataUris(rebased || content, rebaseAsset)
+    }
   }
 
   return {
@@ -2969,11 +3016,18 @@ async function rebaseUrls(
 
 // #region Less
 // .less
-const makeLessWorker = (
-  environment: PartialEnvironment,
-  resolvers: CSSAtImportResolvers,
-  maxWorkers: number | undefined,
-) => {
+const makeLessWorker = (maxWorkers: number | undefined) => {
+  type LessWorkerOptions = LessStylePreprocessorInternalOptions & {
+    additionalData: undefined
+  }
+
+  const requests = new Map<
+    number,
+    { environment: PartialEnvironment; resolvers: CSSAtImportResolvers }
+  >()
+
+  let nextRequestId = 0
+
   const skipRebaseUrls = (unquotedUrl: string, _rawUrl: string) => {
     // matches both
     // - interpolation: `url('@{foo}')`
@@ -2982,12 +3036,21 @@ const makeLessWorker = (
   }
 
   const viteLessResolve = async (
+    requestId: number,
     filename: string,
     dir: string,
     rootFile: string,
     mime: string | undefined,
   ) => {
-    const resolved = await resolvers.less(
+    const { environment, resolvers } = requests.get(requestId)!
+
+    const isPlugin = mime === 'application/javascript'
+
+    const resolve = isPlugin
+      ? getRebaseResolvers(environment).less
+      : resolvers.less
+
+    const resolved = await resolve(
       environment,
       filename,
       // Less only exposes the importer's directory, not the file, so Vite can't
@@ -2998,7 +3061,7 @@ const makeLessWorker = (
     if (!resolved) return undefined
 
     // don't rebase URLs in JavaScript plugins
-    if (mime === 'application/javascript') {
+    if (isPlugin) {
       const file = path.resolve(resolved) // ensure os-specific flashes
       return { resolved: file }
     }
@@ -3008,6 +3071,7 @@ const makeLessWorker = (
       resolved,
       rootFile,
       resolvers.less,
+      'less',
       skipRebaseUrls,
     )
     return {
@@ -3027,13 +3091,18 @@ const makeLessWorker = (
       const createViteLessPlugin = (
         less: typeof Less,
         rootFile: string,
+        requestId: number,
       ): Less.Plugin => {
         const { FileManager } = less
         ViteLessManager ??= class ViteManager extends FileManager {
           rootFile
-          constructor(rootFile: string) {
+
+          requestId
+
+          constructor(rootFile: string, requestId: number) {
             super()
             this.rootFile = rootFile
+            this.requestId = requestId
           }
           override supports(filename: string) {
             return !/^(?:https?:)?\/\//.test(filename)
@@ -3048,6 +3117,7 @@ const makeLessWorker = (
             env: any,
           ): Promise<Less.FileLoadResult> {
             const result = await viteLessResolve(
+              this.requestId,
               filename,
               dir,
               this.rootFile,
@@ -3068,24 +3138,26 @@ const makeLessWorker = (
 
         return {
           install(_, pluginManager) {
-            pluginManager.addFileManager(new ViteLessManager(rootFile))
+            pluginManager.addFileManager(
+              new ViteLessManager(rootFile, requestId),
+            )
           },
           minVersion: [3, 0, 0],
         }
       }
 
       return async (
+        requestId: number,
         lessPath: string,
         content: string,
         // additionalData can a function that is not cloneable but it won't be used
-        options: LessStylePreprocessorInternalOptions & {
-          additionalData: undefined
-        },
+        options: LessWorkerOptions,
       ) => {
         const nodeLess: typeof Less = (await import(lessPath)).default
         const viteResolverPlugin = createViteLessPlugin(
           nodeLess,
           options.filename,
+          requestId,
         )
         const result = await nodeLess.render(content, {
           // support @import from node dependencies by default
@@ -3108,7 +3180,7 @@ const makeLessWorker = (
     },
     {
       parentFunctions: { viteLessResolve },
-      shouldUseFake(_lessPath, _content, options) {
+      shouldUseFake(_requestId, _lessPath, _content, options) {
         // plugins are a function and is not serializable
         // in that case, fallback to running in main thread
         return !!options.plugins && options.plugins.length > 0
@@ -3116,7 +3188,27 @@ const makeLessWorker = (
       max: maxWorkers,
     },
   )
-  return worker
+
+  return {
+    async run(
+      environment: PartialEnvironment,
+      resolvers: CSSAtImportResolvers,
+      lessPath: string,
+      content: string,
+      options: LessWorkerOptions,
+    ) {
+      // The worker pool can process requests from several environments.
+      const requestId = nextRequestId++
+      requests.set(requestId, { environment, resolvers })
+      try {
+        return await worker.run(requestId, lessPath, content, options)
+      } finally {
+        requests.delete(requestId)
+      }
+    },
+
+    stop: () => worker.stop(),
+  }
 }
 
 const lessProcessor = (
@@ -3130,7 +3222,7 @@ const lessProcessor = (
     },
     async process(environment, source, root, options, resolvers) {
       const lessPath = loadPreprocessorPath(PreprocessLang.less, root)
-      worker ??= makeLessWorker(environment, resolvers, maxWorkers)
+      worker ??= makeLessWorker(maxWorkers)
 
       const { content, map: additionalMap } = await getSource(
         source,
@@ -3146,6 +3238,8 @@ const lessProcessor = (
       }
       try {
         result = await worker.run(
+          environment,
+          resolvers,
           pathToFileURL(lessPath).href,
           content,
           optionsWithoutAdditionalData,

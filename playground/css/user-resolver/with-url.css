@@ -1,0 +1,6 @@
+@import '~layers/nested.css';
+
+.user-resolver-with-url {
+  color: blue;
+  background: url(../nested/icon.png);
+}

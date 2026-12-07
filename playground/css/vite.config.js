@@ -12,6 +12,8 @@ globalThis.location = new URL('http://localhost/')
 
 const dirname = import.meta.dirname
 
+const initializedEnvironments = new WeakSet()
+
 export default defineConfig({
   input: {
     index: path.resolve(dirname, './index.html'),
@@ -19,6 +21,93 @@ export default defineConfig({
     empty: path.resolve(dirname, './empty.css'),
   },
   plugins: [
+    {
+      // the replacement the customResolver deprecation warning points users to
+      name: 'test-layers-resolver',
+      enforce: 'pre',
+      applyToEnvironment() {
+        return {
+          name: 'test-layers-environment-resolver',
+          buildStart() {
+            initializedEnvironments.add(this.environment)
+          },
+          resolveId(id) {
+            if (id.startsWith('~layers/')) {
+              if (!initializedEnvironments.has(this.environment)) {
+                throw new Error(
+                  'CSS resolver did not use the initialized environment',
+                )
+              }
+              return path.resolve(
+                dirname,
+                'user-resolver',
+                id.slice('~layers/'.length),
+              )
+            }
+          },
+        }
+      },
+    },
+    {
+      name: 'test-legacy-css-resolver',
+      configResolved(config) {
+        const createResolver = config.createResolver.bind(config)
+        config.createResolver = (options) => {
+          const resolve = createResolver(options)
+          return (id, importer, aliasOnly, ssr) =>
+            resolve(
+              id.replace(/^~legacy-layers\//, '~layers/'),
+              importer,
+              aliasOnly,
+              ssr,
+            )
+        }
+      },
+    },
+    {
+      name: 'test-less-resolver-scope',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        const from = importer?.replaceAll('\\', '/')
+        if (
+          (id === './icon.png' && from?.endsWith('/nested/nested.less')) ||
+          (id === '../images/backgrounds/form-select.svg' &&
+            from?.endsWith('/less/components/form.less')) ||
+          (id === 'less-plugin/test.js' && from?.endsWith('/*'))
+        ) {
+          throw new Error(`Less sent ${id} to a user resolver`)
+        }
+      },
+    },
+    {
+      // a pre plugin that marks things external must not break @import
+      name: 'test-layers-external',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        if (
+          id === './external.css' &&
+          importer?.endsWith('external-layer.css')
+        ) {
+          return { id, external: true }
+        }
+      },
+    },
+    {
+      // same thing with the object hook form
+      name: 'test-layers-resolver-hook',
+      resolveId: {
+        order: 'pre',
+        handler(id) {
+          if (id.startsWith('~layers-hook/')) {
+            return path.resolve(
+              dirname,
+              'user-resolver',
+              id.slice('~layers-hook/'.length),
+            )
+          }
+        },
+      },
+    },
     {
       // Emulate a UI framework component where a framework module would import
       // scoped CSS files that should treeshake if the default export is not used.

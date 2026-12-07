@@ -527,26 +527,31 @@ export function resolveBuildEnvironmentOptions(
 }
 
 export function resolveBuildPlugins(config: ResolvedConfig): {
+  rolldownOptionsPlugin: Plugin
   pre: Plugin[]
   post: Plugin[]
 } {
   const isBuild = config.command === 'build'
+
+  const rolldownOptionsPlugin = perEnvironmentPlugin(
+    'vite:rollup-options-plugins',
+    async (environment) => {
+      if (!isBuild && !environment.config.isBundled) {
+        return false
+      }
+      return (
+        await asyncFlatten(
+          arraify(environment.config.build.rolldownOptions.plugins),
+        )
+      ).filter(Boolean) as Plugin[]
+    },
+  )
+
   return {
+    rolldownOptionsPlugin,
     pre: [
       ...(isBuild && !config.isWorker ? [prepareOutDirPlugin()] : []),
-      perEnvironmentPlugin(
-        'vite:rollup-options-plugins',
-        async (environment) => {
-          if (!isBuild && !environment.config.isBundled) {
-            return false
-          }
-          return (
-            await asyncFlatten(
-              arraify(environment.config.build.rolldownOptions.plugins),
-            )
-          ).filter(Boolean) as Plugin[]
-        },
-      ),
+      rolldownOptionsPlugin,
       ...(config.isWorker ? [webWorkerPostPlugin(config)] : []),
     ],
     post: [

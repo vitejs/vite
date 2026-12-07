@@ -273,7 +273,9 @@ Importing `.css` files will inject its content to the page via a `<style>` tag w
 
 ### `@import` Inlining and Rebasing
 
-Vite is pre-configured to support CSS `@import` inlining via `postcss-import`. Vite aliases are also respected for CSS `@import`. In addition, all CSS `url()` references, even if the imported files are in different directories, are always automatically rebased to ensure correctness.
+Vite is pre-configured to support CSS `@import` inlining via `postcss-import`. CSS `@import` and CSS Modules `composes` support Vite aliases. They also run a user plugin's `resolveId` hook when the plugin sets `enforce: 'pre'` or the hook sets `order: 'pre'`. The hook should return a file path. If it marks the result as external or returns a virtual module ID or an ID with a query, Vite continues resolving the original import.
+
+Vite automatically rebases CSS `url()` references, even when the imported files are in different directories.
 
 `@import` aliases and URL rebasing are also supported for Sass and Less files (see [CSS Pre-processors](#css-pre-processors)).
 

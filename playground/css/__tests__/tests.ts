@@ -98,6 +98,20 @@ export function tests() {
     await expect.poll(() => getColor(imported)).toBe('red')
   })
 
+  test('@import resolved by a user resolveId plugin', async () => {
+    expect(await getColor('.user-resolver-layer')).toBe('blue')
+    expect(await getColor('.user-resolver-nested')).toBe('green')
+    expect(await getColor('.user-resolver-legacy')).toBe('purple')
+    expect(await getColor('.user-resolver-scss')).toBe('blue')
+    expect(await getColor('.user-resolver-scss-nested')).toBe('green')
+    expect(await getColor('.user-resolver-hook')).toBe('blue')
+    expect(await getColor('.user-resolver-hook-nested')).toBe('green')
+
+    // a pre plugin returning `external: true` is ignored here
+    expect(await getColor('.user-resolver-external-layer')).toBe('blue')
+    expect(await getColor('.user-resolver-external')).toBe('green')
+  })
+
   test('postcss plugin that injects url()', async () => {
     const imported = await page.$('.inject-url')
     // alias should be resolved
@@ -213,6 +227,7 @@ export function tests() {
   test('css modules composes/from path resolving', async () => {
     const imported = await page.$('.path-resolved-modules-css')
     expect(await getColor(imported)).toBe('turquoise')
+    expect(await getColor('.path-resolved-modules-user')).toBe('orchid')
 
     // check if the generated CSS module class name is indeed using the
     // format specified in vite.config.js

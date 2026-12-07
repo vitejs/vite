@@ -56,7 +56,7 @@ function text(el, text) {
 }
 
 function updateComposedModule(classes) {
-  for (const lang of ['css', 'sass', 'less']) {
+  for (const lang of ['css', 'user', 'sass', 'less']) {
     const className = `path-resolved-modules-${lang}`
     document.querySelector(`.${className}`).className =
       `${className} ${classes[`path-resolving-${lang}`]}`
@@ -140,3 +140,8 @@ import('./same-name/sub1/sub')
 import('./same-name/sub2/sub')
 
 import './imports-imports-field.css'
+
+import '~layers/layer.css'
+import '~layers/layer.scss'
+import '~layers-hook/hook-layer.css'
+import './user-resolver/external-layer.css'

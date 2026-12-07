@@ -9,6 +9,7 @@ import { resolveBuildPlugins } from '../build'
 import type { PluginHookUtils, ResolvedConfig } from '../config'
 import { watchPackageDataPlugin } from '../packages'
 import {
+  type FalsyPlugin,
   type HookHandler,
   type Plugin,
   type PluginWithRequiredHook,
@@ -47,17 +48,17 @@ export async function resolvePlugins(
   prePlugins: Plugin[],
   normalPlugins: Plugin[],
   postPlugins: Plugin[],
-): Promise<Plugin[]> {
+  configuredPlugins: ReadonlySet<Plugin | FalsyPlugin>,
+  patchPlugins?: (plugins: Plugin[]) => void,
+): Promise<{ plugins: Plugin[]; internalPlugins: Set<Plugin> }> {
   const isBuild = config.command === 'build'
   const isWorker = config.isWorker
   const anyEnvBundled =
     isBuild || Object.values(config.environments).some((env) => env.isBundled)
-  const buildPlugins = anyEnvBundled
-    ? resolveBuildPlugins(config)
-    : { pre: [], post: [] }
+  const buildPlugins = anyEnvBundled ? resolveBuildPlugins(config) : undefined
   const { modulePreload } = config.build
 
-  return [
+  const plugins = [
     optimizedDepsPlugin(),
     !isWorker ? watchPackageDataPlugin(config.packageCache) : null,
     preAliasPlugin(config),
@@ -142,19 +143,38 @@ export async function resolvePlugins(
     buildHtmlPlugin(config),
     workerImportMetaUrlPlugin(config),
     assetImportMetaUrlPlugin(config),
-    ...buildPlugins.pre,
+    ...(buildPlugins?.pre ?? []),
     dynamicImportVarsPlugin(config),
     importGlobPlugin(config),
 
     ...postPlugins,
 
-    ...buildPlugins.post,
+    ...(buildPlugins?.post ?? []),
 
     // internal server-only plugins are always applied after everything else
     clientInjectionsPlugin(config),
     cssAnalysisPlugin(config),
     importAnalysisPlugin(config),
   ].filter(Boolean) as Plugin[]
+
+  // Backward compatibility hook used in builder, opt-in to shared plugins
+  // during build. The builder can substitute shared instances at their
+  // original positions.
+  const resolvedPlugins = patchPlugins ? [...plugins] : plugins
+  patchPlugins?.(resolvedPlugins)
+
+  const internalPlugins = new Set(
+    resolvedPlugins.filter((_, index) => {
+      const original = plugins[index]
+      // The Rolldown options wrapper expands to user-configured plugins.
+      return (
+        !configuredPlugins.has(original) &&
+        original !== buildPlugins?.rolldownOptionsPlugin
+      )
+    }),
+  )
+
+  return { plugins: resolvedPlugins, internalPlugins }
 }
 
 export function createPluginHookUtils(

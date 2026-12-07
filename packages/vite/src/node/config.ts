@@ -765,7 +765,7 @@ export interface ResolvedConfig extends Readonly<
      *
      * @deprecated Use `createIdResolver` from `vite` instead.
      */
-    createResolver: (options?: Partial<InternalResolveOptions>) => ResolveFn
+    createResolver: (options?: CreateResolverOptions) => ResolveFn
     optimizeDeps: DepOptimizationOptions
     /** @internal */
     packageCache: PackageCache
@@ -1138,6 +1138,11 @@ export type ResolveFn = (
   aliasOnly?: boolean,
   ssr?: boolean,
 ) => Promise<string | undefined>
+
+interface CreateResolverOptions extends Partial<InternalResolveOptions> {
+  /** @internal The calling environment for stylesheet resolution. */
+  environment?: PartialEnvironment
+}
 
 /**
  * Check and warn if `path` includes characters that don't work well in Vite,
@@ -1568,12 +1573,11 @@ export async function resolveConfig(
     command,
     devtoolsOptions,
   )
-  const rawPlugins = (
-    await asyncFlatten([
-      ...(config.plugins || []),
-      ...(devtoolsIntegration?.plugins || []),
-    ])
-  ).filter(filterPlugin)
+  const configuredPlugins = await asyncFlatten(config.plugins || [])
+  const rawPlugins = [
+    ...configuredPlugins,
+    ...(devtoolsIntegration?.plugins || []),
+  ].filter(filterPlugin)
   const [prePlugins, normalPlugins, postPlugins] = sortUserPlugins(rawPlugins)
 
   const isBuild = command === 'build'
@@ -1988,12 +1992,14 @@ export async function resolveConfig(
     }
 
     // Plugins resolution needs the resolved config (minus plugins) so we need to mutate here
-    ;(workerResolved.plugins as Plugin[]) = await resolvePlugins(
+    const { plugins, internalPlugins } = await resolvePlugins(
       workerResolved,
       workerPrePlugins,
       workerNormalPlugins,
       workerPostPlugins,
+      new Set(rawWorkerUserPlugins),
     )
+    ;(workerResolved.plugins as Plugin[]) = plugins
 
     // run configResolved hooks
     await Promise.all(
@@ -2016,6 +2022,7 @@ export async function resolveConfig(
         ...workerResolved.environments.client,
         plugins: await resolveEnvironmentPlugins(
           new PartialEnvironment('client', workerResolved),
+          internalPlugins,
         ),
       },
     }
@@ -2185,20 +2192,24 @@ export async function resolveConfig(
     getSortedPlugins: undefined!,
     getSortedPluginHooks: undefined!,
 
-    createResolver(options) {
+    createResolver({ environment, ...options } = {}) {
       const resolve = createIdResolver(this, options)
-      const clientEnvironment = new PartialEnvironment('client', this)
-      let ssrEnvironment: PartialEnvironment | undefined
+
+      let clientEnvironment =
+        environment?.name === 'client' ? environment : undefined
+
+      let ssrEnvironment = environment?.name === 'ssr' ? environment : undefined
+
+      if (!environment) {
+        clientEnvironment = new PartialEnvironment('client', this)
+      }
+
       return async (id, importer, aliasOnly, ssr) => {
-        if (ssr) {
-          ssrEnvironment ??= new PartialEnvironment('ssr', this)
-        }
-        return await resolve(
-          ssr ? ssrEnvironment! : clientEnvironment,
-          id,
-          importer,
-          aliasOnly,
-        )
+        const targetEnvironment = ssr
+          ? (ssrEnvironment ??= new PartialEnvironment('ssr', this))
+          : (clientEnvironment ??= new PartialEnvironment('client', this))
+
+        return await resolve(targetEnvironment, id, importer, aliasOnly)
       }
     },
     fsDenyGlob: picomatch(
@@ -2229,15 +2240,15 @@ export async function resolveConfig(
   // gets called
   patchConfig?.(resolved)
 
-  const resolvedPlugins = await resolvePlugins(
+  const { plugins: resolvedPlugins, internalPlugins } = await resolvePlugins(
     resolved,
     prePlugins,
     normalPlugins,
     postPlugins,
+    new Set(configuredPlugins),
+    patchPlugins,
   )
 
-  // Backward compatibility hook used in builder, opt-in to shared plugins during build
-  patchPlugins?.(resolvedPlugins)
   ;(resolved.plugins as Plugin[]) = resolvedPlugins
 
   // TODO: Deprecate config.getSortedPlugins and config.getSortedPluginHooks
@@ -2256,6 +2267,7 @@ export async function resolveConfig(
   for (const name of Object.keys(resolved.environments)) {
     resolved.environments[name].plugins = await resolveEnvironmentPlugins(
       new PartialEnvironment(name, resolved),
+      internalPlugins,
     )
   }
 

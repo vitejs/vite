@@ -141,6 +141,9 @@
   <p class="path-resolved-modules-css">
     CSS modules composes path resolving: this should be turquoise
   </p>
+  <p class="path-resolved-modules-user">
+    CSS modules composes through a user resolver: this should be orchid
+  </p>
   <p class="path-resolved-modules-sass">
     CSS modules composes path resolving: this should be orangered
   </p>
@@ -244,6 +247,35 @@
   <p class="aliased">import '#alias': this should be blue</p>
   <pre class="aliased-content"></pre>
   <p class="aliased-module">import '#alias-module': this should be blue</p>
+
+  <h2>@import through a user resolveId plugin</h2>
+  <p class="user-resolver-layer">
+    import '~layers/layer.css': this should be blue
+  </p>
+  <p class="user-resolver-nested">
+    nested @import '~layers/nested.css': this should be green
+  </p>
+  <p class="user-resolver-legacy">
+    @import through a createResolver extension: this should be purple
+  </p>
+  <p class="user-resolver-scss">
+    import '~layers/layer.scss': this should be blue
+  </p>
+  <p class="user-resolver-scss-nested">
+    nested scss @import: this should be green
+  </p>
+  <p class="user-resolver-hook">
+    import '~layers-hook/hook-layer.css' (object hook): this should be blue
+  </p>
+  <p class="user-resolver-hook-nested">
+    nested @import via object hook: this should be green
+  </p>
+  <p class="user-resolver-external-layer">
+    import './user-resolver/external-layer.css': this should be blue
+  </p>
+  <p class="user-resolver-external">
+    @import marked external by a pre plugin still inlines: this should be green
+  </p>
 
   <p>Imports field</p>
   <p class="imports-field">import '#imports': this should be red</p>
