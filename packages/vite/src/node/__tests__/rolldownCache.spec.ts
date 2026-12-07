@@ -266,7 +266,7 @@ describe('experimental.cache in resolveRolldownOptions', () => {
         `${root}/helper.mjs`,
         `${root}/node_modules/.pnpm/lock.yaml`,
       ]),
-      assumeUnchanged: ['**/node_modules/**'],
+      assumeUnchanged: ['**/node_modules/{@*/*,[!.]*}/**'],
     })
     expect(new Set(cache.buildDependencies).size).toBe(
       cache.buildDependencies.length,
@@ -313,7 +313,9 @@ describe('experimental.cache in resolveRolldownOptions', () => {
       `${root}/patches/nested/dom+19.0.0.patch`,
       `${root}/patches/react+19.0.0.patch`,
     ])
-    expect(cache.assumeUnchanged).toStrictEqual(['**/node_modules/**'])
+    expect(cache.assumeUnchanged).toStrictEqual([
+      '**/node_modules/{@*/*,[!.]*}/**',
+    ])
   })
 
   test('is off when the imports of the config file are unknown', async () => {
@@ -395,8 +397,76 @@ describe('experimental.cache in resolveRolldownOptions', () => {
     expect(cache.buildDependencies).toStrictEqual([
       `${dir}/node_modules/.pnpm/lock.yaml`,
     ])
-    expect(cache.assumeUnchanged).toStrictEqual(['**/node_modules/**'])
+    expect(cache.assumeUnchanged).toStrictEqual([
+      '**/node_modules/{@*/*,[!.]*}/**',
+    ])
   })
+
+  test('uses the newest installed-packages file in a directory', async () => {
+    // `.yarn-integrity` is left from another package manager.
+    const root = createProject({
+      'node_modules/.yarn-integrity': '{}',
+      'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9',
+    })
+    const setAge = (file: string, seconds: number) => {
+      const time = new Date(Date.now() - seconds * 1000)
+      fs.utimesSync(`${root}/${file}`, time, time)
+    }
+    const getBuildDependencies = async () =>
+      (
+        await getCacheOption({
+          root,
+          configFile: false,
+          experimental: { cache: true },
+        })
+      ).buildDependencies
+
+    setAge('node_modules/.yarn-integrity', 100)
+    setAge('node_modules/.pnpm/lock.yaml', 10)
+    expect(await getBuildDependencies()).toStrictEqual([
+      `${root}/node_modules/.pnpm/lock.yaml`,
+    ])
+
+    setAge('node_modules/.yarn-integrity', 10)
+    setAge('node_modules/.pnpm/lock.yaml', 100)
+    expect(await getBuildDependencies()).toStrictEqual([
+      `${root}/node_modules/.yarn-integrity`,
+    ])
+  })
+
+  test.each(['bundle', 'runner'] as const)(
+    'adds the files of a workspace package that the config file imports (%s)',
+    async (configLoader) => {
+      const root = createProject({
+        'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9',
+        'vite.config.mjs': `import plugin from 'my-plugin'\nexport default { plugins: [plugin()], experimental: { cache: true } }`,
+        'packages/my-plugin/package.json': JSON.stringify({
+          name: 'my-plugin',
+          type: 'module',
+          exports: './index.mjs',
+        }),
+        'packages/my-plugin/index.mjs': `import { name } from './lib/name.mjs'\nexport default () => ({ name })`,
+        'packages/my-plugin/lib/name.mjs': `export const name = 'my-plugin'`,
+        'packages/my-plugin/node_modules/dep/index.js': '',
+        'packages/my-plugin/.turbo/turbo-build.log': '',
+      })
+      fs.symlinkSync(
+        `${root}/packages/my-plugin`,
+        `${root}/node_modules/my-plugin`,
+        'junction',
+      )
+      const cache = await getCacheOption({ root, configLoader })
+      expect(
+        cache.buildDependencies
+          .filter((file: string) => file.includes('/packages/'))
+          .sort(),
+      ).toStrictEqual([
+        `${root}/packages/my-plugin/index.mjs`,
+        `${root}/packages/my-plugin/lib/name.mjs`,
+        `${root}/packages/my-plugin/package.json`,
+      ])
+    },
+  )
 
   test('adds the PostCSS config file', async () => {
     const root = createProject({
@@ -856,6 +926,40 @@ describe('experimental.cache for CSS modules', () => {
     expect(fourth.css).toContain('1px')
   })
 
+  test('a CSS file whose PostCSS plugin depends on a directory runs its hooks again', async () => {
+    const root = createProject({
+      ...baseFiles,
+      'a.css': '.a { margin: 1px }',
+      'src/one.js': '',
+    })
+    const config: InlineConfig = {
+      css: {
+        postcss: {
+          plugins: [
+            {
+              // Like the content files of Tailwind: a file added under the
+              // directory changes the result.
+              postcssPlugin: 'dir-dependency',
+              Once(_, { result }) {
+                result.messages.push({
+                  type: 'dir-dependency',
+                  plugin: 'dir-dependency',
+                  dir: './src',
+                  glob: '**/*.js',
+                })
+              },
+            },
+          ],
+        },
+      },
+    }
+    const first = await buildProject(root, true, config)
+    expect(first.transformed).toStrictEqual(['a.css'])
+
+    const second = await buildProject(root, true, config)
+    expect(second.transformed).toStrictEqual(['a.css'])
+  })
+
   describe('`composes` picks up a change to the other file', () => {
     const files = {
       ...baseFiles,
@@ -886,5 +990,39 @@ describe('experimental.cache for CSS modules', () => {
         (await buildProject(root, false, config)).files,
       )
     })
+  })
+})
+
+describe('experimental.cache for files under node_modules', () => {
+  test('reads a file again that a tool writes without an install', async () => {
+    // See the comment in `buildProject` above.
+    const { build } = await import('../build')
+    const root = createProject({
+      'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9',
+      'main.js': `import { value } from './node_modules/.prisma/client/index.js'\nconsole.log(value)`,
+      'node_modules/.prisma/client/index.js': `export const value = 'first'`,
+    })
+    const buildCode = async () => {
+      const output = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        experimental: { cache: true },
+        build: {
+          write: false,
+          rolldownOptions: { input: `${root}/main.js` },
+        },
+      })) as RolldownOutput
+      return output.output[0].code
+    }
+    expect(await buildCode()).toContain('first')
+    expect(await buildCode()).toContain('first')
+
+    // Like `prisma generate`: the installed-packages file does not change.
+    writeOld(
+      `${root}/node_modules/.prisma/client/index.js`,
+      `export const value = 'second'`,
+    )
+    expect(await buildCode()).toContain('second')
   })
 })

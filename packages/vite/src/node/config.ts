@@ -758,6 +758,12 @@ export interface ResolvedConfig extends Readonly<
      * could not track the imports of the config file.
      */
     configFileDependenciesUnknown: boolean
+    /**
+     * @internal Files outside `node_modules` that the config file imports by
+     * a package name, such as a workspace package. The config loader keeps
+     * them external, so `configFileDependencies` leaves them out.
+     */
+    configFileLinkedPackageImports: string[]
     inlineConfig: InlineConfig
     root: string
     base: string
@@ -1544,6 +1550,7 @@ export async function resolveConfig(
 
   let configFileDependencies: string[] = []
   let configFileDependenciesUnknown = false
+  let configFileLinkedPackageImports: string[] = []
   let mode = inlineConfig.mode || defaultMode
   // When `NODE_ENV` isn't set locally, ask Vite Task for it; the runner
   // also records the env in the build's cache key.
@@ -1584,6 +1591,7 @@ export async function resolveConfig(
       configFile = loadResult.path
       configFileDependencies = loadResult.dependencies
       configFileDependenciesUnknown = !!loadResult.dependenciesUnknown
+      configFileLinkedPackageImports = loadResult.linkedPackageImports ?? []
     }
   }
 
@@ -2133,6 +2141,9 @@ export async function resolveConfig(
       normalizePath(path.resolve(name)),
     ),
     configFileDependenciesUnknown,
+    configFileLinkedPackageImports: configFileLinkedPackageImports.map((name) =>
+      normalizePath(path.resolve(name)),
+    ),
     inlineConfig,
     root: resolvedRoot,
     tsconfig: config.tsconfig
@@ -2489,6 +2500,8 @@ export async function loadConfigFromFile(
   dependencies: string[]
   /** @internal */
   dependenciesUnknown?: boolean
+  /** @internal */
+  linkedPackageImports?: string[]
 } | null> {
   if (
     configLoader !== 'bundle' &&
@@ -2537,10 +2550,12 @@ export async function loadConfigFromFile(
       configExport,
       dependencies,
       dependenciesUnknown,
+      linkedPackageImports,
     }: {
       configExport: any
       dependencies: string[]
       dependenciesUnknown?: boolean
+      linkedPackageImports?: string[]
     } = await (configLoader === 'bundle'
       ? bundleAndLoadConfigFile(
           resolvedPath,
@@ -2565,6 +2580,7 @@ export async function loadConfigFromFile(
       config,
       dependencies,
       dependenciesUnknown,
+      linkedPackageImports,
     }
   } catch (e) {
     const logger = createLogger(logLevel, { customLogger })
@@ -2602,12 +2618,13 @@ async function nativeImportConfigFile(resolvedPath: string): Promise<{
 }
 
 async function runnerImportConfigFile(resolvedPath: string) {
-  const { module, dependencies } = await runnerImport<{
+  const { module, dependencies, linkedPackageImports } = await runnerImport<{
     default: UserConfigExport
   }>(resolvedPath)
   return {
     configExport: module.default,
     dependencies,
+    linkedPackageImports,
   }
 }
 
@@ -2640,6 +2657,7 @@ async function bundleAndLoadConfigFile(
   return {
     configExport: userConfig,
     dependencies: bundled.dependencies,
+    linkedPackageImports: bundled.linkedPackageImports,
   }
 }
 
@@ -2650,6 +2668,8 @@ export async function bundleConfigFile(
   code: string
   dependencies: string[]
   nativeIncompatibilities: NativeConfigIncompatibility[]
+  /** Files outside `node_modules` of the bare imports that stay external. */
+  linkedPackageImports: string[]
 }> {
   let importMetaResolverRegistered = false
 
@@ -2663,6 +2683,7 @@ export async function bundleConfigFile(
   const configFileRegex = /\.[cm]?[jt]s$/
 
   const nativeIncompatibilities: NativeConfigIncompatibility[] = []
+  const linkedPackageImports = new Set<string>()
 
   const bundle = await rolldown({
     input: fileName,
@@ -2737,6 +2758,9 @@ export async function bundleConfigFile(
               return idFsPath
             }
 
+            if (!isInNodeModules(idFsPath)) {
+              linkedPackageImports.add(idFsPath)
+            }
             if (idFsPath && isImport) {
               idFsPath = pathToFileURL(idFsPath).href
             }
@@ -2819,6 +2843,7 @@ export async function bundleConfigFile(
     // exclude `\x00rolldown/runtime.js`
     dependencies: [...allModules].filter((m) => !m.startsWith('\0')),
     nativeIncompatibilities,
+    linkedPackageImports: [...linkedPackageImports],
   }
 }
 

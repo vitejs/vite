@@ -1382,7 +1382,23 @@ export function findInstalledStateFile(
   root: string,
   stopDir: string,
 ): string | undefined {
-  return lookupFile(root, installedStateFilePaths, stopDir)
+  let dir = root
+  while (true) {
+    // A file of another package manager can be left in the same folder, and
+    // it does not change any more. The last install wrote the newest file.
+    let newest: { file: string; mtimeMs: number } | undefined
+    for (const fileName of installedStateFilePaths) {
+      const file = path.join(dir, fileName)
+      const stat = tryStatSync(file)
+      if (stat?.isFile() && (!newest || stat.mtimeMs > newest.mtimeMs)) {
+        newest = { file, mtimeMs: stat.mtimeMs }
+      }
+    }
+    if (newest) return newest.file
+    const parentDir = path.dirname(dir)
+    if (dir === stopDir || parentDir === dir) return
+    dir = parentDir
+  }
 }
 
 function findLockfilePath(root: string): string | undefined {
