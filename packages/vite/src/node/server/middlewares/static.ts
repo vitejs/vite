@@ -324,6 +324,7 @@ export function looksLikeWindowsShortNamePath(filePath: string): boolean {
 export function isFileLoadingAllowed(
   environmentConfig: {
     server: Pick<ResolvedConfig['server'], 'fs'>
+    consumer: ResolvedEnvironmentOptions['consumer']
     fsDenyGlob: AnymatchFn
     safeModulePaths: SafeModulePaths
   },

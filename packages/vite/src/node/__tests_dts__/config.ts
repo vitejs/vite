@@ -19,6 +19,7 @@ isFileLoadingAllowed(
   {
     fsDenyGlob: resolvedConfig.fsDenyGlob,
     safeModulePaths: resolvedConfig.safeModulePaths,
+    consumer: resolvedConfig.consumer,
     server: { fs: resolvedConfig.server.fs },
   },
   '/path/to/file',
