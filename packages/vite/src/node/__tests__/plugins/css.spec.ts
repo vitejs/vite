@@ -500,9 +500,7 @@ describe('modules that get no saved result in the persistent cache', () => {
     expect(warn).toHaveBeenCalledWith('a warning', expect.anything())
   })
 
-  // A rebuild without the cache does not see a new file that matches the glob
-  // either.
-  test('a glob dependency of lightningcss is not marked', async () => {
+  test('a glob dependency of lightningcss marks the module', async () => {
     const css: InlineConfig['css'] = {
       transformer: 'lightningcss',
       lightningcss: {
@@ -513,7 +511,9 @@ describe('modules that get no saved result in the persistent cache', () => {
         }),
       },
     }
-    expect(await getReasons('.a { color: red }', { css })).toStrictEqual([])
+    expect(await getReasons('.a { color: red }', { css })).toStrictEqual([
+      'lightningcss depends on a glob',
+    ])
   })
 
   // Only the CSS playground has Less and Stylus.
