@@ -1,10 +1,14 @@
-import type { OutputBundle, OutputChunk } from 'rolldown'
+import { resolve } from 'node:path'
+import type { OutputAsset, OutputBundle, OutputChunk } from 'rolldown'
 import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
+import { build } from '../build'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
 import { normalizePath } from '../utils'
+
+const dirname = import.meta.dirname
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
   await initEsModuleLexer()
@@ -30,6 +34,35 @@ test('buildHtmlPlugin escapes HTML proxy imports', async () => {
     `${id}?html-proxy&inline-css&style-attr&index=1.css`,
     `${id}?html-proxy&inline-css&index=2.css`,
   ])
+})
+
+test('stylesheet link inside shadow root <template> stays in place (#23981)', async () => {
+  const output = (await build({
+    root: resolve(dirname, 'fixtures/html-shadow-template'),
+    logLevel: 'silent',
+    build: { write: false },
+  })) as unknown as { output: (OutputChunk | OutputAsset)[] }
+  const html = output.output.find(
+    (o) => o.type === 'asset' && o.fileName === 'index.html',
+  ) as OutputAsset
+  expect(html).toBeDefined()
+  const source = html.source.toString()
+  // the link inside the template is kept in place as an inlined asset,
+  // not converted to a CSS import bundled into the document stylesheet
+  expect(source).toMatch(
+    /<template shadowrootmode="open">\s*<link rel="stylesheet" href="data:text\/css;base64,[^"]+" \/>/,
+  )
+  // the :host rule must not leak into the document stylesheet
+  const css = output.output
+    .filter((o) => o.fileName.endsWith('.css'))
+    .map((c) => (c as OutputAsset).source.toString())
+    .join('')
+  expect(css).not.toContain(':host')
+  expect(css).toContain('body{color:#00f}')
+  // the document-level link is still bundled into a head stylesheet
+  expect(source).toMatch(
+    /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/,
+  )
 })
 
 function createChunk(
