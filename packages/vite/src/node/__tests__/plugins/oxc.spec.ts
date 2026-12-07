@@ -27,6 +27,31 @@ describe('oxcPlugin', () => {
       "
     `)
   })
+
+  test.for([
+    { command: 'build', sourcemap: false, expected: false },
+    { command: 'build', sourcemap: true, expected: true },
+    { command: 'build', sourcemap: 'hidden', expected: true },
+    { command: 'serve', sourcemap: false, expected: true },
+  ] as const)(
+    'native plugin gets sourcemap $expected for $command with build.sourcemap $sourcemap',
+    async ({ command, sourcemap, expected }) => {
+      const config = await resolveConfig(
+        {
+          configFile: false,
+          build: { sourcemap },
+          // makes the client environment bundled during `serve`
+          experimental: { bundledDev: true },
+        },
+        command,
+      )
+      const environment = new PartialEnvironment('client', config)
+      const nativePlugin = (await oxcPlugin(config).applyToEnvironment!(
+        environment,
+      )) as any
+      expect(nativePlugin._options.transformOptions.sourcemap).toBe(expected)
+    },
+  )
 })
 
 describe('transformWithOxc', () => {
