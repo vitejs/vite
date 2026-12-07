@@ -720,6 +720,6 @@ export function getCommonBase(globsResolved: string[]): null | string {
 }
 
 export function isVirtualModule(id: string): boolean {
-  // https://vite.dev/guide/api-plugin.html#virtual-modules-convention
+  // https://rolldown.rs/apis/plugin-api#virtual-modules
   return id.startsWith('virtual:') || id[0] === '\0' || !id.includes('/')
 }
