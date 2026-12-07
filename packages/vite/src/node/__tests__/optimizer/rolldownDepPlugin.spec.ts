@@ -222,9 +222,7 @@ describe('rolldownDepPlugin transform', async () => {
       '/linked/library/dist/main.js',
     )
     expect(result).toContain('/@fs/')
-    expect(result).toContain(
-      'linked/library/dist/assets/worker-DBPFjENN.js',
-    )
+    expect(result).toContain('linked/library/dist/assets/worker-DBPFjENN.js')
     expect(result).not.toContain('../')
   })
 })
