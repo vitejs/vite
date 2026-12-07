@@ -427,7 +427,7 @@ describe('modules that get no saved result in the persistent cache', () => {
 
   // A rebuild without the cache does not see a new file in the directory
   // either.
-  test('a PostCSS plugin that depends on a directory is not marked', async () => {
+  test('a PostCSS plugin that depends on a directory marks the module', async () => {
     expect(
       await getReasons('.a { color: red }', {
         css: {
@@ -447,7 +447,7 @@ describe('modules that get no saved result in the persistent cache', () => {
           },
         },
       }),
-    ).toStrictEqual([])
+    ).toStrictEqual(['a PostCSS plugin depends on a directory'])
   })
 
   test('a warning of a PostCSS plugin', async () => {

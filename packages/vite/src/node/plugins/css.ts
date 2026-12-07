@@ -2015,6 +2015,7 @@ async function compilePostCSS(
     deps,
     logger,
     config.dev.sourcemap.css,
+    markNotCacheable,
   )
   return { ...result, modules }
 }
@@ -2048,6 +2049,7 @@ async function runPostCSS(
   deps: Set<string> | undefined,
   logger: Logger,
   enableSourcemap: boolean,
+  markNotCacheable?: MarkNotCacheable,
 ) {
   let postcssResult: PostCSS.Result
   try {
@@ -2079,6 +2081,10 @@ async function runPostCSS(
       if (message.type === 'dependency') {
         deps?.add(normalizePath(message.file as string))
       } else if (message.type === 'dir-dependency') {
+        // The files below are the ones that match now. A file that is added
+        // later also changes the result (for example the content files of
+        // Tailwind), and no dependency covers it.
+        markNotCacheable?.('a PostCSS plugin depends on a directory')
         // https://github.com/postcss/postcss/blob/main/docs/guidelines/plugin.md#3-dependencies
         const { dir, glob: globPattern = '**' } = message
         const files = globSync(globPattern, {

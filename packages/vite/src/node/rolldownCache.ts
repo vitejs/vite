@@ -2,14 +2,16 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import colors from 'picocolors'
+import type { ResolvedConfig } from './config'
 import { VERSION } from './constants'
 import type { Environment } from './environment'
 import { findInstalledStateFile, findPatchesDir } from './optimizer'
+import { findNearestPackageData } from './packages'
 import { getPostcssConfigFile } from './plugins/css'
 import { isResolveDetailsDebugEnabled } from './plugins/resolve'
 import { searchForWorkspaceRoot } from './server/searchRoot'
 import { isSourcemapDebugEnabled } from './server/sourcemap'
-import { normalizePath } from './utils'
+import { isParentDirectory, normalizePath } from './utils'
 
 /** The `experimental.cache` option of Rolldown. */
 export interface RolldownCacheOptions {
@@ -93,6 +95,7 @@ export function resolveRolldownCacheOptions(
   for (const file of [
     config.configFile,
     ...config.configFileDependencies,
+    ...getLinkedPackageFiles(config),
     installedStateFile,
     ...patchFiles,
     postcssConfigFile,
@@ -113,9 +116,61 @@ export function resolveRolldownCacheOptions(
   if (maxAge !== undefined) options.maxAge = maxAge
   // Safe only when module paths are real paths.
   if (!environment.config.resolve.preserveSymlinks) {
-    options.assumeUnchanged = ['**/node_modules/**']
+    // Only the files of installed packages, including the ones in
+    // `node_modules/.pnpm/<package>/node_modules/<package>`. Tools write
+    // folders such as `node_modules/.prisma` without an install, so the
+    // installed-packages file does not cover them.
+    options.assumeUnchanged = ['**/node_modules/{@*/*,[!.]*}/**']
   }
   return options
+}
+
+/**
+ * The files of the packages outside `node_modules` (workspace or linked
+ * packages) that the config file imports by name. The config loaders keep
+ * such an import external, so `configFileDependencies` leaves it out, and an
+ * edit to the package changes no installed-packages file.
+ */
+function getLinkedPackageFiles(config: ResolvedConfig): string[] {
+  const files: string[] = []
+  const packageDirs = new Set<string>()
+  for (const file of config.configFileLinkedPackageImports) {
+    const dir = findNearestPackageData(
+      path.dirname(file),
+      config.packageCache,
+    )?.dir
+    const normalizedDir = dir && normalizePath(dir)
+    // A package that holds the project itself: list only the imported file,
+    // not the whole project.
+    if (
+      !normalizedDir ||
+      normalizedDir === config.root ||
+      isParentDirectory(normalizedDir, config.root)
+    ) {
+      files.push(file)
+    } else {
+      packageDirs.add(normalizedDir)
+    }
+  }
+  for (const dir of packageDirs) {
+    files.push(...listPackageFiles(dir))
+  }
+  return files
+}
+
+/** Leaves out installed packages and folders of tools, such as `.turbo`. */
+function listPackageFiles(dir: string): string[] {
+  const files: string[] = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
+    const file = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...listPackageFiles(file))
+    } else if (entry.isFile()) {
+      files.push(file)
+    }
+  }
+  return files
 }
 
 // Runtime state, not config. `webSocketToken` is random in each process.
