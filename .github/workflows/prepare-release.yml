@@ -66,10 +66,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install pnpm and node 24
-        uses: pnpm/setup@fbda4c85fc2e1e08721cd8763afea8f48d60f024 # v3.0.0
+      - name: Install pnpm and node 26
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          runtime: node@24
+          runtime: node@26
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
 
@@ -82,7 +82,7 @@ jobs:
           node scripts/prepare-release.ts "$RELEASE_PACKAGE" "$RELEASE" >> "$GITHUB_OUTPUT"
 
       - name: Open release PR
-        uses: vitejs/release-scripts/action/release-pr@083fcf277cb3edc873f60d820738be35323d14e7 # v1.10.0
+        uses: vitejs/release-scripts/action/release-pr@038f908a3d9387b8d693e5691b700b89a898c4a1 # v1.11.0
         with:
           token: ${{ github.token }}
           package-name: ${{ inputs.package }}

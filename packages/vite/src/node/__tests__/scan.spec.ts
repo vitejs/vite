@@ -15,6 +15,12 @@ import {
 } from '../utils'
 
 describe('optimizer-scan:script-test', () => {
+  const execScriptRE = (input: string) => {
+    const result = scriptRE.exec(input)
+    scriptRE.lastIndex = 0
+    return result
+  }
+
   const scriptContent = `import { defineComponent } from 'vue'
       import ScriptDevelopPane from './ScriptDevelopPane.vue';
       export default defineComponent({
@@ -24,64 +30,52 @@ describe('optimizer-scan:script-test', () => {
       })`
 
   test('component return value test', () => {
-    scriptRE.lastIndex = 0
-    const [, tsOpenTag, tsContent] = scriptRE.exec(
+    const [, tsOpenTag, tsContent] = execScriptRE(
       `<script lang="ts">${scriptContent}</script>`,
     )!
-    expect(tsOpenTag).toEqual('<script lang="ts">')
-    expect(tsContent).toEqual(scriptContent)
+    expect(tsOpenTag).toBe('<script lang="ts">')
+    expect(tsContent).toBe(scriptContent)
 
-    scriptRE.lastIndex = 0
-    const [, openTag, content] = scriptRE.exec(
+    const [, openTag, content] = execScriptRE(
       `<script>${scriptContent}</script>`,
     )!
-    expect(openTag).toEqual('<script>')
-    expect(content).toEqual(scriptContent)
+    expect(openTag).toBe('<script>')
+    expect(content).toBe(scriptContent)
   })
 
   test('include comments test', () => {
-    scriptRE.lastIndex = 0
-    const ret = scriptRE.exec(
+    const ret = execScriptRE(
       `<template>
         <!--  <script >var test1 = null</script> -->
         <!--  <script >var test2 = null</script> -->
       </template>`.replace(commentRE, ''),
     )
-    expect(ret).toEqual(null)
+    expect(ret).toBeNull()
   })
 
   test('components with script keyword test', () => {
-    scriptRE.lastIndex = 0
-    let ret = scriptRE.exec(`<template><script-develop-pane/></template>`)
-    expect(ret).toBe(null)
+    let ret = execScriptRE(`<template><script-develop-pane/></template>`)
+    expect(ret).toBeNull()
 
-    scriptRE.lastIndex = 0
-    ret = scriptRE.exec(
+    ret = execScriptRE(
       `<template><script-develop-pane></script-develop-pane></template>`,
     )
-    expect(ret).toBe(null)
+    expect(ret).toBeNull()
 
-    scriptRE.lastIndex = 0
-    ret = scriptRE.exec(
+    ret = execScriptRE(
       `<template><script-develop-pane  > content </script-develop-pane></template>`,
     )
-    expect(ret).toBe(null)
+    expect(ret).toBeNull()
   })
 
   test('ordinary script tag test', () => {
-    scriptRE.lastIndex = 0
-    const [, tag, content] = scriptRE.exec(
-      `<script  >var test = null</script>`,
-    )!
-    expect(tag).toEqual('<script  >')
-    expect(content).toEqual('var test = null')
+    const [, tag, content] = execScriptRE(`<script  >var test = null</script>`)!
+    expect(tag).toBe('<script  >')
+    expect(content).toBe('var test = null')
 
-    scriptRE.lastIndex = 0
-    const [, tag1, content1] = scriptRE.exec(
-      `<script>var test = null</script>`,
-    )!
-    expect(tag1).toEqual('<script>')
-    expect(content1).toEqual('var test = null')
+    const [, tag1, content1] = execScriptRE(`<script>var test = null</script>`)!
+    expect(tag1).toBe('<script>')
+    expect(content1).toBe('var test = null')
   })
 
   test('imports regex should work', () => {
@@ -118,7 +112,7 @@ describe('optimizer-scan:script-test', () => {
 
     shouldMatchArray.forEach(([str, expected]) => {
       importsRE.lastIndex = 0
-      expect(importsRE.exec(str)![1]).toEqual(expected)
+      expect(importsRE.exec(str)![1]).toBe(expected)
     })
 
     const shouldFailArray = [
@@ -145,6 +139,28 @@ describe('optimizer-scan:script-test', () => {
     singlelineCommentsRE.lastIndex = 0
     ret = `//export default { }`.replace(singlelineCommentsRE, '')
     expect(ret).not.toContain('export default')
+  })
+})
+
+test('scan dependencies of a Svelte component with an exported snippet', async (ctx) => {
+  const server = await createServer({
+    configFile: false,
+    logLevel: 'error',
+    root: path.join(import.meta.dirname, 'fixtures', 'scan-svelte-snippet'),
+    optimizeDeps: {
+      entries: ['./entry.js'],
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+
+  await expect(result).resolves.toStrictEqual({
+    deps: { picocolors: expect.any(String) },
+    missing: {},
   })
 })
 
@@ -237,6 +253,33 @@ test('scan import.meta.glob respects rolldown transform jsx options', async (ctx
   expect(scanResult.deps).not.toHaveProperty('react/jsx-runtime')
 })
 
+test('scan respects oxc jsxInject', async (ctx) => {
+  const server = await createServer({
+    oxc: { jsxInject: `import 'vue'` },
+    configFile: false,
+    logLevel: 'error',
+    root: path.join(import.meta.dirname, 'fixtures', 'scan-jsx-runtime'),
+    optimizeDeps: {
+      entries: ['./entry-jsx.tsx'],
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+
+  const scanResult = await result
+
+  expect(scanResult).toMatchObject({
+    deps: {
+      vue: expect.any(String),
+    },
+    missing: {},
+  })
+})
+
 test('top-level input is used as the entry for dep scanning', async (ctx) => {
   const server = await createServer({
     configFile: false,
@@ -279,6 +322,32 @@ test('top-level input can be resolved by a plugin for dep scanning', async (ctx)
       },
     ],
     optimizeDeps: {
+      force: true,
+      noDiscovery: false,
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+
+  const scanResult = await result
+  expect(scanResult.deps).toHaveProperty('vue')
+})
+
+// regression test for https://github.com/vitejs/vite/issues/24117
+test('scan respects the top-level tsconfig option', async (ctx) => {
+  const server = await createServer({
+    configFile: false,
+    logLevel: 'error',
+    root: path.join(import.meta.dirname, 'fixtures', 'scan-tsconfig'),
+    // `src/tsconfig.json` extends a missing file and would fail the scan if it
+    // was picked up instead of the selected tsconfig
+    tsconfig: 'tsconfig.selected.json',
+    optimizeDeps: {
+      entries: ['src/main.ts'],
       force: true,
       noDiscovery: false,
     },
@@ -358,7 +427,7 @@ test('scan ignores the failure when the server is closed mid-scan', async (ctx) 
   )
   ctx.onTestFinished(cancel)
 
-  await expect(result).resolves.toEqual({ deps: {}, missing: {} })
+  await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })
 
 test('scan import.meta.glob package imports patterns', async (ctx) => {
@@ -383,5 +452,5 @@ test('scan import.meta.glob package imports patterns', async (ctx) => {
   )
   ctx.onTestFinished(cancel)
 
-  await expect(result).resolves.toEqual({ deps: {}, missing: {} })
+  await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })

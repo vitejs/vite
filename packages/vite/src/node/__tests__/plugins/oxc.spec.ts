@@ -1,7 +1,60 @@
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { PartialEnvironment } from '../../baseEnvironment'
 import { resolveConfig } from '../../config'
-import { transformWithOxc } from '../../plugins/oxc'
+import {
+  oxcPlugin,
+  resolveNativeTransformPluginOptions,
+  transformWithOxc,
+} from '../../plugins/oxc'
+
+describe('oxcPlugin', () => {
+  test('preserves the language of modules with extensions in queries', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: { jsxRefreshInclude: /\.tsx$/ },
+      },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      'const value: string = "hello"',
+      '/project/App.vue?vue&type=script&setup=true&lang.tsx',
+    )
+
+    expect(result.code).toMatchInlineSnapshot(`
+      "const value = "hello";
+      "
+    `)
+  })
+})
+
+describe('resolveNativeTransformPluginOptions', () => {
+  for (const { command, sourcemap, expected } of [
+    { command: 'build', sourcemap: false, expected: false },
+    { command: 'build', sourcemap: true, expected: true },
+    { command: 'build', sourcemap: 'hidden', expected: true },
+    { command: 'serve', sourcemap: false, expected: true },
+  ] as const) {
+    test(`native plugin gets sourcemap ${expected} for ${command} with build.sourcemap ${sourcemap}`, async () => {
+      const config = await resolveConfig(
+        {
+          configFile: false,
+          build: { sourcemap },
+          experimental: { bundledDev: true },
+        },
+        command,
+      )
+      const environment = new PartialEnvironment('client', config)
+      const options = resolveNativeTransformPluginOptions(environment.config)
+      expect(options.transformOptions?.sourcemap).toBe(expected)
+    })
+  }
+})
 
 describe('transformWithOxc', () => {
   test('correctly overrides TS configuration and applies automatic transform', async () => {

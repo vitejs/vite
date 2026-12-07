@@ -3,15 +3,15 @@ import { DevRuntime } from 'rolldown/experimental/runtime'
 import {
   BundledDevHMRClient,
   BundledDevHMRContext,
-} from './bundledDevHmrClient'
+} from '../shared/bundledDevHmr'
 import {
   base,
   clearOverlayOrReloadOnFirstUpdate,
   registerBundledDevClient,
-  removeStyle,
   transport,
-  updateStyle,
 } from './client'
+
+declare const __HMR_PARTIAL_ACCEPT__: boolean
 
 // keep the same public exports as `client.ts`, which this entry replaces when inlined
 export {
@@ -33,10 +33,13 @@ if (typeof DevRuntime !== 'undefined') {
     }
 
     override createModuleHotContext(moduleId: string) {
-      const ctx = new BundledDevHMRContext(bundledDevHmrClient, moduleId)
-      // @ts-expect-error TODO: support CSS properly
-      ctx._internal = { updateStyle, removeStyle }
-      return ctx
+      return new BundledDevHMRContext(bundledDevHmrClient, moduleId)
+    }
+
+    override loadLazyChunk(proxyModuleId: string): Promise<unknown> {
+      return import(
+        /* @vite-ignore */ `${base}@vite/lazy?id=${encodeURIComponent(proxyModuleId)}&clientId=${this.clientId}`
+      )
     }
   }
 
@@ -59,7 +62,8 @@ if (typeof DevRuntime !== 'undefined') {
     transport,
     runtime,
     {
-      base,
+      loadPatch: (url) => import(/* @vite-ignore */ base + url),
+      partialAccept: __HMR_PARTIAL_ACCEPT__,
       beforeApply: clearOverlayOrReloadOnFirstUpdate,
     },
   )
