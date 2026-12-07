@@ -9,6 +9,7 @@ import {
   getColor,
   isBuild,
   isBundled,
+  isBundledDev,
   isServe,
   listAssets,
   notifyRebuildComplete,
@@ -681,6 +682,33 @@ test(
   },
 )
 
+test('?url import updates when the file changes', async () => {
+  const getUrl = () => page.textContent('.query-hmr-url')
+  const before = await getUrl()
+  expect(before).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/query-hmr-url-[-\w]{8}\.png/
+      : '/foo/bar/nested/query-hmr-url.png',
+  )
+  if (isBuild) return
+
+  // image decoders ignore bytes after the end of a PNG
+  editFile('nested/query-hmr-url.png', null, (content) =>
+    Buffer.concat([content, Buffer.from('updated')]),
+  )
+  const newSize = readFile('nested/query-hmr-url.png', null).byteLength
+  if (isBundledDev) {
+    // the file name holds a hash of the content
+    await expect.poll(getUrl).not.toBe(before)
+  }
+  await expect
+    .poll(async () => {
+      const res = await fetch(new URL(await getUrl(), viteTestUrl))
+      return (await res.arrayBuffer()).byteLength
+    })
+    .toBe(newSize)
+})
+
 describe('unicode url', () => {
   test('from js import', async () => {
     const src = readFile('テスト-測試-white space.js')
@@ -895,6 +923,16 @@ describe.runIf(isBuild)('css and assets in css in build watch', () => {
     await waitForRebuild('static/foo.txt')
     await page.reload()
     expect(await page.textContent('.raw-query')).toBe('zoo2')
+  })
+
+  test('import with url query', async () => {
+    const before = await page.textContent('.query-hmr-url')
+    editFile('nested/query-hmr-url.png', null, (content) =>
+      Buffer.concat([content, Buffer.from('rebuilt')]),
+    )
+    await waitForRebuild('nested/query-hmr-url.png')
+    await page.reload()
+    expect(await page.textContent('.query-hmr-url')).not.toBe(before)
   })
 })
 

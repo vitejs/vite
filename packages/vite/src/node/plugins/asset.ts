@@ -257,10 +257,11 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
         }
 
         id = removeUrlQuery(id)
-        if (this.environment.config.isBundled && !checkPublicFile(id, config)) {
-          // `originalFileName` on the emitted asset does not make Rolldown
-          // watch the file, so register it to rebuild when it changes.
-          this.addWatchFile(cleanUrl(id))
+        if (this.environment.config.isBundled) {
+          // Rolldown reloads this module on a file change only if the file is
+          // registered here, because the id may have a query such as `?url`.
+          // Unbundled dev finds the module by `cleanUrl(id)`, so it skips this.
+          this.addWatchFile(checkPublicFile(id, config) || cleanUrl(id))
         }
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {

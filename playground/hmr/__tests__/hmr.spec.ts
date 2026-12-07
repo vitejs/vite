@@ -1407,13 +1407,8 @@ if (!isBuild) {
       .toBe('mod-a -> mod-b (edited) -> mod-c -> mod-a (expected error)')
   })
 
-  const assetWatchTodo = bundledDevTodo(
-    'Editing an imported asset file (for example an `.svg`) does not reliably push an HMR update: the test passes when it runs alone, but times out waiting for the update when it runs after the earlier tests in this file',
-    { rolldown: [10962] },
-  )
-
-  test('not inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('not inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo-no-inline')
     await untilBrowserLogAfter(
       () =>
@@ -1427,8 +1422,8 @@ if (!isBuild) {
       .toMatch('40')
   })
 
-  test('inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>
