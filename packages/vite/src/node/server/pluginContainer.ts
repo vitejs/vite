@@ -784,7 +784,7 @@ const fsModule: RollupFsModule = {
 
 class PluginContext
   extends MinimalPluginContext
-  implements Omit<RollupPluginContext, 'cache'>
+  implements Omit<RollupPluginContext, 'cache' | 'markNotCacheable'>
 {
   ssr = false
   _scan = false
@@ -1104,7 +1104,7 @@ class LoadPluginContext extends PluginContext {
 
 class TransformPluginContext
   extends LoadPluginContext
-  implements Omit<RollupTransformPluginContext, 'cache'>
+  implements Omit<RollupTransformPluginContext, 'cache' | 'markNotCacheable'>
 {
   filename: string
   originalCode: string
