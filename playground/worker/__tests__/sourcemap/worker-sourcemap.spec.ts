@@ -1,14 +1,22 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
-import { isBuild, page, serverLogs, testDir } from '~utils'
+import { isBuild, isBundledDev, page, serverLogs, testDir } from '~utils'
 
-test('does not warn for CSS ?url imports in workers', async () => {
-  await expect.poll(() => page.textContent('.css-url')).toBeTruthy()
-  expect(serverLogs.join('\n')).not.toMatch(
-    /Sourcemap is likely to be incorrect[^\n]*vite:css-post/,
-  )
-})
+test.runIf(isBundledDev)(
+  'does not warn for CSS ?url imports in workers',
+  async () => {
+    await expect.poll(() => page.textContent('.css-url')).toBeTruthy()
+    const url = await page.textContent('.css-url')
+    const response = await page.request.get(new URL(url, page.url()).href)
+    expect(response.ok()).toBe(true)
+    expect(response.headers()['content-type']).toMatch(/^text\/css\b/)
+    expect(await response.text()).toMatch(/\.worker\s*\{\s*color:\s*red\b/)
+    expect(serverLogs.join('\n')).not.toMatch(
+      /Sourcemap is likely to be incorrect[^\n]*vite:css-post/,
+    )
+  },
+)
 
 describe.runIf(isBuild)('build', () => {
   // assert correct files

@@ -318,6 +318,18 @@ describe.runIf(isServe)('serve', () => {
     `)
   })
 
+  test('css imported with ?url', async () => {
+    const url = await page.textContent('.url-imported-url')
+    const response = await page.request.get(new URL(url, page.url()).href, {
+      headers: { accept: 'text/css' },
+    })
+    const css = await response.text()
+    expect(css).toMatch(/\.url-imported\s*\{\s*color:\s*red\s*(?:;\s*)?\}/)
+    const map = extractSourcemap(css)
+    expect(map.mappings).not.toBe('')
+    expect(map.sources).toStrictEqual(['url-imported.css', 'be-imported.css'])
+  })
+
   test('should not output missing source file warning', () => {
     serverLogs.forEach((log) => {
       expect(log).not.toMatch(/Sourcemap for .+ points to missing source files/)

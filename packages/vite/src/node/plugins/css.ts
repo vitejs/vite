@@ -94,6 +94,7 @@ import {
   removeDirectQuery,
   removeUrlQuery,
   stripBomTag,
+  trailingSeparatorRE,
   urlRE,
 } from '../utils'
 import {
@@ -254,6 +255,14 @@ const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
 const transformOnlyRE = /[?&]transform-only\b/
+const transformOnlyQueryRE = /(\?|&)transform-only(?:&|$)/
+
+function removeTransformOnlyQuery(url: string): string {
+  return url
+    .replace(transformOnlyQueryRE, '$1')
+    .replace(trailingSeparatorRE, '')
+}
+
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
 
 const defaultCssBundleName = 'style.css'
@@ -422,6 +431,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
             return `export { default } from ${JSON.stringify(id)}`
           }
+          // Plain dev and non-client bundled dev fall through to the asset plugin.
         }
       },
     },
@@ -665,7 +675,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               if (sourcemap.mappings) {
                 if (isBundledCssUrl) {
                   sourcemap.sources = sourcemap.sources.map((source) =>
-                    source === id ? cleanUrl(source) : source,
+                    source !== null && transformOnlyQueryRE.test(source)
+                      ? removeTransformOnlyQuery(source)
+                      : source,
                   )
                 }
                 await injectSourcesContent(
