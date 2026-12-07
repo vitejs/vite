@@ -642,6 +642,17 @@ test('?inline png import', async () => {
   )
 })
 
+test('?inline import updates when the file changes', async () => {
+  const getDataUrl = () => page.textContent('.query-hmr-inline')
+  expect(await getDataUrl()).toMatch(/^data:image\/svg\+xml,.*red/)
+  if (isBuild) return
+
+  editFile('nested/query-hmr-inline.svg', (code) =>
+    code.replace('fill="red"', 'fill="blue"'),
+  )
+  await expect.poll(getDataUrl).toMatch(/^data:image\/svg\+xml,.*blue/)
+})
+
 test('?inline public png import', async () => {
   expect(await page.textContent('.inline-public-png')).toMatch(
     /^data:image\/png;base64,/,
