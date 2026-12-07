@@ -363,7 +363,14 @@ export function rolldownDepPlugin(
               )
             }
             const normalizedAbsolutePath = normalizePath(absolutePath)
-            const root = normalizePath(environment.getTopLevelConfig().root)
+            // Resolve the root too: `absolutePath` is resolved, so on
+            // Windows it carries a drive letter (e.g. `D:/root/...`) while
+            // the configured root is a raw string (`/root`). Comparing the
+            // unresolved root would misclassify every in-root asset as
+            // outside the root on Windows.
+            const root = normalizePath(
+              path.resolve(environment.getTopLevelConfig().root),
+            )
             let rewrittenUrl: string
             if (
               environment.mode !== 'dev' ||

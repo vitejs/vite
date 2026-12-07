@@ -201,27 +201,30 @@ describe('rolldownDepPlugin transform', async () => {
     // a linked `file:` dependency is resolved to its realpath outside the
     // root. A relative rewrite would climb above the served root and resolve
     // to a URL that does not exist, so the asset is served through /@fs/.
-    expect(
-      await transform(
-        "new URL('./worker.js', import.meta.url)",
-        '/linked/library/dist/main.js',
-      ),
-    ).toMatchInlineSnapshot(
-      `"new URL('' + "/@fs/linked/library/dist/worker.js", import.meta.url)"`,
+    // The exact prefix is platform-dependent (on Windows the /@fs/ URL
+    // carries the drive letter, e.g. `/@fs/C:/...`), so assert on the
+    // invariant parts instead of a full snapshot.
+    const result = await transform(
+      "new URL('./worker.js', import.meta.url)",
+      '/linked/library/dist/main.js',
     )
+    expect(result).toContain('/@fs/')
+    expect(result).toContain('linked/library/dist/worker.js')
+    expect(result).not.toContain('../')
   })
 
   test('rewrite nested worker URL of a built library outside the root (#21422)', async () => {
     // the shape a built library emits: the worker URL is nested inside an
     // outer `new URL` with /* @vite-ignore */. Only the inner URL is
     // rewritten, to the /@fs/ location of the real worker file.
-    expect(
-      await transform(
-        `new Worker(new URL(/* @vite-ignore */ "" + new URL("assets/worker-DBPFjENN.js", import.meta.url).href, import.meta.url), { type: "module" })`,
-        '/linked/library/dist/main.js',
-      ),
-    ).toMatchInlineSnapshot(
-      `"new Worker(new URL(/* @vite-ignore */ "" + new URL('' + "/@fs/linked/library/dist/assets/worker-DBPFjENN.js", import.meta.url).href, import.meta.url), { type: "module" })"`,
+    const result = await transform(
+      `new Worker(new URL(/* @vite-ignore */ "" + new URL("assets/worker-DBPFjENN.js", import.meta.url).href, import.meta.url), { type: "module" })`,
+      '/linked/library/dist/main.js',
     )
+    expect(result).toContain('/@fs/')
+    expect(result).toContain(
+      'linked/library/dist/assets/worker-DBPFjENN.js',
+    )
+    expect(result).not.toContain('../')
   })
 })
