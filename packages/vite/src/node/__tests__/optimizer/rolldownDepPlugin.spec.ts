@@ -6,6 +6,7 @@ import { normalizePath } from '../../utils'
 
 function createRolldownDepPlugins(cacheDir: string) {
   const baseConfig = {
+    root: '/root',
     cacheDir: normalizePath(cacheDir),
     optimizeDeps: { extensions: [] },
     server: { fs: { allow: [] } },
@@ -193,6 +194,34 @@ describe('rolldownDepPlugin transform', async () => {
       ),
     ).toMatchInlineSnapshot(
       `"new URL('' + "../../src/asset.js", import.meta.url)"`,
+    )
+  })
+
+  test('rewrite assets outside the app root to /@fs/ URLs in dev (#21422)', async () => {
+    // a linked `file:` dependency is resolved to its realpath outside the
+    // root. A relative rewrite would climb above the served root and resolve
+    // to a URL that does not exist, so the asset is served through /@fs/.
+    expect(
+      await transform(
+        "new URL('./worker.js', import.meta.url)",
+        '/linked/library/dist/main.js',
+      ),
+    ).toMatchInlineSnapshot(
+      `"new URL('' + "/@fs/linked/library/dist/worker.js", import.meta.url)"`,
+    )
+  })
+
+  test('rewrite nested worker URL of a built library outside the root (#21422)', async () => {
+    // the shape a built library emits: the worker URL is nested inside an
+    // outer `new URL` with /* @vite-ignore */. Only the inner URL is
+    // rewritten, to the /@fs/ location of the real worker file.
+    expect(
+      await transform(
+        `new Worker(new URL(/* @vite-ignore */ "" + new URL("assets/worker-DBPFjENN.js", import.meta.url).href, import.meta.url), { type: "module" })`,
+        '/linked/library/dist/main.js',
+      ),
+    ).toMatchInlineSnapshot(
+      `"new Worker(new URL(/* @vite-ignore */ "" + new URL('' + "/@fs/linked/library/dist/assets/worker-DBPFjENN.js", import.meta.url).href, import.meta.url), { type: "module" })"`,
     )
   })
 })

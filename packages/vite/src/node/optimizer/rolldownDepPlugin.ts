@@ -12,6 +12,7 @@ import { assetImportMetaUrlRE } from '../plugins/assetImportMetaUrl'
 import { isModuleCSSRequest } from '../plugins/css'
 import { hasViteIgnoreRE } from '../plugins/importAnalysis'
 import { browserExternalId, optionalPeerDepId } from '../plugins/resolve'
+import { fileToModuleUrl } from '../server/moduleUrl'
 import {
   escapeRegex,
   flattenId,
@@ -361,15 +362,36 @@ export function rolldownDepPlugin(
                 normalizePath(cleanUrl(absolutePath)),
               )
             }
-            const relativePath = path.relative(bundleOutputDir, absolutePath)
-            const normalizedRelativePath = normalizePath(relativePath)
+            const normalizedAbsolutePath = normalizePath(absolutePath)
+            const root = normalizePath(environment.getTopLevelConfig().root)
+            let rewrittenUrl: string
+            if (
+              environment.mode !== 'dev' ||
+              normalizedAbsolutePath === root ||
+              normalizedAbsolutePath.startsWith(root + '/')
+            ) {
+              // the asset lives under the app root (or this is a build, where
+              // the output runs from disk): a path relative to the deps
+              // directory resolves correctly.
+              rewrittenUrl = normalizePath(
+                path.relative(bundleOutputDir, absolutePath),
+              )
+            } else {
+              // the asset lives outside the app root (e.g. a linked `file:`
+              // dependency, whose realpath the resolver returns). In dev the
+              // rewritten URL is resolved by the browser against the served
+              // dep URL, so a relative path would climb above the served root
+              // and resolve to a URL that does not exist (the dev server
+              // answers it with the SPA fallback HTML). Serve it through
+              // /@fs/ instead, which the dev server allows via
+              // safeModulePaths (added above).
+              rewrittenUrl = fileToModuleUrl(normalizedAbsolutePath, root)
+            }
             s.update(
               startIndex,
               endIndex,
               // NOTE: add `'' +` to opt-out rolldown's transform: https://github.com/rolldown/rolldown/issues/2745
-              `new URL('' + ${JSON.stringify(
-                normalizedRelativePath,
-              )}, import.meta.url)`,
+              `new URL('' + ${JSON.stringify(rewrittenUrl)}, import.meta.url)`,
             )
           }
 
