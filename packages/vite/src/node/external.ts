@@ -74,6 +74,26 @@ export function createIsConfiguredAsExternal(
       if (!resolved) {
         return false
       }
+      // In a build, an externalized bare specifier is emitted as-is and
+      // resolves from the output directory (i.e. from root) at runtime, not
+      // from the importing file. If the importer resolves the same specifier
+      // to a different file than the root does (e.g. a nested copy inside a
+      // bundled dependency), externalizing it would silently load the root's
+      // copy instead of the importer's own. Bundle the importer's copy.
+      // In dev the specifier still resolves from the importer at runtime,
+      // so externalizing stays correct there.
+      if (importer && config.command === 'build') {
+        const importerResolved = tryNodeResolve(
+          id,
+          importer,
+          resolveOptions,
+          undefined,
+          false,
+        )
+        if (importerResolved && importerResolved.id !== resolved.id) {
+          return false
+        }
+      }
       // Only allow linked packages to be externalized
       // if they are explicitly configured as external
       if (!configuredAsExternal && !isInNodeModules(resolved.id)) {
@@ -132,8 +152,13 @@ function createIsExternal(
   const isConfiguredAsExternal = createIsConfiguredAsExternal(environment)
 
   return (id: string, importer?: string) => {
-    if (processedIds.has(id)) {
-      return processedIds.get(id)!
+    // The decision can depend on the importer (see the nested-copy check in
+    // `isExternalizable`), so the cache is keyed by importer directory.
+    // Keying by bare specifier alone would let the first importer decide
+    // for every other importer.
+    const cacheKey = importer ? `${path.dirname(importer)}\0${id}` : id
+    if (processedIds.has(cacheKey)) {
+      return processedIds.get(cacheKey)!
     }
     let isExternal = false
     if (id[0] !== '.' && !path.isAbsolute(id)) {
@@ -141,7 +166,7 @@ function createIsExternal(
         isBuiltin(environment.config.resolve.builtins, id) ||
         isConfiguredAsExternal(id, importer)
     }
-    processedIds.set(id, isExternal)
+    processedIds.set(cacheKey, isExternal)
     return isExternal
   }
 }
