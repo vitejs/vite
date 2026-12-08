@@ -122,7 +122,11 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           let file: string | undefined
           if (url[0] === '.') {
             file = slash(path.resolve(path.dirname(id), url))
-            file = tryFsResolve(file, fsResolveOptions) ?? file
+            // `path.resolve` drops the trailing slash of a directory url, and the
+            // directory itself is meant, not its index file
+            file = url.endsWith('/')
+              ? file + '/'
+              : (tryFsResolve(file, fsResolveOptions) ?? file)
           } else {
             assetResolver ??= createBackCompatIdResolver(config, {
               extensions: [],
