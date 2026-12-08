@@ -101,7 +101,8 @@ export function loadEnv(
     }
   }
 
-  debug?.(`using resolved env: %O`, env)
+  // only log keys to avoid leaking sensitive env values (e.g. when prefixes includes '')
+  debug?.(`using resolved env keys: %O`, Object.keys(env))
 
   return env
 }
