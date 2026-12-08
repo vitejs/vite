@@ -53,11 +53,6 @@ export interface LoggerOptions {
   console?: Console
 }
 
-// thrown values may be primitives (e.g. `throw 'error'`), which `WeakSet` rejects with a TypeError
-function isTrackableError(error: unknown): error is Error | RollupError {
-  return error != null && typeof error === 'object'
-}
-
 // Only initialize the timeFormatter when the timestamp option is used, and
 // reuse it across all loggers
 let timeFormatter: Intl.DateTimeFormat
@@ -110,7 +105,7 @@ export function createLogger(
     if (thresh >= LogLevels[type]) {
       const method = type === 'info' ? 'log' : type
 
-      if (isTrackableError(options.error)) {
+      if (options.error) {
         loggedErrors.add(options.error)
       }
       if (canClearScreen) {
@@ -163,7 +158,7 @@ export function createLogger(
       }
     },
     hasErrorLogged(error) {
-      return isTrackableError(error) && loggedErrors.has(error)
+      return loggedErrors.has(error)
     },
   }
 

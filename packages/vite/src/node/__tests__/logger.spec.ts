@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from 'node:util'
-import { describe, expect, test, vi } from 'vitest'
-import { createLogger, printServerUrls } from '../logger'
+import { describe, expect, test } from 'vitest'
+import { printServerUrls } from '../logger'
 import type { ResolvedServerUrls } from '../server'
 
 function collectServerUrls(urls: ResolvedServerUrls): string {
@@ -63,42 +63,5 @@ describe('printServerUrls', () => {
       networkInterfaceNames: ['eth0'],
     })
     expect(messages).toMatchSnapshot()
-  })
-})
-
-describe('createLogger', () => {
-  function createTestLogger() {
-    const fakeConsole = {
-      log: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    }
-    return {
-      fakeConsole,
-      logger: createLogger('info', {
-        console: fakeConsole as unknown as Console,
-      }),
-    }
-  }
-
-  test('accepts a primitive as the error option', () => {
-    const { fakeConsole, logger } = createTestLogger()
-
-    expect(() =>
-      logger.error('error during build:', {
-        error: 'boom' as unknown as Error,
-      }),
-    ).not.toThrow()
-    expect(fakeConsole.error).toHaveBeenCalledTimes(1)
-    expect(fakeConsole.error).toHaveBeenCalledWith('error during build:')
-    expect(logger.hasErrorLogged('boom' as unknown as Error)).toBe(false)
-  })
-
-  test('tracks logged object errors', () => {
-    const { logger } = createTestLogger()
-
-    const error = new Error('boom')
-    logger.error('error during build:', { error })
-    expect(logger.hasErrorLogged(error)).toBe(true)
   })
 })

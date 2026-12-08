@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { x } from 'tinyexec'
 import { expect, test } from 'vitest'
@@ -44,6 +45,44 @@ test.runIf(isServe)('prints the plugin above the stack', async () => {
     "
   `)
 })
+
+test.runIf(isServe)(
+  'prints the thrown value when a plugin hook throws a primitive',
+  async () => {
+    const { stderr } = await x(
+      viteBinPath,
+      ['build', '--config', 'vite.config.throws-string.mjs'],
+      { nodeOptions: { cwd: rootDir } },
+    )
+    expect(stripVTControlCharacters(stderr)).toMatchInlineSnapshot(`
+    "error during build:
+      'missing apiKey'
+    "
+  `)
+  },
+)
+
+test.runIf(isServe)(
+  'prints the thrown value when the config file throws a primitive',
+  async () => {
+    const { stderr } = await x(
+      viteBinPath,
+      ['build', '--config', 'vite.config.throws-string-toplevel.mjs'],
+      { nodeOptions: { cwd: rootDir } },
+    )
+    const stripped = stripVTControlCharacters(stderr)
+    expect(stripped).toContain('failed to load config')
+    const output = stripped
+      .slice(stripped.indexOf('failed to load config'))
+      .replaceAll(rootDir + path.sep, '')
+    expect(output).toMatchInlineSnapshot(`
+    "failed to load config from vite.config.throws-string-toplevel.mjs
+    error during build:
+      'missing apiKey'
+    "
+  `)
+  },
+)
 
 test.runIf(isServe)('should restart', async () => {
   const logsLengthBeforeEdit = streams.server.out.length
