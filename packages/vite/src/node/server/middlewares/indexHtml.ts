@@ -471,12 +471,19 @@ export function indexHtmlMiddleware(
           '',
           undefined,
         ].includes(secFetchDest)
-        if (
-          isDocumentRequest &&
-          ((await fullBundle.triggerBundleRegenerationIfStale()) ||
-            file === undefined)
-        ) {
-          file = { source: await generateFallbackHtml(server as ViteDevServer) }
+        if (isDocumentRequest) {
+          if (await fullBundle.prepareOutputForPageLoad()) {
+            file = undefined
+          } else {
+            // the output may have been rebuilt meanwhile
+            file = fullBundle.memoryFiles.get(filePath)
+            if (!file && fullBundle.hasBuildOutput) {
+              return next()
+            }
+          }
+          file ??= {
+            source: await generateFallbackHtml(server as ViteDevServer),
+          }
         }
         if (!file) {
           return next()
