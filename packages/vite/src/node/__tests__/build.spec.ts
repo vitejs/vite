@@ -2368,6 +2368,13 @@ test('rewrites relative asset references in emitted svg files', async () => {
       item.type === 'asset' && item.fileName.endsWith('.svg'),
   )
   expect(svg?.source.toString()).toMatch(/href="img-.*\.png"/)
+  const refAsset = output.output.find(
+    (item) => item.type === 'asset' && item.names.includes('ref'),
+  )
+  assert(refAsset)
+  expect(svg?.source.toString()).toContain(
+    `href='${basename(refAsset.fileName)}'`,
+  )
   expect(
     output.output.some(
       (item) =>

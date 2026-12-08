@@ -483,9 +483,10 @@ async function transformSvgAssetReferences(
           source: content,
         })
         const fileName = pluginContext.getFileName(referenceId)
+        const valueEnd = match.index + match[0].length - 1
         return {
-          start: match.index + match[0].indexOf(url),
-          end: match.index + match[0].indexOf(url) + url.length,
+          start: valueEnd - url.length,
+          end: valueEnd,
           replacement:
             encodeURIPath(
               normalizePath(
