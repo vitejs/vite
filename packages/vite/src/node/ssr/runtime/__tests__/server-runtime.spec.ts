@@ -699,6 +699,33 @@ describe('full reload in full bundle mode', () => {
   })
 })
 
+describe('fallback-only full reload in full bundle mode', () => {
+  it.override('fullBundle', ['./fixtures/fallback-only-reload.js'])
+  it.override('config', { server: { hmr: true } })
+
+  // the server sends this reload when the first build ends, which can be
+  // while a request is running
+  it('keeps the modules and the runtime', async ({ environment, runner }) => {
+    const mod = await runner.import('/fixtures/fallback-only-reload.js')
+    const runs = (globalThis as any).__fallbackOnlyReloadRuns
+    const runtime = runner['rolldownDevRuntime']
+
+    const notify = vi.spyOn(runner.hmrClient!, 'notifyListeners')
+    environment.hot.send({ type: 'full-reload', path: '*', ifFallback: true })
+    // payloads are handled in order
+    environment.hot.send({ type: 'custom', event: 'test:handled' })
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith('test:handled', undefined),
+    )
+
+    expect(runner['rolldownDevRuntime']).toBe(runtime)
+    expect((globalThis as any).__fallbackOnlyReloadRuns).toBe(runs)
+    // after a runtime reset, the chunk of this import is registered in the
+    // new runtime, and the old one finds no factory for it
+    expect(await mod.loadDep()).toHaveProperty('value', 'dep')
+  })
+})
+
 describe('invalid package', () => {
   it.override('config', {
     environments: {
