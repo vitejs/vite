@@ -15,10 +15,9 @@ import { buildEnd } from './buildEnd.config.ts'
 const viteVersion = packageJson.version
 const viteMajorVersion = +viteVersion.split('.')[0]
 
-const ogDescription = 'Next Generation Frontend Tooling'
-const ogImage = 'https://vite.dev/og-image.jpg'
-const ogTitle = 'Vite'
-const ogUrl = 'https://vite.dev'
+const siteDescription = 'Next Generation Frontend Tooling'
+const siteUrl = 'https://vite.dev'
+const ogImage = `${siteUrl}/og-image.jpg`
 
 // netlify envs
 const deployURL = process.env.DEPLOY_PRIME_URL || ''
@@ -57,7 +56,7 @@ const versionLinks = (() => {
   if (deployType === 'main' || deployType === 'local') {
     links.push({
       text: `Vite ${viteMajorVersion} Docs (release)`,
-      link: 'https://vite.dev',
+      link: siteUrl,
     })
   }
 
@@ -74,10 +73,10 @@ const versionLinks = (() => {
 
 const config = defineConfig({
   title: `Vite${additionalTitle}`,
-  description: 'Next Generation Frontend Tooling',
+  description: siteDescription,
   cleanUrls: true,
   sitemap: {
-    hostname: 'https://vite.dev',
+    hostname: siteUrl,
   },
   head: [
     [
@@ -91,10 +90,8 @@ const config = defineConfig({
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'me', href: 'https://m.webtoo.ls/@vite' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: ogTitle }],
     ['meta', { property: 'og:image', content: ogImage }],
-    ['meta', { property: 'og:url', content: ogUrl }],
-    ['meta', { property: 'og:description', content: ogDescription }],
+    ['meta', { property: 'og:description', content: siteDescription }],
     ['meta', { property: 'og:site_name', content: 'vitejs' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:site', content: '@vite_js' }],
@@ -471,7 +468,7 @@ const config = defineConfig({
     const path = ctx.page.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
 
     if (path !== '404') {
-      const canonicalUrl = path ? `${ogUrl}/${path}` : ogUrl
+      const canonicalUrl = path ? `${siteUrl}/${path}` : siteUrl
       ctx.head.push(
         ['link', { rel: 'canonical', href: canonicalUrl }],
         ['meta', { property: 'og:title', content: ctx.pageData.title }],
