@@ -696,9 +696,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             const referenceId = this.emitFile({
               type: 'asset',
               name: path.basename(filename, path.extname(filename)) + '.css',
-              originalFileName: normalizePath(
-                path.relative(config.root, filename),
-              ),
+              originalFileName: filename,
               source: await getContentWithSourcemap(css),
             })
             const outputUrl = toOutputFilePathInJSForBundledDev(
