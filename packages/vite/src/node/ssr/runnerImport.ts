@@ -1,11 +1,17 @@
+import { fileURLToPath } from 'node:url'
 import type { InlineConfig } from '../config'
 import { resolveConfig } from '../config'
 import { createRunnableDevEnvironment } from '../server/environments/runnableEnvironment'
-import { mergeConfig } from '../utils'
+import { isInNodeModules, mergeConfig } from '../utils'
 
 interface RunnerImportResult<T> {
   module: T
   dependencies: string[]
+  /**
+   * @internal Files outside `node_modules` of the bare imports that stay
+   * external, such as a workspace package.
+   */
+  linkedPackageImports: string[]
 }
 
 /**
@@ -66,9 +72,16 @@ export async function runnerImport<T>(
         return m.exports !== module
       })
       .map((m) => m.file)
+    const linkedPackageImports = modules.flatMap((m) => {
+      const url = m.meta && 'externalize' in m.meta ? m.meta.externalize : ''
+      if (!url.startsWith('file:')) return []
+      const file = fileURLToPath(url)
+      return isInNodeModules(file) ? [] : [file]
+    })
     return {
       module,
       dependencies,
+      linkedPackageImports,
     }
   } finally {
     await environment.close()
