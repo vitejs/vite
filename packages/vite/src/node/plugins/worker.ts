@@ -45,13 +45,15 @@ type WorkerChunkManifest = {
   importedAssets: string[]
 }
 
-type WorkerBundle = {
+export type WorkerBundle = {
   entryFilename: string
   entryCode: string
   chunkManifests: WorkerChunkManifest[]
   referencedAssets: Set<string>
+  assetOriginalFileNames: string[]
   moduleIds: Set<string>
   watchedFiles: string[]
+  environment: Environment
   /**
    * referenceId of the entry emitted for each build via
    * `import.meta.ROLLDOWN_FILE_URL_<id>`. Keyed by `Environment` because
@@ -116,18 +118,23 @@ class WorkerOutputCache {
     chunkManifests: WorkerChunkManifest[],
     outputAssets: WorkerBundleAsset[],
     moduleIds: Set<string>,
+    environment: Environment,
     logger: Logger,
   ): WorkerBundle {
+    const assetOriginalFileNames: string[] = []
     for (const asset of outputAssets) {
       this.saveAsset(asset, logger)
+      assetOriginalFileNames.push(...asset.originalFileNames)
     }
     const bundle: WorkerBundle = {
       entryFilename: outputEntryFilename,
       entryCode: outputEntryCode,
       chunkManifests: chunkManifests,
       referencedAssets: new Set(outputAssets.map((asset) => asset.fileName)),
+      assetOriginalFileNames,
       moduleIds,
       watchedFiles,
+      environment,
       entryReferenceIds: new WeakMap(),
     }
     this.bundles.set(file, bundle)
@@ -201,11 +208,11 @@ class WorkerOutputCache {
     childBundleIds.add(childBundleId)
   }
 
-  getLiveAssetFileNames(
+  private getLiveBundleIds(
     rootBundleId: BundleId,
     rootLiveModuleIds: Set<string>,
-  ): Set<string> {
-    const liveBundles = new Set<string>()
+  ): Set<WorkerBundleId> {
+    const liveBundles = new Set<WorkerBundleId>()
     const queue: [BundleId, Set<string>][] = [[rootBundleId, rootLiveModuleIds]]
     while (queue.length > 0) {
       const [bundleId, moduleIds] = queue.shift()!
@@ -224,9 +231,18 @@ class WorkerOutputCache {
         }
       }
     }
+    return liveBundles
+  }
 
+  getLiveAssetFileNames(
+    rootBundleId: BundleId,
+    rootLiveModuleIds: Set<string>,
+  ): Set<string> {
     const liveFileNames = new Set<string>()
-    for (const inputId of liveBundles) {
+    for (const inputId of this.getLiveBundleIds(
+      rootBundleId,
+      rootLiveModuleIds,
+    )) {
       const wb = this.bundles.get(inputId)
       if (!wb) continue
       liveFileNames.add(wb.entryFilename)
@@ -235,6 +251,25 @@ class WorkerOutputCache {
       }
     }
     return liveFileNames
+  }
+
+  getLiveBundles(
+    rootBundleId: BundleId,
+    rootLiveModuleIds: Set<string>,
+  ): WorkerBundle[] {
+    const bundles: WorkerBundle[] = []
+    for (const inputId of this.getLiveBundleIds(
+      rootBundleId,
+      rootLiveModuleIds,
+    )) {
+      const wb = this.bundles.get(inputId)
+      if (wb) bundles.push(wb)
+    }
+    return bundles
+  }
+
+  getAllBundles(): WorkerBundle[] {
+    return Array.from(this.bundles.values())
   }
 
   getDeadDirectlyReferencedBundles(
@@ -419,6 +454,20 @@ export function generateWorkerEntryUrlExpr(
     .generateEntryUrlExpr(pluginContext, bundle)
 }
 
+export function getLiveWorkerBundles(
+  environment: Environment,
+  liveModuleIds: Set<string>,
+): WorkerBundle[] {
+  const config = environment.getTopLevelConfig()
+  const cache = workerOutputCaches.get(config.mainConfig || config)
+  if (!cache) return []
+  if (config.build.watch) {
+    return cache.getAllBundles()
+  }
+  const rootBundleId = config.isWorker ? config.bundleChain.at(-1) : undefined
+  return cache.getLiveBundles(rootBundleId, liveModuleIds)
+}
+
 async function bundleWorkerEntry(
   config: ResolvedConfig,
   id: string,
@@ -587,6 +636,7 @@ async function bundleWorkerEntry(
       chunkManifests,
       assets,
       moduleIds,
+      workerEnvironment,
       config.logger,
     )
   return newBundleInfo

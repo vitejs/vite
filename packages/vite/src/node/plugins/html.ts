@@ -103,6 +103,11 @@ export const htmlProxyMap: WeakMap<
 // PS: key like `hash(/vite/playground/assets/index.html)_1`)
 export const htmlProxyResult: Map<string, string> = new Map()
 
+export const removedHtmlEntryChunksCache: WeakMap<
+  ResolvedConfig,
+  OutputChunk[]
+> = new WeakMap()
+
 export function htmlInlineProxyPlugin(config: ResolvedConfig): Plugin {
   // Should do this when `constructor` rather than when `buildStart`,
   // `buildStart` will be triggered multiple times then the cached result will be emptied.
@@ -854,6 +859,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
     },
 
     async generateBundle(options, bundle) {
+      removedHtmlEntryChunksCache.delete(config)
       const analyzedImportedCssFiles = new Map<OutputChunk, string[]>()
       const inlineEntryChunk = new Set<string>()
       const getImportedChunks = (
@@ -1132,9 +1138,17 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         })
       }
 
+      const removedChunks: OutputChunk[] = []
       for (const fileName of inlineEntryChunk) {
+        const removedChunk = bundle[fileName]
+        if (removedChunk?.type === 'chunk') {
+          removedChunks.push(removedChunk)
+        }
         // all imports from entry have been inlined to html, prevent rollup from outputting it
         delete bundle[fileName]
+      }
+      if (removedChunks.length) {
+        removedHtmlEntryChunksCache.set(config, removedChunks)
       }
     },
   }
