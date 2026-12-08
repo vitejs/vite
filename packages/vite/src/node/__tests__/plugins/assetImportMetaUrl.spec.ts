@@ -66,6 +66,15 @@ describe('assetImportMetaUrlPlugin', async () => {
       await transform('new URL(`${file}.js`, import.meta.url)'),
     ).toMatchInlineSnapshot(`"new URL(\`\${file}.js\`, import.meta.url)"`)
   })
+
+  test('preserves trailing slash for directory URLs', async () => {
+    expect(
+      await transform(
+        "new URL('./__tests__/', import.meta.url)",
+        path.join(import.meta.dirname, '..', 'entry.js'),
+      ),
+    ).toMatch(/new URL\("[^"]*\/__tests__\/", '' \+ import\.meta\.url\)/)
+  })
 })
 
 describe('assetImportMetaUrlPlugin watch files', () => {

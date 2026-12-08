@@ -122,7 +122,11 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           let file: string | undefined
           if (url[0] === '.') {
             file = slash(path.resolve(path.dirname(id), url))
-            file = tryFsResolve(file, fsResolveOptions) ?? file
+            if (cleanUrl(url).endsWith('/')) {
+              file = preserveTrailingSlash(file, url)
+            } else {
+              file = tryFsResolve(file, fsResolveOptions) ?? file
+            }
           } else {
             assetResolver ??= createBackCompatIdResolver(config, {
               extensions: [],
@@ -131,10 +135,12 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
               preferRelative: true,
             })
             file = await assetResolver(this.environment, url, id)
-            file ??=
+            file ??= preserveTrailingSlash(
               url[0] === '/'
                 ? slash(path.join(publicDir, url))
-                : slash(path.resolve(path.dirname(id), url))
+                : slash(path.resolve(path.dirname(id), url)),
+              url,
+            )
           }
 
           // Get final asset URL. If the file does not exist,
@@ -143,7 +149,10 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           if (file) {
             try {
               if (publicDir && isParentDirectory(publicDir, file)) {
-                const publicPath = '/' + path.posix.relative(publicDir, file)
+                const publicPath = preserveTrailingSlash(
+                  '/' + path.posix.relative(publicDir, file),
+                  url,
+                )
                 builtUrlExpr = await fileToUrl(this, publicPath, 'js')
               } else {
                 builtUrlExpr = await fileToUrl(this, file, 'js')
@@ -178,6 +187,15 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
       },
     },
   }
+}
+
+function preserveTrailingSlash(resolved: string, originalUrl: string): string {
+  const cleanOriginal = cleanUrl(originalUrl)
+  const cleanResolved = cleanUrl(resolved)
+  if (!cleanOriginal.endsWith('/') || cleanResolved.endsWith('/')) {
+    return resolved
+  }
+  return `${cleanResolved}/${resolved.slice(cleanResolved.length)}`
 }
 
 function buildGlobPattern(ast: any) {
