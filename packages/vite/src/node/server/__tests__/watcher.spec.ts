@@ -54,7 +54,6 @@ describe('watcher configuration', () => {
       const attrFile = join(root, 'attributes.css')
       const editedFile = join(root, 'edited.css')
       fs.writeFileSync(attrFile, '')
-      fs.writeFileSync(editedFile, '')
 
       const { watcher } = await createTestServer({
         root,
@@ -63,13 +62,23 @@ describe('watcher configuration', () => {
       if (!watcher.options.useFsEvents) ctx.skip()
       await once(watcher, 'ready')
 
+      async function addFile(path: string) {
+        const added = once(watcher, 'add')
+        fs.writeFileSync(path, '')
+        expect((await added)[0]).toBe(path)
+      }
+      await addFile(editedFile)
+
       const changes: string[] = []
       watcher.on('change', (path) => changes.push(path))
       fs.writeFileSync(editedFile, 'body {}')
-      await vi.waitFor(() => expect(changes).toStrictEqual([editedFile]))
+      await vi.waitFor(() => expect(changes).toContain(editedFile))
       // Separate the two writes past chokidar's 50 ms change throttle.
       await setTimeout(100)
+      expect(changes.filter((path) => path === editedFile)).toHaveLength(1)
 
+      // A notification for the initial fixture can arrive after 'ready'.
+      changes.length = 0
       const attrEvents = new Set<string>()
       watcher.on('raw', (_event, path, details) => {
         if (details.changes.xattrs) attrEvents.add(path)
@@ -85,10 +94,8 @@ describe('watcher configuration', () => {
         expect(attrEvents).toContain(attrFile)
         expect(attrEvents).toContain(editedFile)
       })
-      const added = once(watcher, 'add')
-      fs.writeFileSync(join(root, 'marker.css'), '')
-      await added
-      expect(changes).toStrictEqual([editedFile])
+      await addFile(join(root, 'marker.css'))
+      expect(changes).toStrictEqual([])
     },
   )
 
