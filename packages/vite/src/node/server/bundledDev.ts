@@ -353,7 +353,13 @@ export class BundledDev {
     )
   }
 
-  async triggerBundleRegenerationIfStale(): Promise<boolean> {
+  /**
+   * Gets the output ready for a page load. When the output is stale, this
+   * waits for the rebuild, so the page loads the fresh output. Returns `true`
+   * when the page must get the fallback page instead: after an HMR-stage
+   * failure, a full rebuild starts, and every client reloads when it is done.
+   */
+  async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
 
     // Trigger full build if the HMR errors,
@@ -370,15 +376,19 @@ export class BundledDev {
       return true
     }
 
-    const shouldTrigger =
+    if (
       bundleState.hasStaleOutput &&
       !bundleState.lastBuildErrored &&
       this.initialBuildCompleted
-    if (shouldTrigger) {
-      this.ensureOutputAndFullReload()
-      debug?.(`TRIGGER: access to stale bundle, triggered bundle re-generation`)
+    ) {
+      debug?.(
+        `TRIGGER: access to stale bundle, waiting for bundle re-generation`,
+      )
+      // A failed rebuild keeps the stored output. The page loads it and gets
+      // the build error when it connects.
+      await this.devEngine.ensureLatestBuildOutput().catch(() => {})
     }
-    return shouldTrigger
+    return false
   }
 
   async triggerLazyBundling(

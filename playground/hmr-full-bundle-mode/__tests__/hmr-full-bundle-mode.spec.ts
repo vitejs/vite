@@ -3,12 +3,14 @@ import type { Response } from 'playwright-chromium'
 import { expect, test, onTestFinished } from 'vitest'
 import {
   addFile,
+  browser,
   browserLogs,
   editFile,
   isBuild,
   page,
   readFile,
   serverLogs,
+  viteTestUrl,
 } from '~utils'
 
 const assetUrl = /asset-[\w-]+\.png/
@@ -80,6 +82,35 @@ if (isBuild) {
     )
     await expect.poll(() => page.textContent('.app')).toBe('hello')
     await expect.poll(() => page.textContent('.asset')).toMatch(assetUrl)
+  })
+
+  // An HMR update leaves the stored output stale. A page opened then waits
+  // for the rebuild and gets the fresh page; open pages are not reloaded.
+  test('a page opened after an edit gets the fresh page', async () => {
+    editFile('hmr.js', (code) =>
+      code.replace("const foo = 'hello'", "const foo = 'hello-fresh'"),
+    )
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello-fresh')
+
+    let firstPageLoads = 0
+    const onLoad = () => firstPageLoads++
+    page.on('load', onLoad)
+    const secondPage = await browser.newPage()
+    onTestFinished(async () => {
+      page.off('load', onLoad)
+      await secondPage.close()
+      editFile('hmr.js', (code) =>
+        code.replace("const foo = 'hello-fresh'", "const foo = 'hello'"),
+      )
+      await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    })
+
+    const response = await secondPage.goto(viteTestUrl)
+    expect(await response!.text()).not.toContain('__vite_is_fallback_page__')
+    await expect.poll(() => secondPage.textContent('.hmr')).toBe('hello-fresh')
+    // give a reload of the first page time to happen before counting
+    await setTimeout(300)
+    expect(firstPageLoads).toBe(0)
   })
 
   // BUNDLED -> GENERATE_HMR_PATCH -> BUNDLING -> BUNDLING -> BUNDLED
