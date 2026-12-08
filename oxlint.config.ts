@@ -193,6 +193,24 @@ export default defineConfig({
         ],
       },
     },
+    {
+      files: ['**/__tests__/**/*.{,c,m}[jt]s{,x}', '**/*.spec.[tj]s'],
+      rules: {
+        'no-restricted-properties': [
+          'error',
+          {
+            object: 'test',
+            property: 'for',
+            message: 'Use a for...of loop to register parameterized tests.',
+          },
+          {
+            object: 'test',
+            property: 'each',
+            message: 'Use a for...of loop to register parameterized tests.',
+          },
+        ],
+      },
+    },
     // configs
     {
       files: [
