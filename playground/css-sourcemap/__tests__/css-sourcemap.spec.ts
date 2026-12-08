@@ -343,11 +343,59 @@ describe.runIf(isServe)('serve', () => {
     const css = await res.text()
     expect(css).toContain('sourceMappingURL')
     const map = extractSourcemap(css)
-    expect(map.mappings).not.toBe('')
-    expect(map.sources).toStrictEqual([
-      expect.stringMatching(/(?:^|\/)be-imported\.css$/),
-      expect.stringMatching(/(?:^|\/)url-imported\.css$/),
-    ])
+    if (isBundledDev) {
+      expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+        SourceMap {
+          content: {
+            "mappings": "AAAA;EACE,UAAU;AACZ;ACAA;EACE,UAAU;AACZ",
+            "sources": [
+              "/root/be-imported.css",
+              "/root/url-imported.css",
+            ],
+            "sourcesContent": [
+              ".be-imported {
+          color: red;
+        }
+        ",
+              "@import '@/be-imported.css';
+
+        .url-imported {
+          color: red;
+        }
+        ",
+            ],
+            "version": 3,
+          },
+          visualization: "https://evanw.github.io/source-map-visualization/#NjMALmJlLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9Ci51cmwtaW1wb3J0ZWQgewogIGNvbG9yOiByZWQ7Cn0KMjUzAHsibWFwcGluZ3MiOiJBQUFBO0VBQ0UsVUFBVTtBQUNaO0FDQUE7RUFDRSxVQUFVO0FBQ1oiLCJzb3VyY2VzIjpbIi9yb290L2JlLWltcG9ydGVkLmNzcyIsIi9yb290L3VybC1pbXBvcnRlZC5jc3MiXSwic291cmNlc0NvbnRlbnQiOlsiLmJlLWltcG9ydGVkIHtcbiAgY29sb3I6IHJlZDtcbn1cbiIsIkBpbXBvcnQgJ0AvYmUtaW1wb3J0ZWQuY3NzJztcblxuLnVybC1pbXBvcnRlZCB7XG4gIGNvbG9yOiByZWQ7XG59XG4iXSwidmVyc2lvbiI6M30="
+        }
+      `)
+      return
+    }
+    expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+      SourceMap {
+        content: {
+          "mappings": "AAAA;EACE,UAAU;AACZ;ACAA;EACE,UAAU;AACZ",
+          "sources": [
+            "be-imported.css",
+            "url-imported.css",
+          ],
+          "sourcesContent": [
+            ".be-imported {
+        color: red;
+      }
+      ",
+            "@import '@/be-imported.css';
+
+      .url-imported {
+        color: red;
+      }
+      ",
+          ],
+          "version": 3,
+        },
+        visualization: "https://evanw.github.io/source-map-visualization/#NjMALmJlLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9Ci51cmwtaW1wb3J0ZWQgewogIGNvbG9yOiByZWQ7Cn0KMjQxAHsibWFwcGluZ3MiOiJBQUFBO0VBQ0UsVUFBVTtBQUNaO0FDQUE7RUFDRSxVQUFVO0FBQ1oiLCJzb3VyY2VzIjpbImJlLWltcG9ydGVkLmNzcyIsInVybC1pbXBvcnRlZC5jc3MiXSwic291cmNlc0NvbnRlbnQiOlsiLmJlLWltcG9ydGVkIHtcbiAgY29sb3I6IHJlZDtcbn1cbiIsIkBpbXBvcnQgJ0AvYmUtaW1wb3J0ZWQuY3NzJztcblxuLnVybC1pbXBvcnRlZCB7XG4gIGNvbG9yOiByZWQ7XG59XG4iXSwidmVyc2lvbiI6M30="
+      }
+    `)
   })
 
   test.runIf(isBundledDev)('css ?url sourcemap with one source', async () => {
