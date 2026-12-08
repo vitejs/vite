@@ -866,7 +866,7 @@ function setupReactCompiler(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=babel-plugin-react-compiler
   const reactCompilerPluginVersion = '1.0.0'
   // renovate: datasource=npm depName=@babel/core
-  const babelCoreVersion = '7.29.16'
+  const babelCoreVersion = '7.29.17'
   // renovate: datasource=npm depName=@types/babel__core
   const typesBabelCoreVersion = '7.20.5'
 
@@ -923,7 +923,7 @@ function setupEslint(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=eslint-plugin-react-refresh
   const eslintPluginReactRefreshVersion = '0.5.8'
   // renovate: datasource=npm depName=globals
-  const globalsVersion = '17.14.0'
+  const globalsVersion = '17.15.0'
   // renovate: datasource=npm depName=typescript-eslint
   const typescriptEslintVersion = '8.74.0'
 
@@ -1110,11 +1110,11 @@ function updateReactCompilerReadme(root: string, newBody: string) {
 
 function setupDevTools(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=@vitejs/devtools
-  const devtoolsVersion = '0.8.3'
+  const devtoolsVersion = '0.9.1'
   // renovate: datasource=npm depName=@vitejs/devtools-vite
-  const devtoolsViteVersion = '0.8.3'
+  const devtoolsViteVersion = '0.9.1'
   // renovate: datasource=npm depName=@vitejs/devtools-rolldown
-  const devtoolsRolldownVersion = '0.8.3'
+  const devtoolsRolldownVersion = '0.9.1'
 
   const option = `{
     // Remove this \`apply\` property to enable devtools for build as well
