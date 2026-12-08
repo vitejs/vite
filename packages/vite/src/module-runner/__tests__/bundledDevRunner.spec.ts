@@ -1,6 +1,8 @@
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type { HotPayload } from '#types/hmrPayload'
+import { genSourceMapUrl } from '../../node/server/sourcemap'
 import type { ModuleRunnerTransportHandlers } from '../../shared/moduleRunnerTransport'
+import { promiseWithResolvers } from '../../shared/utils'
 import { ModuleRunner } from '../runner'
 
 /**
@@ -65,7 +67,7 @@ function createRunner({ hmr = true } = {}) {
           result: {
             code,
             url,
-            id: url,
+            id: query ? `/out${url}` : url,
             file: `/out/${path}`,
             invalidate: false,
             rolldownModuleId: isEntry ? path : undefined,
@@ -172,4 +174,84 @@ test('a runner without HMR starts again from the current output after a Reload a
   expect(invoked).toContain('resetBundledDevClient')
   expect(plain.value).toBe('plain')
   await runner.close()
+})
+
+test.each([
+  { action: 'removes', replacesFactory: false },
+  { action: 'replaces', replacesFactory: true },
+])(
+  'the runner releases the old sourcemap when a newer payload $action its factory during import',
+  async ({ replacesFactory }) => {
+    const { runner, held } = createRunner({ hmr: false })
+    onTestFinished(() => runner.close())
+    const runtime = runner['rolldownDevRuntime']!
+    const olderUrl = '/__rolldown_hmr_patch.js?n=1'
+    const newerUrl = '/__rolldown_hmr_patch.js?n=2'
+    const olderId = `/out${olderUrl}`
+    const newerId = `/out${newerUrl}`
+    const olderEvaluated = promiseWithResolvers<void>()
+    const finishOlderImport = promiseWithResolvers<void>()
+    const evaluate = runner.evaluator.runInlinedModule.bind(runner.evaluator)
+    vi.spyOn(runner.evaluator, 'runInlinedModule').mockImplementation(
+      async (context, code, module) => {
+        await evaluate(context, code, module)
+        if (module.url === olderUrl) {
+          olderEvaluated.resolve()
+          await finishOlderImport.promise
+        }
+      },
+    )
+
+    const map = JSON.stringify({
+      version: 3,
+      sources: ['lazy.ts'],
+      names: [],
+      mappings: 'AAAA',
+    })
+    const sourcemap = `//# sourceMappingURL=${genSourceMapUrl(map)}`
+    held.patch = Promise.resolve(`
+      const payload = __rolldown_runtime__.beginPayload(1);
+      payload.registerFactory('lazy.js', () => 'old');
+      __vite_ssr_exports__.__rolldown_payload__ = payload;
+      ${sourcemap}
+    `)
+    const olderImport = runner._importPayload(runtime, olderUrl)
+    try {
+      await Promise.race([olderEvaluated.promise, olderImport])
+      expect(runtime.factories.has('lazy.js')).toBe(true)
+      expect(
+        runner.evaluatedModules.getModuleSourceMapById(olderId),
+      ).not.toBeNull()
+
+      held.patch = Promise.resolve(`
+        const payload = __rolldown_runtime__.beginPayload(2);
+        payload.catchUp([{ gen: 2, staleIds: ['lazy.js'] }]);
+        ${replacesFactory ? "payload.registerFactory('lazy.js', () => 'new');" : ''}
+        __vite_ssr_exports__.__rolldown_payload__ = payload;
+        ${sourcemap}
+      `)
+      await runner._importPayload(runtime, newerUrl)
+      expect(runtime.factories.has('lazy.js')).toBe(replacesFactory)
+    } finally {
+      finishOlderImport.resolve()
+      await olderImport
+    }
+
+    expect(runner.evaluatedModules.getModuleSourceMapById(olderId)).toBeNull()
+    expect(
+      Boolean(runner.evaluatedModules.getModuleSourceMapById(newerId)),
+    ).toBe(replacesFactory)
+  },
+)
+
+test('closing a bundled runner releases cached modules and hot contexts', async () => {
+  const { runner } = createRunner()
+  await runner.import('/main.js')
+  expect(runner['rolldownDevRuntime']!.moduleCache.size).toBeGreaterThan(0)
+  expect(runner['moduleHotContexts'].size).toBeGreaterThan(0)
+
+  await runner.close()
+
+  expect.soft(runner['rolldownDevRuntime']?.moduleCache.size ?? 0).toBe(0)
+  expect.soft(runner['moduleHotContexts'].size).toBe(0)
 })
