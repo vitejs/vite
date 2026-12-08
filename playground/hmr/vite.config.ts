@@ -76,7 +76,8 @@ export default defineConfig(({ command }) => ({
     },
   },
   plugins: [
-    // A round trip settles fallback reloads and client registration before edits.
+    // A round trip waits until the page's HMR client is registered, so an
+    // edit made right after a navigation is not lost.
     {
       name: 'test-hmr-ready',
       apply: 'serve',
