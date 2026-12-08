@@ -1,9 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { cleanUrl } from '../../shared/utils'
+import { getModuleWatchFiles } from '../build'
+import type { Environment } from '../environment'
 import type { PackageCache } from '../packages'
 import { findNearestMainPackageData } from '../packages'
 import type { Plugin } from '../plugin'
-import { isInNodeModules, sortObjectKeys } from '../utils'
+import { isInNodeModules, normalizePath, sortObjectKeys } from '../utils'
+import { removedPureCssFilesCache } from './css'
+import { removedHtmlEntryChunksCache } from './html'
+import { getLiveWorkerBundles } from './worker'
 
 export interface LicenseEntry {
   /**
@@ -51,42 +57,98 @@ export function licensePlugin(): Plugin {
 
     generateBundle(_, bundle) {
       const licenseOption = this.environment.config.build.license
+      const config = this.environment.getTopLevelConfig()
 
       const packageCache: PackageCache = new Map()
       // Track license via a key to its license entry.
       // A key consists of "name@version" of a package.
       const licenses: Record<string, LicenseEntry> = {}
+      const checkedPaths = new Set<string>()
 
+      const addLicenseFromPath = (rawPath: string) => {
+        if (rawPath.startsWith('\0')) return
+        const filePath = normalizePath(cleanUrl(rawPath))
+        if (!isInNodeModules(filePath) || checkedPaths.has(filePath)) return
+        checkedPaths.add(filePath)
+
+        // Find the dependency package.json
+        const dir = fs
+          .statSync(filePath, { throwIfNoEntry: false })
+          ?.isDirectory()
+          ? filePath
+          : path.dirname(filePath)
+        const pkgData = findNearestMainPackageData(dir, packageCache)
+        if (!pkgData) return
+
+        // Grab the package.json keys and check if already exists in the licenses
+        // oxlint-disable-next-line typescript/no-useless-default-assignment -- version might be actually missing
+        const { name, version = '0.0.0', license } = pkgData.data
+        const key = `${name}@${version}`
+        if (licenses[key]) return
+
+        // If not, create a new license entry
+        const entry: LicenseEntry = { name, version }
+        if (license) {
+          entry.identifier = license.trim()
+        }
+        const licenseFile = findLicenseFile(pkgData.dir)
+        if (licenseFile) {
+          entry.text = fs.readFileSync(licenseFile, 'utf-8').trim()
+        }
+        licenses[key] = entry
+      }
+
+      const collectFromModuleIds = (
+        environment: Environment,
+        moduleIds: Iterable<string>,
+      ) => {
+        for (const moduleId of moduleIds) {
+          addLicenseFromPath(moduleId)
+          for (const watchedFile of getModuleWatchFiles(
+            environment,
+            moduleId,
+          )) {
+            addLicenseFromPath(watchedFile)
+          }
+        }
+      }
+
+      const liveModuleIds = new Set<string>()
       for (const file in bundle) {
         const chunk = bundle[file]
-        if (chunk.type === 'asset') continue
+        if (chunk.type === 'asset') {
+          for (const originalFileName of chunk.originalFileNames) {
+            addLicenseFromPath(path.resolve(config.root, originalFileName))
+          }
+          continue
+        }
 
         for (const moduleId of chunk.moduleIds) {
-          if (moduleId.startsWith('\0') || !isInNodeModules(moduleId)) continue
+          liveModuleIds.add(moduleId)
+        }
+      }
 
-          // Find the dependency package.json
-          const pkgData = findNearestMainPackageData(
-            path.dirname(moduleId),
-            packageCache,
-          )
-          if (!pkgData) continue
+      addChunkModuleIds(
+        removedPureCssFilesCache.get(config)?.values(),
+        liveModuleIds,
+      )
+      addChunkModuleIds(removedHtmlEntryChunksCache.get(config), liveModuleIds)
 
-          // Grab the package.json keys and check if already exists in the licenses
-          // oxlint-disable-next-line typescript/no-useless-default-assignment -- version might be actually missing
-          const { name, version = '0.0.0', license } = pkgData.data
-          const key = `${name}@${version}`
-          if (licenses[key]) continue
+      collectFromModuleIds(this.environment, liveModuleIds)
 
-          // If not, create a new license entry
-          const entry: LicenseEntry = { name, version }
-          if (license) {
-            entry.identifier = license.trim()
-          }
-          const licenseFile = findLicenseFile(pkgData.dir)
-          if (licenseFile) {
-            entry.text = fs.readFileSync(licenseFile, 'utf-8').trim()
-          }
-          licenses[key] = entry
+      for (const workerBundle of getLiveWorkerBundles(
+        this.environment,
+        liveModuleIds,
+      )) {
+        const workerConfig = workerBundle.environment.getTopLevelConfig()
+        const workerModuleIds = new Set(workerBundle.moduleIds)
+        addChunkModuleIds(
+          removedPureCssFilesCache.get(workerConfig)?.values(),
+          workerModuleIds,
+        )
+        collectFromModuleIds(workerBundle.environment, workerModuleIds)
+        for (const originalFileName of workerBundle.assetOriginalFileNames) {
+          addLicenseFromPath(path.resolve(workerConfig.root, originalFileName))
         }
       }
 
@@ -141,6 +203,18 @@ The app bundles dependencies which contain the following licenses:
     }
   }
   return text
+}
+
+function addChunkModuleIds(
+  chunks: Iterable<{ moduleIds: string[] }> | undefined,
+  target: Set<string>,
+): void {
+  if (!chunks) return
+  for (const chunk of chunks) {
+    for (const moduleId of chunk.moduleIds) {
+      target.add(moduleId)
+    }
+  }
 }
 
 function findLicenseFile(pkgDir: string) {
