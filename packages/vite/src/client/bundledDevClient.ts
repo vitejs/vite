@@ -48,7 +48,10 @@ if (typeof DevRuntime !== 'undefined') {
   transport.send({
     type: 'custom',
     event: 'vite:client-connected',
-    data: { clientId },
+    data: {
+      clientId,
+      fallback: !!(globalThis as any).__vite_is_fallback_page__,
+    },
   })
 
   const runtime = ((globalThis as any).__rolldown_runtime__ ??=
