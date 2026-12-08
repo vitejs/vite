@@ -1,5 +1,0 @@
-@import './url-import-dependency.css';
-
-.url-import {
-  background: url('./asset.png');
-}

@@ -8,12 +8,10 @@ import './worker-nested.js'
 import './worker-inline-asset.js'
 import './data.js'
 import assetUrl from './asset.png'
-import cssUrl from './url-import.css?url'
 import WorkerQuery from './worker-query.js?worker'
 
 text('.app', 'hello')
 text('.asset', assetUrl)
-text('.css-url', cssUrl)
 
 const workerQuery = new WorkerQuery()
 workerQuery.postMessage('ping')

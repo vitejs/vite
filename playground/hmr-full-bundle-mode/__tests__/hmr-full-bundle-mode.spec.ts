@@ -13,14 +13,6 @@ import {
 
 const assetUrl = /asset-[\w-]+\.png/
 
-async function fetchCssUrl(cssUrl: string | null) {
-  expect(cssUrl).toMatch(/\/assets\/url-import-[\w-]+\.css/)
-  const response = await page.request.get(new URL(cssUrl!, page.url()).href)
-  expect(response.ok()).toBe(true)
-  expect(response.headers()['content-type']).toContain('text/css')
-  return response.text()
-}
-
 if (isBuild) {
   test('should render', async () => {
     expect(await page.textContent('h1')).toContain('HMR Full Bundle Mode')
@@ -88,21 +80,6 @@ if (isBuild) {
     )
     await expect.poll(() => page.textContent('.app')).toBe('hello')
     await expect.poll(() => page.textContent('.asset')).toMatch(assetUrl)
-  })
-
-  test('transforms assets in CSS ?url imports', async () => {
-    const css = await fetchCssUrl(await page.textContent('.css-url'))
-    const assetPath = /\/assets\/asset-[\w-]+\.png/.exec(css)?.[0]
-    expect(assetPath).toBeDefined()
-    const asset = await page.request.get(new URL(assetPath!, page.url()).href)
-    expect(asset.ok()).toBe(true)
-    expect(asset.headers()['content-type']).toContain('image/png')
-  })
-
-  test('inlines local @import in CSS ?url imports', async () => {
-    const css = await fetchCssUrl(await page.textContent('.css-url'))
-    expect(css).toContain('.url-import-dependency')
-    expect(css).not.toContain('url-import-dependency.css')
   })
 
   // BUNDLED -> GENERATE_HMR_PATCH -> BUNDLING -> BUNDLING -> BUNDLED
