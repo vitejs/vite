@@ -92,6 +92,9 @@ export class BundledDev {
 
   private fullReloadPending = false
 
+  /** connected clients that show the bundling-fallback page */
+  private fallbackClients = new Set<NormalizedHotChannelClient>()
+
   private reloadNeededClientIds = new Set<string>()
   private debouncedReloadNeededFlush = debounce(20, () => {
     if (this.lastBuildError || this.reloadNeededClientIds.size === 0) return
@@ -157,6 +160,10 @@ export class BundledDev {
       'vite:client-connected',
       async (payload, client) => {
         this.clients.setupIfNeeded(client, payload.clientId)
+        if (payload.fallback) {
+          this.fallbackClients.add(client)
+          void this.reloadFallbackClients()
+        }
         await this.devEngine.registerClient(payload.clientId)
       },
     )
@@ -175,6 +182,7 @@ export class BundledDev {
       }
     })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
+      this.fallbackClients.delete(client)
       const clientId = this.clients.delete(client)
       if (clientId) {
         this.devEngine.removeClient(clientId)
@@ -257,6 +265,7 @@ export class BundledDev {
         this.lastBuildError = null
 
         this.storeOutputFiles(result.output)
+        void this.reloadFallbackClients()
 
         // Trigger a full reload if there's no error in the result and a reload is pending from HMR.
         if (this.fullReloadPending) {
@@ -289,13 +298,7 @@ export class BundledDev {
         if (this._closed) return
         debug?.('INITIAL: build done')
         this.initialBuildCompleted = true
-        if (!this.lastBuildError) {
-          this.environment.hot.send({
-            type: 'full-reload',
-            path: '*',
-            ifFallback: true,
-          })
-        }
+        void this.reloadFallbackClients()
       },
       (e) => {
         // the dev engine rejects calls that are pending when it is closed
@@ -344,6 +347,26 @@ export class BundledDev {
       () => this.debouncedFullReload(),
       () => {},
     )
+  }
+
+  /**
+   * Reloads the fallback pages once the output is built and current. A page
+   * that connects after the build ended is reloaded at once.
+   */
+  private async reloadFallbackClients(): Promise<void> {
+    if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
+    try {
+      await this.devEngine.ensureCurrentBuildFinish()
+      const state = await this.devEngine.getBundleState()
+      if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
+    } catch {
+      // the server was closed meanwhile
+      return
+    }
+    for (const client of this.fallbackClients) {
+      client.send({ type: 'full-reload', path: '*', ifFallback: true })
+    }
+    this.fallbackClients.clear()
   }
 
   private ensureOutputAndFlushReloadNeeded(): void {
