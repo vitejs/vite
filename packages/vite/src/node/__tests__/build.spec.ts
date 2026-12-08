@@ -388,9 +388,8 @@ describe('build', () => {
     )
   })
 
-  test.for([true, false])(
-    'file hash should change when a chunk behind a mapped chunk changes (modulePreload: %s)',
-    async (modulePreload) => {
+  for (const modulePreload of [true, false]) {
+    test(`file hash should change when a chunk behind a mapped chunk changes (modulePreload: ${modulePreload})`, async () => {
       const buildProject = async (lazy: string, color: string) => {
         const modules: Record<string, string> = {
           'entry.js': `window.loadLazy = () => import('lazy.js')`,
@@ -447,8 +446,8 @@ describe('build', () => {
         'dep',
         'dep.css',
       ])
-    },
-  )
+    })
+  }
 
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
