@@ -1,8 +1,41 @@
 diff --git a/index.js b/index.js
-index 8752893ca4986cf05103a46c438223b7ee4e1907..9185d79f6ee5194bf259dd252b8105d9846cda6c 100644
+index 8752893ca4986cf05103a46c438223b7ee4e1907..837f494434c16c084d5815b1a44cdd6253595a50 100644
 --- a/index.js
 +++ b/index.js
-@@ -915,6 +915,8 @@ _closePath(path) {
+@@ -163,6 +163,7 @@ class DirEntry {
+     const {items} = this;
+     if (!items) return;
+     items.delete(item);
++    this.fileStats?.delete(item);
+     if (items.size > 0) return;
+ 
+     const dir = this.path;
+@@ -195,6 +196,7 @@ class DirEntry {
+     delete this.path;
+     delete this._removeWatcher;
+     delete this.items;
++    delete this.fileStats;
+     Object.freeze(this);
+   }
+ }
+@@ -906,6 +908,16 @@ _remove(directory, item, isDirectory) {
+  */
+ _closePath(path) {
+   this._closeFile(path)
++  if (this.options.useFsEvents) {
++    const root = sysPath.resolve(path);
++    if (this._watched.has(root)) {
++      // unwatch keeps child entries around for the next directory scan.
++      const prefix = sysPath.join(root, sysPath.sep);
++      for (const [dir, entry] of this._watched) {
++        if (dir === root || dir.startsWith(prefix)) delete entry.fileStats;
++      }
++    }
++  }
+   const dir = sysPath.dirname(path);
+   this._getWatchedDir(dir).remove(sysPath.basename(path));
+ }
+@@ -915,6 +927,8 @@ _closePath(path) {
   * @param {Path} path
   */
  _closeFile(path) {
@@ -11,7 +44,7 @@ index 8752893ca4986cf05103a46c438223b7ee4e1907..9185d79f6ee5194bf259dd252b8105d9
    const closers = this._closers.get(path);
    if (!closers) return;
    closers.forEach(closer => closer());
-@@ -928,6 +930,8 @@ _closeFile(path) {
+@@ -928,6 +942,8 @@ _closeFile(path) {
   */
  _addPathCloser(path, closer) {
    if (!closer) return;
@@ -21,10 +54,51 @@ index 8752893ca4986cf05103a46c438223b7ee4e1907..9185d79f6ee5194bf259dd252b8105d9
    if (!list) {
      list = [];
 diff --git a/lib/fsevents-handler.js b/lib/fsevents-handler.js
-index fe29393c179d3d6673f996ca6f95bbc83f9a0699..0a341f3d6a2f1497486a23ea99b3c6da003c026f 100644
+index fe29393c179d3d6673f996ca6f95bbc83f9a0699..658179a69ffb51a658a4f793c6097a2d5fb1c610 100644
 --- a/lib/fsevents-handler.js
 +++ b/lib/fsevents-handler.js
-@@ -305,7 +305,8 @@ _watchWithFsEvents(watchPath, realPath, transform, globFilter) {
+@@ -58,6 +58,17 @@ const realpath = promisify(fs.realpath);
+ 
+ const statMethods = { stat, lstat };
+ 
++// FSEvents can report the same flags for a write and a later xattr-only change.
++// Keep a small snapshot alongside the watched entry, including its initial scan.
++const updateFileStats = (dir, item, {ino, mtimeMs, size, mode, uid, gid}) => {
++  if (!dir.fileStats) dir.fileStats = new Map();
++  const prev = dir.fileStats.get(item);
++  if (prev && prev.ino === ino && prev.mtimeMs === mtimeMs && prev.size === size &&
++      prev.mode === mode && prev.uid === uid && prev.gid === gid) return false;
++  dir.fileStats.set(item, {ino, mtimeMs, size, mode, uid, gid});
++  return true;
++};
++
+ /**
+  * @typedef {String} Path
+  */
+@@ -236,8 +247,12 @@ checkIgnored(path, stats) {
+   ipaths.delete(path + ROOT_GLOBSTAR);
+ }
+ 
+-addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts) {
++addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts, stats) {
+   const event = watchedDir.has(item) ? EV_CHANGE : EV_ADD;
++  if (stats && stats.isFile()) {
++    const changed = updateFileStats(watchedDir, item, stats);
++    if (event === EV_CHANGE && info.changes.xattrs && !changed) return;
++  }
+   this.handleEvent(event, path, fullPath, realPath, parent, watchedDir, item, info, opts);
+ }
+ 
+@@ -246,7 +261,7 @@ async checkExists(path, fullPath, realPath, parent, watchedDir, item, info, opts
+     const stats = await stat(path)
+     if (this.fsw.closed) return;
+     if (sameTypes(info, stats)) {
+-      this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts);
++      this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts, stats);
+     } else {
+       this.handleEvent(EV_UNLINK, path, fullPath, realPath, parent, watchedDir, item, info, opts);
+     }
+@@ -305,7 +320,8 @@ _watchWithFsEvents(watchPath, realPath, transform, globFilter) {
    if (this.fsw.closed || this.fsw._isIgnored(watchPath)) return;
    const opts = this.fsw.options;
    const watchCallback = async (fullPath, flags, info) => {
@@ -34,3 +108,39 @@ index fe29393c179d3d6673f996ca6f95bbc83f9a0699..0a341f3d6a2f1497486a23ea99b3c6da
      if (
        opts.depth !== undefined &&
        calcDepth(fullPath, realPath) > opts.depth
+@@ -331,7 +347,7 @@ _watchWithFsEvents(watchPath, realPath, transform, globFilter) {
+         if (this.fsw.closed) return;
+         if (this.checkIgnored(path, stats)) return;
+         if (sameTypes(info, stats)) {
+-          this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts);
++          this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts, stats);
+         } else {
+           this.handleEvent(EV_UNLINK, path, fullPath, realPath, parent, watchedDir, item, info, opts);
+         }
+@@ -341,8 +357,16 @@ _watchWithFsEvents(watchPath, realPath, transform, globFilter) {
+     } else {
+       switch (info.event) {
+       case FSEVENT_CREATED:
+-      case FSEVENT_MODIFIED:
+-        return this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts);
++      case FSEVENT_MODIFIED: {
++        let stats;
++        if (info.type === FSEVENT_TYPE_FILE) {
++          try {
++            stats = await stat(path);
++          } catch (error) {}
++          if (this.fsw.closed) return;
++        }
++        return this.addOrChange(path, fullPath, realPath, parent, watchedDir, item, info, opts, stats);
++      }
+       case FSEVENT_DELETED:
+       case FSEVENT_MOVED:
+         return this.checkExists(path, fullPath, realPath, parent, watchedDir, item, info, opts);
+@@ -416,6 +440,7 @@ emitAdd(newPath, stats, processPath, opts, forceAdd) {
+ 
+   // ensure empty dirs get tracked
+   if (isDir) this.fsw._getWatchedDir(pp);
++  if (stats.isFile() && !dirObj.fileStats?.has(base)) updateFileStats(dirObj, base, stats);
+   if (dirObj.has(base)) return;
+   dirObj.add(base);
+ 
