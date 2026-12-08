@@ -497,7 +497,7 @@ export function indexHtmlMiddleware(
         }
         // The page starts at the generation of the output it loads. It goes
         // in the HTML, so that the output code stays the same when only the
-        // generation moved. The etag then comes from this HTML.
+        // generation moved. The etag is then calculated from this HTML.
         const htmlWithGeneration = injectToHead(
           html,
           [
