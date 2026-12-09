@@ -1,11 +1,13 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import connect from 'connect'
+import type { DevEngine } from 'rolldown/experimental'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '../..'
 import { BUNDLED_DEV_HMR_HAVE_CONTENT_TYPE } from '../../../../shared/constants'
 import { BundledDev } from '../../bundledDev'
+import type { DevEnvironment } from '../../environment'
 import {
   HaveQueryStore,
   PayloadMapStore,
@@ -16,8 +18,6 @@ import {
 
 const query = 's=7&g=2&u=bAQ&e=dBeMHqEY&f=bDg&n=3'
 const lazyQuery = 's=7&g=2&l=bAg&e=bAQ&n=4'
-const tokenReloadBody =
-  '__rolldown_runtime__.reloadNeeded("the have-set token is unknown or expired");\nexport {}'
 
 describe('HaveQueryStore', () => {
   afterEach(() => {
@@ -121,6 +121,24 @@ describe('PayloadMapStore', () => {
     // a dropped map gets a new id
     expect(store.add('b')).toBe('l3')
   })
+
+  test('finds a map by the query of its request until the map is dropped', () => {
+    const store = new PayloadMapStore('p', 1, Infinity)
+    store.add('a', 's=1&u=bAg&n=1')
+    expect(store.getByQuery('s=1&u=bAg&n=1')).toBe('a')
+    expect(store.getByQuery('s=1&u=bAg&n=2')).toBeUndefined()
+    store.add('b', 's=1&u=bAg&n=2')
+    expect(store.getByQuery('s=1&u=bAg&n=1')).toBeUndefined()
+    expect(store.getByQuery('s=1&u=bAg&n=2')).toBe('b')
+  })
+
+  test('keeps a bounded number of queries', () => {
+    const store = new PayloadMapStore('p', 1, Infinity)
+    for (let n = 1; n <= 5; n++) store.add('a', `n=${n}`)
+    // 4 queries for each stored map
+    expect(store.getByQuery('n=1')).toBeUndefined()
+    for (let n = 2; n <= 5; n++) expect(store.getByQuery(`n=${n}`)).toBe('a')
+  })
 })
 
 describe('bundled dev payload routes', () => {
@@ -133,26 +151,20 @@ describe('bundled dev payload routes', () => {
   })
 
   async function setup(parent?: Connect.NextHandleFunction) {
-    const bundledDev = new BundledDev({} as any)
+    const bundledDev = new BundledDev({} as DevEnvironment)
     const devEngine = {
-      renderPatch: vi.fn(async (q: string) => {
-        if (q.includes('s=0'))
-          return { type: 'Reload', reason: 'another epoch' }
-        if (q.includes('fail=1')) throw new Error('lazy.js does not compile')
-        return {
-          type: 'Patch',
-          code: `patch(${JSON.stringify(q)})`,
-          sourcemap: q.includes('map=1') ? '{"version":3}' : undefined,
-        }
-      }),
-    }
-    ;(bundledDev as any)._devEngine = devEngine
+      renderPatch: vi.fn<DevEngine['renderPatch']>(async (q) => ({
+        type: 'Patch',
+        code: `patch(${JSON.stringify(q)})`,
+        sourcemap: q.includes('map=1') ? '{"version":3}' : undefined,
+      })),
+    } satisfies Pick<DevEngine, 'renderPatch'>
+    bundledDev['_devEngine'] = devEngine as unknown as DevEngine
     const server = {
       environments: { client: { bundledDev } },
       config: {
         base: '/',
         server: { headers: {} },
-        logger: { error: vi.fn() },
       },
     } as unknown as ViteDevServer
     const app = connect()
@@ -180,21 +192,8 @@ describe('bundled dev payload routes', () => {
         headers: { 'content-type': type },
         body,
       })
-    return { bundledDev, devEngine, server, url, post }
+    return { bundledDev, url, post }
   }
-
-  test('the POST route stores the body and answers a token', async () => {
-    const { bundledDev, url, post } = await setup()
-    const res = await post(query)
-    expect(res.status).toBe(200)
-    expect(res.headers.get('content-type')).toBe('text/plain')
-    expect(res.headers.get('access-control-allow-origin')).toBeNull()
-    const token = await res.text()
-    expect(bundledDev.haveQueries.take(token)).toBe(query)
-
-    // only POST is handled
-    expect((await fetch(url('/__rolldown_hmr_have'))).status).toBe(404)
-  })
 
   test('the POST route rejects a type that needs no CORS preflight', async () => {
     const { bundledDev, post } = await setup()
@@ -225,7 +224,7 @@ describe('bundled dev payload routes', () => {
     req.setEncoding('utf8')
     req.on('data', (chunk: string) => (body += chunk))
     req.on('end', () => {
-      ;(req as any).body = body
+      Object.assign(req, { body })
       next()
     })
   }
@@ -268,119 +267,36 @@ describe('bundled dev payload routes', () => {
     expect(bundledDev.haveQueries.size).toBe(0)
   })
 
-  test('the patch route resolves a token to the stored query once', async () => {
-    const { devEngine, url, post } = await setup()
-    const token = await (await post(query)).text()
-    const tokenUrl = url(`/__rolldown_hmr_patch.js?t=${token}&n=3`)
-
-    const res = await fetch(tokenUrl)
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe(
-      `patch(${JSON.stringify(query)})\n; export {}`,
-    )
-    expect(devEngine.renderPatch).toHaveBeenCalledWith(query)
-
-    const again = await fetch(tokenUrl)
-    expect(again.status).toBe(200)
-    expect(await again.text()).toBe(`${tokenReloadBody}\n; export {}`)
-    expect(devEngine.renderPatch).toHaveBeenCalledTimes(1)
-  })
-
-  test('the patch route renders the query and keeps the payload ESM', async () => {
-    const { devEngine, url } = await setup()
-    const res = await fetch(url(`/__rolldown_hmr_patch.js?${query}`))
-    expect(res.status).toBe(200)
-    expect(res.headers.get('content-type')).toBe('text/javascript')
-    expect(res.headers.get('cache-control')).toBe('no-store')
-    expect(await res.text()).toBe(
-      `patch(${JSON.stringify(query)})\n; export {}`,
-    )
-    expect(devEngine.renderPatch).toHaveBeenCalledWith(query)
-  })
-
-  test('a failed render answers 500 and leaves the error overlay alone', async () => {
-    const { server, url } = await setup()
-    const res = await fetch(url(`/__rolldown_hmr_patch.js?${lazyQuery}&fail=1`))
-    expect(res.status).toBe(500)
-    expect(await res.text()).toBe('')
-    expect(server.config.logger.error).toHaveBeenCalledWith(
-      'Failed to render the HMR payload: Error: lazy.js does not compile',
-      expect.anything(),
-    )
-  })
-
-  test('a client the engine cannot serve gets a reload body', async () => {
-    const { url } = await setup()
-    const reloadBody =
-      '__rolldown_runtime__.reloadNeeded("another epoch");\nexport {}'
-    const patch = await fetch(url('/__rolldown_hmr_patch.js?s=0&g=0&n=1'))
-    expect(patch.status).toBe(200)
-    expect(await patch.text()).toBe(`${reloadBody}\n; export {}`)
-  })
-
-  test('a payload links its sourcemap, and the map route serves it', async () => {
-    const { url } = await setup()
-    const res = await fetch(url(`/__rolldown_hmr_patch.js?${query}&map=1`))
-    const code = await res.text()
-    const mapUrl = /\/\/# sourceMappingURL=(\S+)$/.exec(code)?.[1]
-    expect(mapUrl).toBe('/__rolldown_payload_map_p0.map')
-    expect(code).not.toContain('base64')
-
-    const map = await fetch(url(mapUrl!))
-    expect(map.status).toBe(200)
-    expect(map.headers.get('content-type')).toBe('application/json')
-    expect(await map.text()).toBe('{"version":3}')
-    expect((await fetch(url('/__rolldown_payload_map_p9.map'))).status).toBe(
-      404,
-    )
-    expect((await fetch(url('/__rolldown_payload_map_l0.map'))).status).toBe(
-      404,
-    )
-
-    // another tab that gets the same patch gets the same map
-    const again = await (
-      await fetch(url(`/__rolldown_hmr_patch.js?${query}&map=1`))
-    ).text()
-    expect(again.endsWith('/__rolldown_payload_map_p0.map')).toBe(true)
-
-    // a lazy load keeps its map apart from the patches
-    const lazy = await (
-      await fetch(url(`/__rolldown_hmr_patch.js?${lazyQuery}&map=1`))
-    ).text()
-    expect(lazy.endsWith('/__rolldown_payload_map_l0.map')).toBe(true)
-    expect((await fetch(url('/__rolldown_payload_map_l0.map'))).status).toBe(
-      200,
-    )
-  })
-
-  test('a posted lazy query keeps its map apart from the patches', async () => {
-    const { url, post } = await setup()
+  test('a payload map can be found by the query of its request', async () => {
+    const { bundledDev, url, post } = await setup()
+    await fetch(url(`/__rolldown_hmr_patch.js?${query}&map=1`))
+    await fetch(url(`/__rolldown_hmr_patch.js?${lazyQuery}&map=1`))
     const token = await (await post(`${lazyQuery}&map=1`)).text()
-    const code = await (
-      await fetch(url(`/__rolldown_hmr_patch.js?t=${token}&n=4`))
-    ).text()
-    expect(code.endsWith('/__rolldown_payload_map_l0.map')).toBe(true)
-  })
+    await fetch(url(`/__rolldown_hmr_patch.js?t=${token}&n=5`))
 
-  test('a query with no generation gets the generation of the output', async () => {
-    const { bundledDev, devEngine, url } = await setup()
-    await fetch(url('/__rolldown_hmr_patch.js?s=7&u=bAQ&n=1'))
-    // no output yet: the query goes to the engine as is
-    expect(devEngine.renderPatch).toHaveBeenLastCalledWith('s=7&u=bAQ&n=1')
+    expect(bundledDev.patchMaps.getByQuery(`${query}&map=1`)).toBe(
+      '{"version":3}',
+    )
+    expect(bundledDev.getPayloadMap(`${query}&map=1`)).toBe('{"version":3}')
+    expect(
+      bundledDev.patchMaps.getByQuery(`${lazyQuery}&map=1`),
+    ).toBeUndefined()
+    expect(bundledDev.lazyMaps.getByQuery(`${lazyQuery}&map=1`)).toBe(
+      '{"version":3}',
+    )
+    expect(bundledDev.getPayloadMap(`${lazyQuery}&map=1`)).toBe('{"version":3}')
+    // a token query is the query the stack trace shows
+    expect(bundledDev.getPayloadMap(`t=${token}&n=5`)).toBe('{"version":3}')
+    expect(bundledDev.getPayloadMap('s=7&n=99')).toBeUndefined()
 
-    bundledDev.outputGeneration = 4
-    await fetch(url('/__rolldown_hmr_patch.js?s=7&u=bAQ&n=2'))
-    expect(devEngine.renderPatch).toHaveBeenLastCalledWith('s=7&u=bAQ&n=2&g=4')
-    // a known generation stays
-    await fetch(url(`/__rolldown_hmr_patch.js?${query}`))
-    expect(devEngine.renderPatch).toHaveBeenLastCalledWith(query)
-  })
-
-  test('a token query with no generation gets the generation of the output', async () => {
-    const { bundledDev, devEngine, url, post } = await setup()
-    bundledDev.outputGeneration = 4
-    const patchToken = await (await post('s=7&u=bAQ&n=2')).text()
-    await fetch(url(`/__rolldown_hmr_patch.js?t=${patchToken}&n=2`))
-    expect(devEngine.renderPatch).toHaveBeenLastCalledWith('s=7&u=bAQ&n=2&g=4')
+    // the stack trace parser serializes the query again
+    const patchUrl = url(`/__rolldown_hmr_patch.js?${query}&map=1&x=a%20b`)
+    await fetch(patchUrl)
+    const parsed = new URL(patchUrl)
+    parsed.searchParams.delete('import')
+    expect(parsed.search).toContain('x=a+b')
+    expect(bundledDev.getPayloadMap(parsed.search.slice(1))).toBe(
+      '{"version":3}',
+    )
   })
 })

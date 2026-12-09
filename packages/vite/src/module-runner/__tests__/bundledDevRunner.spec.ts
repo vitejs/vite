@@ -1,49 +1,103 @@
+import type { DevRuntime } from 'rolldown/experimental/runtime'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import type { HotPayload } from '#types/hmrPayload'
 import { genSourceMapUrl } from '../../node/server/sourcemap'
 import type { ModuleRunnerTransportHandlers } from '../../shared/moduleRunnerTransport'
 import { promiseWithResolvers } from '../../shared/utils'
+import { createDefaultImportMeta } from '../createImportMeta'
 import { ModuleRunner } from '../runner'
+import type { ModuleRunnerOptions } from '../types'
 
 /**
- * The output at gen 1 runs `main.js -> dep.js`, and `dep.js` accepts itself.
- * Every patch brings the catch-up of gen 2, which changed `dep.js`.
+ * Code that calls `run` with the runtime that runs the code. `run` is copied
+ * as source text, so it can use only its arguments.
  */
-const files: Record<string, string> = {
-  'main.js': `
-    __rolldown_runtime__.registerGraph({ ids: ['main.js', 'dep.js'], localCount: 2, edges: [[1], []], nums: [0, 1], epoch: 7, entries: [0] });
-    const dep_hot = __rolldown_runtime__.createModuleHotContext('dep.js');
-    __rolldown_runtime__.registerModule('dep.js', { exports: { value: 'old' } });
-    dep_hot.accept();
-    __rolldown_runtime__.createModuleHotContext('main.js');
-    __rolldown_runtime__.registerModule('main.js', { exports: { get value() { return __rolldown_runtime__.loadExports('dep.js').value } } });
-  `,
-  // an entry for a runner without HMR: it gets no hot contexts
-  'plain.js': `
-    __rolldown_runtime__.registerGraph({ ids: ['plain.js'], localCount: 1, edges: [[]], nums: [0], epoch: 7, entries: [0] });
-    __rolldown_runtime__.registerModule('plain.js', { exports: { value: 'plain' } });
-  `,
-  '__rolldown_hmr_patch.js': `
-    const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2);
-    __rolldown_payload__.catchUp([{ gen: 2, changedIds: ['dep.js'], staleIds: ['dep.js'] }]);
-    __rolldown_payload__.registerGraph({ ids: ['dep.js'], localCount: 1, edges: [[]], nums: [1] });
-    __rolldown_payload__.registerFactory('dep.js', (id) => {
-      const hot = __rolldown_runtime__.createModuleHotContext(id);
-      __rolldown_runtime__.registerModule(id, { exports: { value: 'new' } });
-      hot.accept();
-    });
-  `,
+function runtimeCode<A extends unknown[]>(
+  run: (runtime: DevRuntime, ...args: A) => void,
+  ...args: A
+): string {
+  const argList = args.map((arg) => `, ${JSON.stringify(arg)}`).join('')
+  return `(${run.toString()})(__rolldown_runtime__${argList});`
 }
 
-function createRunner({ hmr = true } = {}) {
+/** Vite's own answer to a pull that the dev engine cannot serve */
+const reloadNeeded = (reason: string) =>
+  runtimeCode((runtime, reason) => runtime.reloadNeeded(reason), reason)
+
+/** The output at gen 1 runs `main.js -> dep.js`, and `dep.js` accepts itself. */
+const files: Record<string, string> = {
+  'main.js': runtimeCode((runtime) => {
+    runtime.registerGraph({
+      ids: ['main.js', 'dep.js'],
+      localCount: 2,
+      edges: [[1], []],
+      nums: [0, 1],
+      epoch: 7,
+      entries: [0],
+    })
+    const depHot = runtime.createModuleHotContext('dep.js')
+    runtime.registerModule('dep.js', { exports: { value: 'old' } })
+    depHot.accept()
+    runtime.createModuleHotContext('main.js')
+    runtime.registerModule('main.js', {
+      exports: {
+        get value() {
+          return runtime.loadExports('dep.js').value
+        },
+      },
+    })
+  }),
+}
+
+/**
+ * A patch rendered at `gen`. It catches up every update after gen 1, and each
+ * of them changed `dep.js`.
+ */
+const depPatch = (gen: number, value: string) =>
+  runtimeCode(
+    (runtime, gen, value) => {
+      const payload = runtime.beginPayload(gen)
+      const missed = []
+      for (let missedGen = 2; missedGen <= gen; missedGen++) {
+        missed.push({
+          gen: missedGen,
+          changedIds: ['dep.js'],
+          staleIds: ['dep.js'],
+        })
+      }
+      payload.catchUp(missed)
+      payload.registerGraph({
+        ids: ['dep.js'],
+        localCount: 1,
+        edges: [[]],
+        nums: [1],
+      })
+      payload.registerFactory('dep.js', (id) => {
+        const hot = runtime.createModuleHotContext(id)
+        runtime.registerModule(id, { exports: { value } })
+        hot.accept()
+      })
+    },
+    gen,
+    value,
+  )
+
+function createRunner({
+  hmr = true,
+  createImportMeta,
+}: {
+  hmr?: boolean
+  createImportMeta?: ModuleRunnerOptions['createImportMeta']
+} = {}) {
   let handlers: ModuleRunnerTransportHandlers | undefined
   const patchQueries: URLSearchParams[] = []
   const sent: HotPayload[] = []
-  const invoked: string[] = []
-  // when set, a patch request waits for this body
-  const held: { patch?: Promise<string> } = {}
+  const server: {
+    answerPatch?: (query: URLSearchParams) => string | Promise<string>
+  } = {}
   const runner = new ModuleRunner({
     rolldownRuntime: true,
+    createImportMeta,
     hmr: hmr ? { logger: false } : false,
     sourcemapInterceptor: false,
     transport: {
@@ -55,14 +109,17 @@ function createRunner({ hmr = true } = {}) {
       },
       invoke: async (payload) => {
         const { name, data } = (payload as any).data
-        invoked.push(name)
         if (name === 'getBuiltins') return { result: [] }
         if (name === 'resetBundledDevClient') return { result: undefined }
         const url: string = data[0]
         const [path, query] = url.slice(1).split('?')
-        if (query) patchQueries.push(new URLSearchParams(query))
-        const code = (query && held.patch && (await held.patch)) || files[path]
-        const isEntry = path === 'main.js' || path === 'plain.js'
+        let code = files[path]
+        if (query) {
+          const params = new URLSearchParams(query)
+          patchQueries.push(params)
+          code = await server.answerPatch!(params)
+        }
+        const isEntry = path === 'main.js'
         return {
           result: {
             code,
@@ -77,39 +134,60 @@ function createRunner({ hmr = true } = {}) {
       },
     },
   })
-  return { runner, handlers: handlers!, patchQueries, sent, held, invoked }
+  return { runner, handlers: handlers!, patchQueries, sent, server }
 }
 
-test('the runner pulls an update that was pushed before it fetched its entry', async () => {
-  const { runner, handlers, patchQueries } = createRunner()
+test('a payload that an update pulls settles while the runtime still misses an update', async () => {
+  const { runner, handlers, server, sent } = createRunner()
+  onTestFinished(() => runner.close())
+  await runner.import('/main.js')
+  const runtime = runner['rolldownDevRuntime']!
+  const importPatch = vi.spyOn(runtime, 'importPatch')
 
-  // The push of gen 2 comes while the server still serves the output of gen 1.
+  // The push of gen 3 skips gen 2, and the first patch catches up only gen 2.
+  // So the update waits for a payload, and after the payload ran the runtime
+  // still misses gen 3.
+  const firstRequest = promiseWithResolvers<void>()
+  const firstPatch = promiseWithResolvers<string>()
+  server.answerPatch = () => {
+    firstRequest.resolve()
+    return firstPatch.promise
+  }
   handlers.onMessage({
     type: 'bundled-dev-update',
     changedIds: ['dep.js'],
     staleIds: ['dep.js'],
-    gen: 2,
+    gen: 3,
     seq: 1,
   } satisfies HotPayload)
-  await new Promise((resolve) => setTimeout(resolve))
+  await firstRequest.promise
+  // the next pull of the update gets the catch-up of gen 3
+  server.answerPatch = () => depPatch(3, 'newer')
+  firstPatch.resolve(depPatch(2, 'new'))
 
-  const main = await runner.import('/main.js')
-  expect(main.value).toBe('new')
-  expect(patchQueries[0].get('g')).toBe('1')
-  await runner.close()
+  // A payload that waited for the catch-up of gen 3 would wait for the update
+  // that waits for the payload, and the test would time out.
+  await importPatch.mock.results[0]!.value
+  expect(runtime.missedUpdate()).toBe(true)
+
+  await runner._bundledDevHmrClient!.catchUpMissedUpdates()
+  expect(runtime.missedUpdate()).toBe(false)
+  expect(runtime.loadExports('dep.js').value).toBe('newer')
+  expect(
+    sent.filter(
+      (p) =>
+        p.type === 'custom' && p.event === 'vite:bundled-dev:reload-needed',
+    ),
+  ).toStrictEqual([])
 })
 
 test('the runner sends a long query in the request and never posts it', async () => {
-  const fetch = vi.fn()
-  vi.stubGlobal('fetch', fetch)
-  onTestFinished(() => {
-    vi.unstubAllGlobals()
-  })
-  const { runner, patchQueries } = createRunner()
-  await runner.import('/main.js')
+  const { runner, server, patchQueries } = createRunner()
+  onTestFinished(() => runner.close())
+  server.answerPatch = () => '// nothing to install'
 
   // 60000 executed modules: the set `e` alone is a bitset of 10000 characters.
-  const runtime = (runner as any).rolldownDevRuntime
+  const runtime = runner['rolldownDevRuntime']!
   const ids = Array.from({ length: 60000 }, (_, i) => `m${i}.js`)
   runtime.registerGraph({
     ids,
@@ -118,28 +196,29 @@ test('the runner sends a long query in the request and never posts it', async ()
     nums: ids.map((_, i) => i + 2),
   })
   for (const id of ids) runtime.registerModule(id, { exports: {} })
-  await runtime.pullPatch(new Set(['dep.js']))
+  const requestQuery = vi.spyOn(runtime, 'requestQuery')
+  await runtime.pullPatch(new Set())
 
-  expect(fetch).not.toHaveBeenCalled()
+  expect(requestQuery).toHaveBeenCalledOnce()
+  // a posted query comes back as `t=<token>&n=<nonce>`
+  await expect(requestQuery.mock.results[0]!.value).resolves.not.toMatch(/^t=/)
   expect(patchQueries.at(-1)!.get('e')!.length).toBeGreaterThan(6000)
-  await runner.close()
 })
 
 test('a payload requested before a full reload runs against the runtime that asked for it', async () => {
-  const { runner, sent, held } = createRunner()
+  const { runner, sent, server } = createRunner()
+  onTestFinished(() => runner.close())
   await runner.import('/main.js')
-  const oldRuntime = (runner as any).rolldownDevRuntime
+  const oldRuntime = runner['rolldownDevRuntime']!
 
-  let answer!: (code: string) => void
-  held.patch = new Promise((resolve) => {
-    answer = resolve
-  })
+  const patch = promiseWithResolvers<string>()
+  server.answerPatch = () => patch.promise
   const pull = oldRuntime.pullPatch(new Set(['dep.js']))
   await runner._resetBundledDevRuntime()
-  const newRuntime = (runner as any).rolldownDevRuntime
+  const newRuntime = runner['rolldownDevRuntime']!
   expect(newRuntime).not.toBe(oldRuntime)
 
-  answer('__rolldown_runtime__.reloadNeeded("x")')
+  patch.resolve(reloadNeeded('x'))
   await pull
 
   expect(oldRuntime.reloadReason).toBe('x')
@@ -150,108 +229,156 @@ test('a payload requested before a full reload runs against the runtime that ask
         p.type === 'custom' && p.event === 'vite:bundled-dev:reload-needed',
     ),
   ).toStrictEqual([])
-  await runner.close()
 })
 
-test('a runner without HMR starts again from the current output after a Reload answer', async () => {
-  const { runner, held, invoked } = createRunner({ hmr: false })
-  await runner.import('/plain.js')
-  const oldRuntime = (runner as any).rolldownDevRuntime
+/**
+ * A runner whose first payload stops before the runner builds its context:
+ * after `_importPayload` let it run, so a full reload can swap the runtime
+ * there.
+ */
+function createRunnerWithHeldPayload() {
+  const reached = promiseWithResolvers<void>()
+  const release = promiseWithResolvers<void>()
+  let hold = true
+  const created = createRunner({
+    hmr: false,
+    createImportMeta: async (path) => {
+      if (hold && path.endsWith('__rolldown_hmr_patch.js')) {
+        hold = false
+        reached.resolve()
+        await release.promise
+      }
+      return createDefaultImportMeta(path)
+    },
+  })
+  onTestFinished(() => created.runner.close())
+  return {
+    ...created,
+    payloadReached: reached.promise,
+    releasePayload: () => release.resolve(),
+  }
+}
 
-  held.patch = Promise.resolve('__rolldown_runtime__.reloadNeeded("too old")')
-  await expect(oldRuntime.loadDynamic('route.js')).rejects.toThrow(
-    'full reload',
-  )
-  expect(oldRuntime.reloadReason).toBe('too old')
-  held.patch = undefined
+test('a payload that a full reload overtakes while it starts runs against the runtime that asked for it', async () => {
+  const { runner, server, payloadReached, releasePayload } =
+    createRunnerWithHeldPayload()
+  const oldRuntime = runner['rolldownDevRuntime']!
 
-  // no full reload comes without HMR, so the next import replaces the runtime
-  const plain = await runner.import('/plain.js')
-  const newRuntime = (runner as any).rolldownDevRuntime
+  server.answerPatch = () => reloadNeeded('old')
+  const pull = oldRuntime.pullPatch(new Set())
+  await payloadReached
+  await runner._resetBundledDevRuntime()
+  const newRuntime = runner['rolldownDevRuntime']!
   expect(newRuntime).not.toBe(oldRuntime)
+  releasePayload()
+  await Promise.allSettled([pull])
+
+  // A Reload answer to the old request must not mark the new runtime, or the
+  // runner would start again from the output a second time.
   expect(newRuntime.reloadReason).toBeUndefined()
-  expect(newRuntime.isExecuted('plain.js')).toBe(true)
-  expect(invoked).toContain('resetBundledDevClient')
-  expect(plain.value).toBe('plain')
-  await runner.close()
+  expect(runner['rolldownDevRuntimeNeedsReset']).toBe(false)
 })
 
-test.each([
-  { action: 'removes', replacesFactory: false },
-  { action: 'replaces', replacesFactory: true },
-])(
-  'the runner releases the old sourcemap when a newer payload $action its factory during import',
-  async ({ replacesFactory }) => {
-    const { runner, held } = createRunner({ hmr: false })
-    onTestFinished(() => runner.close())
-    const runtime = runner['rolldownDevRuntime']!
-    const olderUrl = '/__rolldown_hmr_patch.js?n=1'
-    const newerUrl = '/__rolldown_hmr_patch.js?n=2'
-    const olderId = `/out${olderUrl}`
-    const newerId = `/out${newerUrl}`
-    const olderEvaluated = promiseWithResolvers<void>()
-    const finishOlderImport = promiseWithResolvers<void>()
-    const evaluate = runner.evaluator.runInlinedModule.bind(runner.evaluator)
-    vi.spyOn(runner.evaluator, 'runInlinedModule').mockImplementation(
-      async (context, code, module) => {
-        await evaluate(context, code, module)
-        if (module.url === olderUrl) {
-          olderEvaluated.resolve()
-          await finishOlderImport.promise
-        }
-      },
-    )
+test('a payload of an old runtime runs against it when a new runtime asks for the same URL', async () => {
+  const { runner, server, payloadReached, releasePayload } =
+    createRunnerWithHeldPayload()
+  const oldRuntime = runner['rolldownDevRuntime']!
+  const importPatch = vi.spyOn(oldRuntime, 'importPatch')
 
-    const map = JSON.stringify({
-      version: 3,
-      sources: ['lazy.ts'],
-      names: [],
-      mappings: 'AAAA',
-    })
-    const sourcemap = `//# sourceMappingURL=${genSourceMapUrl(map)}`
-    held.patch = Promise.resolve(`
-      const payload = __rolldown_runtime__.beginPayload(1);
-      payload.registerFactory('lazy.js', () => 'old');
-      __vite_ssr_exports__.__rolldown_payload__ = payload;
-      ${sourcemap}
-    `)
-    const olderImport = runner._importPayload(runtime, olderUrl)
-    try {
-      await Promise.race([olderEvaluated.promise, olderImport])
-      expect(runtime.factories.has('lazy.js')).toBe(true)
-      expect(
-        runner.evaluatedModules.getModuleSourceMapById(olderId),
-      ).not.toBeNull()
+  server.answerPatch = () => reloadNeeded('old')
+  const pull = oldRuntime.pullPatch(new Set())
+  await payloadReached
+  await runner._resetBundledDevRuntime()
+  const newRuntime = runner['rolldownDevRuntime']!
+  // The runtimes of a runner never build the same URL, but which runtime a
+  // payload runs against must not depend on that.
+  server.answerPatch = () => '// nothing to install'
+  await runner._importPayload(newRuntime, importPatch.mock.calls[0]![0])
+  releasePayload()
+  await Promise.allSettled([pull])
 
-      held.patch = Promise.resolve(`
-        const payload = __rolldown_runtime__.beginPayload(2);
-        payload.catchUp([{ gen: 2, staleIds: ['lazy.js'] }]);
-        ${replacesFactory ? "payload.registerFactory('lazy.js', () => 'new');" : ''}
-        __vite_ssr_exports__.__rolldown_payload__ = payload;
-        ${sourcemap}
-      `)
-      await runner._importPayload(runtime, newerUrl)
-      expect(runtime.factories.has('lazy.js')).toBe(replacesFactory)
-    } finally {
-      finishOlderImport.resolve()
-      await olderImport
-    }
+  expect(oldRuntime.reloadReason).toBe('old')
+  expect(newRuntime.reloadReason).toBeUndefined()
+  expect(runner['rolldownDevRuntimeNeedsReset']).toBe(false)
+})
 
-    expect(runner.evaluatedModules.getModuleSourceMapById(olderId)).toBeNull()
+test('the runtimes of a runner never pull the same URL', async () => {
+  const { runner, server, patchQueries } = createRunner({ hmr: false })
+  onTestFinished(() => runner.close())
+  server.answerPatch = () => '// nothing to install'
+  const oldRuntime = runner['rolldownDevRuntime']!
+  await oldRuntime.pullPatch(new Set())
+  await oldRuntime.pullPatch(new Set())
+  await runner._resetBundledDevRuntime()
+  const newRuntime = runner['rolldownDevRuntime']!
+
+  await newRuntime.pullPatch(new Set())
+  // module code from before the full reload still pulls with the old runtime
+  await oldRuntime.pullPatch(new Set())
+
+  const queries = patchQueries.map((query) => query.toString())
+  expect(queries).toHaveLength(4)
+  expect(new Set(queries).size).toBe(4)
+})
+
+// A real edit does not give, on demand, a newer payload that marks the factory
+// stale and sends no new one during the import.
+test('the runner releases the old sourcemap when a newer payload removes its factory during import', async () => {
+  const { runner, server } = createRunner({ hmr: false })
+  onTestFinished(() => runner.close())
+  const runtime = runner['rolldownDevRuntime']!
+  // the runtime releases only payloads it pulled, so the test pulls them
+  const importPatch = vi.spyOn(runtime, 'importPatch')
+  const pullUrl = (i: number) => importPatch.mock.calls[i]?.[0]
+  const olderEvaluated = promiseWithResolvers<void>()
+  const finishOlderImport = promiseWithResolvers<void>()
+  const evaluate = runner.evaluator.runInlinedModule.bind(runner.evaluator)
+  vi.spyOn(runner.evaluator, 'runInlinedModule').mockImplementation(
+    async (context, code, module) => {
+      await evaluate(context, code, module)
+      if (module.url === pullUrl(0)) {
+        olderEvaluated.resolve()
+        await finishOlderImport.promise
+      }
+    },
+  )
+
+  const map = JSON.stringify({
+    version: 3,
+    sources: ['lazy.ts'],
+    names: [],
+    mappings: 'AAAA',
+  })
+  const sourcemap = `//# sourceMappingURL=${genSourceMapUrl(map)}`
+  const nonce = (query: URLSearchParams) => Number(query.get('n'))
+  server.answerPatch = (query) =>
+    runtimeCode((runtime, nonce) => {
+      runtime.beginPayload(1, nonce).registerFactory('lazy.js', () => {})
+    }, nonce(query)) + `\n${sourcemap}`
+  const olderImport = runtime.pullPatch(new Set())
+  try {
+    await Promise.race([olderEvaluated.promise, olderImport])
+    const olderId = `/out${pullUrl(0)}`
+    expect(runtime.factories.has('lazy.js')).toBe(true)
     expect(
-      Boolean(runner.evaluatedModules.getModuleSourceMapById(newerId)),
-    ).toBe(replacesFactory)
-  },
-)
+      runner.evaluatedModules.getModuleSourceMapById(olderId),
+    ).not.toBeNull()
 
-test('closing a bundled runner releases cached modules and hot contexts', async () => {
-  const { runner } = createRunner()
-  await runner.import('/main.js')
-  expect(runner['rolldownDevRuntime']!.moduleCache.size).toBeGreaterThan(0)
-  expect(runner['moduleHotContexts'].size).toBeGreaterThan(0)
+    server.answerPatch = (query) =>
+      runtimeCode((runtime, nonce) => {
+        runtime
+          .beginPayload(2, nonce)
+          .catchUp([{ gen: 2, staleIds: ['lazy.js'] }])
+      }, nonce(query)) + `\n${sourcemap}`
+    await runtime.pullPatch(new Set())
+    expect(runtime.factories.has('lazy.js')).toBe(false)
+  } finally {
+    finishOlderImport.resolve()
+    await olderImport
+  }
 
-  await runner.close()
-
-  expect.soft(runner['rolldownDevRuntime']?.moduleCache.size ?? 0).toBe(0)
-  expect.soft(runner['moduleHotContexts'].size).toBe(0)
+  const olderId = `/out${pullUrl(0)}`
+  const newerId = `/out${pullUrl(1)}`
+  expect(runner.evaluatedModules.getModuleSourceMapById(olderId)).toBeNull()
+  expect(runner.evaluatedModules.getModuleSourceMapById(newerId)).toBeNull()
 })

@@ -47,8 +47,6 @@ const debug = createDebugger('vite:full-bundle-mode')
 export type BundledDevPayload = {
   code: string
   map: string | undefined
-  /** set on the body that tells the client to reload, which is not a payload */
-  reload?: boolean
 }
 
 type MemoryFile = {
@@ -105,15 +103,13 @@ export class BundledDev {
     })
   })
 
-  private fullReloadPending = false
-
-  private reloadNeededClientIds = new Set<string>()
+  private pendingReloads = new PendingReloads()
   private debouncedReloadNeededFlush = debounce(20, () => {
-    if (this.lastBuildError || this.reloadNeededClientIds.size === 0) return
-    for (const clientId of this.reloadNeededClientIds) {
+    const clientIds = this.pendingReloads.takeClients()
+    if (clientIds.length === 0) return
+    for (const clientId of clientIds) {
       this.clients.get(clientId)?.send({ type: 'full-reload', path: '*' })
     }
-    this.reloadNeededClientIds.clear()
     this.environment.logger.info(colors.green(`page reload`), {
       timestamp: true,
     })
@@ -134,6 +130,11 @@ export class BundledDev {
   private entryResolver?: (id: string) => Promise<string | undefined>
 
   constructor(private environment: DevEnvironment) {}
+
+  /** The sourcemap of the payload served lately for the patch request query `query` */
+  getPayloadMap(query: string): string | undefined {
+    return this.patchMaps.getByQuery(query) ?? this.lazyMaps.getByQuery(query)
+  }
 
   private get devEngine(): DevEngine {
     if (!this._devEngine) {
@@ -191,7 +192,7 @@ export class BundledDev {
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
       const clientId = this.clients.delete(client)
       if (clientId) {
-        this.reloadNeededClientIds.delete(clientId)
+        this.pendingReloads.dropClient(clientId)
       }
     })
     this.environment.hot.on(
@@ -207,7 +208,7 @@ export class BundledDev {
             colors.dim(payload.reason),
           { clear: true, timestamp: true },
         )
-        this.reloadNeededClientIds.add(clientId)
+        this.pendingReloads.requestClient(clientId)
         this.ensureOutputAndFlushReloadNeeded()
       },
     )
@@ -246,8 +247,7 @@ export class BundledDev {
     })
   }
 
-  /** @internal */
-  handleHmrUpdates(
+  private handleHmrUpdates(
     result: Error | { update: BindingHmrUpdate; changedFiles: string[] },
   ): void {
     if (result instanceof Error) {
@@ -278,16 +278,16 @@ export class BundledDev {
     // an edit requested a reload but its rebuild failed, leaving the page
     // waiting behind the error overlay. The fix produced this successful
     // build — regenerate output now, or the page would never reload.
-    if (this.reloadNeededClientIds.size) {
+    if (this.pendingReloads.hasClients) {
       this.ensureOutputAndFlushReloadNeeded()
     }
   }
 
-  /** @internal */
-  handleOutput(
+  private handleOutput(
     result: Error | RolldownOutput,
     info: DevOutputInfo | undefined,
   ): void {
+    const reloadAll = this.pendingReloads.buildEnded(result instanceof Error)
     if (result instanceof Error) {
       this.environment.logger.error(
         colors.red(`✘ Build error: ${result.message}`),
@@ -296,8 +296,6 @@ export class BundledDev {
         },
       )
       this.lastBuildError = result
-      // keep a pending reload until a build succeeds: the pages still run
-      // the output from before the change that needed the reload
       this.environment.hot.send({
         type: 'error',
         err: prepareError(result),
@@ -309,12 +307,10 @@ export class BundledDev {
     this.storeOutputFiles(result.output)
     this.outputGeneration = info?.hmrGeneration
 
-    // Trigger a full reload if there's no error in the result and a reload is pending from HMR.
-    if (this.fullReloadPending) {
-      this.fullReloadPending = false
+    if (reloadAll) {
       this.debouncedFullReload()
     }
-    if (this.reloadNeededClientIds.size) {
+    if (this.pendingReloads.hasClients) {
       this.debouncedReloadNeededFlush()
     }
   }
@@ -443,7 +439,7 @@ export class BundledDev {
       throw new Error(`bundled dev client ${oldClientId} is not registered`)
     }
     this.clients.replace(client, newClientId)
-    this.reloadNeededClientIds.delete(oldClientId)
+    this.pendingReloads.dropClient(oldClientId)
     await this.devEngine.ensureLatestBuildOutput()
   }
 
@@ -579,7 +575,7 @@ export class BundledDev {
       // `import.meta.hot.invalidate()` is fully client-side now, so every server-sent
       // reload comes from a file change: defer it until the `onOutput` callback to
       // avoid error overlay flashes.
-      this.fullReloadPending = true
+      this.pendingReloads.requestAll()
       return
     }
     if (update.type !== 'Changed') return
@@ -605,6 +601,52 @@ export class BundledDev {
         timestamp: true,
       },
     )
+  }
+}
+
+/**
+ * Page reloads that wait for a build that succeeds. Until then the pages
+ * still run the output from before the change that needed the reload, so
+ * nothing here drops a request because a build failed.
+ */
+export class PendingReloads {
+  private all = false
+  private clientIds = new Set<string>()
+  private lastBuildFailed = false
+
+  requestAll(): void {
+    this.all = true
+  }
+
+  requestClient(clientId: string): void {
+    this.clientIds.add(clientId)
+  }
+
+  /** The client left or got a new runtime: it needs no reload anymore. */
+  dropClient(clientId: string): void {
+    this.clientIds.delete(clientId)
+  }
+
+  get hasClients(): boolean {
+    return this.clientIds.size > 0
+  }
+
+  /**
+   * Call when a build ends. Returns true when the reload of every page is due
+   * now, and takes it.
+   */
+  buildEnded(failed: boolean): boolean {
+    this.lastBuildFailed = failed
+    if (failed || !this.all) return false
+    this.all = false
+    return true
+  }
+
+  takeClients(): string[] {
+    if (this.lastBuildFailed) return []
+    const clientIds = [...this.clientIds]
+    this.clientIds.clear()
+    return clientIds
   }
 }
 
@@ -685,7 +727,6 @@ function reloadNeededPayload(reason: string): BundledDevPayload {
   return {
     code: `__rolldown_runtime__.reloadNeeded(${JSON.stringify(reason)});\nexport {}`,
     map: undefined,
-    reload: true,
   }
 }
 
