@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
@@ -400,7 +406,9 @@ describe('alias with query and hash postfixes', () => {
   const fixtureDir = join(import.meta.dirname, 'fixtures/alias-special-pattern')
 
   function createPostfixFixture() {
-    const dir = mkdtempSync(join(tmpdir(), 'vite-alias-postfix-'))
+    const dir = realpathSync.native(
+      mkdtempSync(join(tmpdir(), 'vite-alias-postfix-')),
+    )
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
     mkdirSync(join(dir, 'css'), { recursive: true })
     writeFileSync(join(dir, 'css/sub.css'), 'body{color:red}\n')
