@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { RolldownOutput } from 'rolldown'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
 import type { EnvironmentOptions, InlineConfig } from '../config'
@@ -332,7 +333,7 @@ describe('file url', () => {
   })
 })
 
-describe('alias replacement with $ patterns', () => {
+describe('alias resolution', () => {
   const fixtureDir = join(import.meta.dirname, 'fixtures/alias-special-pattern')
 
   async function resolveWithAlias(
@@ -376,6 +377,46 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(normalizePath(join(fixtureDir, '$&/index.js')))
   })
 
+  const queryAlias = {
+    '@query/sub.file': join(fixtureDir, '$&/index.js'),
+    '@query': join(fixtureDir, '$$/index.js'),
+  }
+  const queryImport = '@query/sub.file?url'
+
+  test('exact string alias with a query in dev', async () => {
+    const resolved = await resolveWithAlias(queryAlias, queryImport)
+    expect(resolved?.id).toBe(
+      normalizePath(queryAlias['@query/sub.file']) + '?url',
+    )
+  })
+
+  test('exact string alias with a query in build', async () => {
+    const entry = 'virtual:alias-entry'
+    const result = (await build({
+      configFile: false,
+      root: fixtureDir,
+      logLevel: 'error',
+      input: entry,
+      resolve: { alias: queryAlias },
+      build: { write: false, assetsInlineLimit: 0 },
+      plugins: [
+        {
+          name: 'virtual-alias-entry',
+          resolveId(id) {
+            if (id === entry) return '\0' + entry
+          },
+          load(id) {
+            if (id === '\0' + entry) {
+              return `import url from '${queryImport}'; console.log(url)`
+            }
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    const asset = result.output.find((output) => output.type === 'asset')
+    expect(String(asset?.source)).toContain('dollar-ampersand')
+  })
   test('capture groups in regex replacement still work', async () => {
     const resolved = await resolveWithAlias(
       [

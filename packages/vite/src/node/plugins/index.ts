@@ -13,6 +13,7 @@ import {
   type Plugin,
   type PluginWithRequiredHook,
 } from '../plugin'
+import { aliasEntriesWithQuery } from '../utils'
 import { assetPlugin } from './asset'
 import { assetImportMetaUrlPlugin } from './assetImportMetaUrl'
 import {
@@ -56,6 +57,7 @@ export async function resolvePlugins(
     ? resolveBuildPlugins(config)
     : { pre: [], post: [] }
   const { modulePreload } = config.build
+  const alias = aliasEntriesWithQuery(config.resolve.alias)
 
   return [
     optimizedDepsPlugin(),
@@ -64,7 +66,7 @@ export async function resolvePlugins(
     {
       ...aliasPlugin({
         // @ts-expect-error aliasPlugin receives rollup types
-        entries: config.resolve.alias,
+        entries: alias,
         customResolver: viteAliasCustomResolver,
       }),
       applyToEnvironment(environment) {
@@ -73,7 +75,7 @@ export async function resolvePlugins(
           !environment.config.resolve.alias.some((v) => v.customResolver)
         ) {
           return nativeAliasPlugin({
-            entries: config.resolve.alias.map((item) => {
+            entries: alias.map((item) => {
               return {
                 find: item.find,
                 replacement: item.replacement,

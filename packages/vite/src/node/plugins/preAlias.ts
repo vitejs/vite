@@ -103,7 +103,7 @@ function optimizeAliasReplacementForSSR(
   return false
 }
 
-// In sync with rollup plugin alias logic
+// Match query suffixes the same way as the resolver alias entries.
 function matches(pattern: string | RegExp, importee: string) {
   if (pattern instanceof RegExp) {
     return pattern.test(importee)
@@ -114,7 +114,10 @@ function matches(pattern: string | RegExp, importee: string) {
   if (importee === pattern) {
     return true
   }
-  return importee.startsWith(withTrailingSlash(pattern))
+  return (
+    importee.startsWith(withTrailingSlash(pattern)) ||
+    (importee[pattern.length] === '?' && importee.startsWith(pattern))
+  )
 }
 
 function getAliasPatterns(

@@ -1838,6 +1838,21 @@ export function mergeAlias(
   return [...normalizeAlias(b), ...normalizeAlias(a)]
 }
 
+export function aliasEntriesWithQuery(aliases: Alias[]): Alias[] {
+  return aliases.map((alias) => {
+    if (typeof alias.find !== 'string') {
+      return alias
+    }
+    return {
+      ...alias,
+      find: new RegExp(`^${escapeRegex(alias.find)}([/?]|$)`),
+      // String replacements are literal. Escape dollars for regex replacement
+      // and restore the slash or query delimiter captured by the pattern.
+      replacement: alias.replacement.replaceAll('$', '$$$$') + '$1',
+    }
+  })
+}
+
 export function normalizeAlias(o: AliasOptions = []): Alias[] {
   return Array.isArray(o)
     ? o.map(normalizeSingleAlias)
