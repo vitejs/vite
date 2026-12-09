@@ -95,10 +95,15 @@ export class HaveQueryStore {
  *
  * Tabs in the same state get the same payload, so a map that is already stored
  * keeps its id, and N tabs cost one entry.
+ *
+ * The store also keeps the map id of the latest requests by their query. A
+ * stack trace shows the request URL, not the map id, and forwardConsole needs
+ * the map of a frame.
  */
 export class PayloadMapStore {
   private maps = new Map<string, string>()
   private idsByMap = new Map<string, string>()
+  private idsByQuery = new Map<string, string>()
   private totalLength = 0
   private nextId = 0
 
@@ -114,7 +119,28 @@ export class PayloadMapStore {
   }
 
   /** Returns the id of the map. */
-  add(map: string): string {
+  add(map: string, query?: string): string {
+    const id = this.addMap(map)
+    if (query !== undefined) {
+      const key = normalizeQuery(query)
+      this.idsByQuery.delete(key)
+      this.idsByQuery.set(key, id)
+      // a key is at most a few KB: a longer query comes as a token
+      for (const oldKey of this.idsByQuery.keys()) {
+        if (this.idsByQuery.size <= this.maxEntries * 4) break
+        this.idsByQuery.delete(oldKey)
+      }
+    }
+    return id
+  }
+
+  /** The map of the payload served for the request query `query`, if still stored. */
+  getByQuery(query: string): string | undefined {
+    const id = this.idsByQuery.get(normalizeQuery(query))
+    return id === undefined ? undefined : this.maps.get(id)
+  }
+
+  private addMap(map: string): string {
     const known = this.idsByMap.get(map)
     if (known !== undefined) {
       this.get(known)
@@ -149,6 +175,9 @@ export class PayloadMapStore {
     return map
   }
 }
+
+// a stack trace parser can encode the query again in another way
+const normalizeQuery = (query: string) => new URLSearchParams(query).toString()
 
 export function bundledDevPayloadMapMiddleware(
   server: ViteDevServer,
@@ -264,11 +293,10 @@ export function bundledDevPatchMiddleware(
     if (!req.url?.startsWith(patchUrlPrefix)) {
       return next()
     }
+    const query = req.url.slice(patchUrlPrefix.length)
     let result: { payload: BundledDevPayload; lazy: boolean }
     try {
-      result = await bundledDev.renderPatch(
-        req.url.slice(patchUrlPrefix.length),
-      )
+      result = await bundledDev.renderPatch(query)
     } catch (e) {
       server.config.logger.error(`Failed to render the HMR payload: ${e}`, {
         error: e,
@@ -284,6 +312,7 @@ export function bundledDevPatchMiddleware(
       res,
       result.payload,
       result.lazy ? bundledDev.lazyMaps : bundledDev.patchMaps,
+      query,
     )
   }
 }
@@ -293,6 +322,7 @@ function sendPayload(
   res: ServerResponse,
   payload: BundledDevPayload,
   maps: PayloadMapStore,
+  query: string,
 ): void {
   const headers = server.config.server.headers
   for (const name in headers) {
@@ -307,7 +337,7 @@ function sendPayload(
   // but we cannot use `Sec-Fetch-*` headers as they are only sent to potentially-trustworthy origins
   let code = payload.code + '\n; export {}'
   if (payload.map) {
-    const id = maps.add(payload.map)
+    const id = maps.add(payload.map, query)
     code += `\n//# sourceMappingURL=${server.config.base}${BUNDLED_DEV_PAYLOAD_MAP_PREFIX}${id}.map`
   }
   res.setHeader('Content-Type', 'text/javascript')

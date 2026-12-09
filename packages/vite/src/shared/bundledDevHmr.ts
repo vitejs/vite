@@ -1,4 +1,8 @@
 import type {
+  DevRuntime,
+  EnsureRunnableResult,
+} from 'rolldown/experimental/runtime-types'
+import type {
   BundledDevUpdatePayload,
   Update,
   UpdatePayload,
@@ -6,33 +10,6 @@ import type {
 import type { ModuleNamespace } from '#types/hot'
 import { HMRClient, HMRContext, type HMRLogger } from './hmr'
 import type { NormalizedModuleRunnerTransport } from './moduleRunnerTransport'
-
-/** the subset of `__rolldown_runtime__` the HMR client uses */
-export interface RolldownRuntimeLike {
-  staticImports: Map<string, { edges: string[] }>
-  getImporters(id: string): string[]
-  getImportedBindings(importer: string, id: string): string[] | undefined
-  isEntry(id: string): boolean
-  isExecuted(id: string): boolean
-  canRun(updateIds: Set<string>): boolean
-  removeModuleCache(id: string): void
-  initModule(id: string): unknown
-  loadExports(id: string): unknown
-  appliedGen: number
-  knownGen: number
-  pushedGen: number
-  registerCount: number
-  markStale(ids: string[], gen: number): void
-  missedUpdate(): boolean
-  hasCaughtUpChanges(): boolean
-  ensureRunnable(updateIds: Set<string>): Promise<EnsureRunnableResult>
-  refetchDropped(): Promise<void>
-}
-
-type EnsureRunnableResult =
-  | { type: 'ready' }
-  | { type: 'caught-up'; changedIds: string[] }
-  | { type: 'reload'; reason: string }
 
 interface PropagationBoundary {
   boundary: string
@@ -79,11 +56,13 @@ export class BundledDevHMRClient extends HMRClient {
   private reloadPending = false
   /** the newest generation this client knew when the last build error came */
   private errorGen = -1
+  /** the newest generation of a push that arrived, applied or still queued */
+  private receivedGen = -1
 
   constructor(
     logger: HMRLogger,
     transport: NormalizedModuleRunnerTransport,
-    private runtime: RolldownRuntimeLike,
+    private runtime: DevRuntime,
     private options: BundledDevHMRClientOptions,
   ) {
     super(
@@ -98,7 +77,7 @@ export class BundledDevHMRClient extends HMRClient {
     )
   }
 
-  resetForFullReload(runtime: RolldownRuntimeLike): Promise<void> {
+  resetForFullReload(runtime: DevRuntime): Promise<void> {
     this.applyQueue = this.applyQueue.then(() => {
       this.runtime = runtime
       this.lastSeq = 0
@@ -114,10 +93,11 @@ export class BundledDevHMRClient extends HMRClient {
    * Call when a build error is shown. An update pulls its code first, and the
    * pull can wait behind the next build. When that build fails, its error
    * arrives before the older update is applied, and that update must not
-   * clear the error.
+   * clear the error. A push that arrived before the error but still waits in
+   * the queue is older than the error too.
    */
   recordError(): void {
-    this.errorGen = Math.max(this.runtime.knownGen, this.runtime.pushedGen)
+    this.errorGen = Math.max(this.runtime.knownGen, this.receivedGen)
   }
 
   isSelfAccepted(id: string): boolean {
@@ -341,6 +321,7 @@ export class BundledDevHMRClient extends HMRClient {
   }
 
   handlePush(payload: BundledDevUpdatePayload): void {
+    this.receivedGen = Math.max(this.receivedGen, payload.gen)
     this.applyQueue = this.applyQueue
       .then(() => this.applyPush(payload))
       .catch((err) => {

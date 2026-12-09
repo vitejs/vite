@@ -1,15 +1,15 @@
 import type { Response } from 'playwright-chromium'
 import { describe, expect, onTestFinished, test } from 'vitest'
-import { isBundledDev, lazyTargetsOf, page } from '~utils'
+import { factoryPattern, isBundledDev, page } from '~utils'
 
 // Regression test for https://github.com/vitejs/vite/issues/23216
 
 describe.runIf(isBundledDev)('lazy compilation with a non-root base', () => {
   test('lazy imports are requested under base', async () => {
-    const lazyResponses: { res: Response; ids: Promise<string[]> }[] = []
+    const lazyResponses: { res: Response; body: Promise<string> }[] = []
     const onResponse = (res: Response) => {
       if (res.url().includes('/__rolldown_hmr_patch.js?')) {
-        lazyResponses.push({ res, ids: lazyTargetsOf(res.url()) })
+        lazyResponses.push({ res, body: res.text() })
       }
     }
     page.on('response', onResponse)
@@ -29,16 +29,14 @@ describe.runIf(isBundledDev)('lazy compilation with a non-root base', () => {
       .poll(() => page.textContent('#route-nested-content'))
       .toBe('nested-inner')
 
-    const lazyIds = (
-      await Promise.all(lazyResponses.map(({ ids }) => ids))
-    ).flat()
+    const bodies = await Promise.all(lazyResponses.map(({ body }) => body))
     for (const file of [
       'page-a.js',
       'page-nested.js',
       'page-nested-inner.js',
     ]) {
       expect(
-        lazyIds.some((id) => id.endsWith(file)),
+        bodies.some((body) => factoryPattern(file).test(body)),
         file,
       ).toBe(true)
     }
@@ -50,15 +48,13 @@ describe.runIf(isBundledDev)('lazy compilation with a non-root base', () => {
 
   test('a query sent in a POST body is posted under base', async () => {
     const posts: string[] = []
-    const postedQueries: string[] = []
-    const pullUrls: string[] = []
+    const pulls: Response[] = []
     const onResponse = (res: Response) => {
       const url = new URL(res.url())
       if (res.request().method() === 'POST') {
         posts.push(`${res.status()} ${url.pathname}`)
-        postedQueries.push(res.request().postData() ?? '')
       } else if (url.pathname === '/foo/__rolldown_hmr_patch.js') {
-        pullUrls.push(url.search)
+        pulls.push(res)
       }
     }
     page.on('response', onResponse)
@@ -87,12 +83,15 @@ describe.runIf(isBundledDev)('lazy compilation with a non-root base', () => {
         (globalThis as any).__rolldown_runtime__.haveUrl(),
       ),
     ).toBe(new URL('/foo/__rolldown_hmr_have', page.url()).href)
-    expect(pullUrls).toStrictEqual([
+    expect(pulls.map((res) => new URL(res.url()).search)).toStrictEqual([
       expect.stringMatching(/^\?t=[\w-]+&n=\d+$/),
     ])
-    // the posted query names the route by its number
-    expect(await lazyTargetsOf(postedQueries[0])).toStrictEqual([
-      expect.stringMatching(/page-b\.js$/),
-    ])
+    const body = await pulls[0].text()
+    expect(body).toMatch(factoryPattern('page-b.js'))
+    // a posted lazy query keeps its map apart from the patches
+    const mapUrl = body.match(/\/\/# sourceMappingURL=(\S+)$/)?.[1]
+    expect(mapUrl).toMatch(/^\/foo\/__rolldown_payload_map_l\d+\.map$/)
+    const map = await page.request.get(new URL(mapUrl!, page.url()).href)
+    expect(map.status()).toBe(200)
   })
 })
