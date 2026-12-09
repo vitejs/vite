@@ -92,13 +92,13 @@ export function formatError(
     getUrlId(id) {
       if (memoryFiles) {
         return (
+          getBundledDevPayloadPath(environment, bundledDevOutDir, id) ??
           getBundledDevChunkPath(
             environment,
             memoryFiles,
             bundledDevOutDir,
             id,
           ) ??
-          getBundledDevPayloadPath(environment, bundledDevOutDir, id) ??
           id
         )
       }
