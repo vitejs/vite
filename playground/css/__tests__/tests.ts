@@ -223,13 +223,20 @@ export function tests() {
     expect(await imported.getAttribute('class')).toMatch(
       /.composes-path-resolving-module__path-resolving-css___[\w-]{5}/,
     )
-
-    // @todo HMR is not working on this situation.
-    // editFile('composed.module.css', (code) =>
-    //   code.replace('color: turquoise', 'color: red')
-    // )
-    // await expect.poll(() => getColor(imported)).toBe('red')
   })
+
+  test.runIf(isServe)(
+    'css modules HMR for a composed dependency (#16074)',
+    async () => {
+      const imported = await page.$('.path-resolved-modules-css')
+      expect(await getColor(imported)).toBe('turquoise')
+
+      editFile('composed.module.css', (code) =>
+        code.replace('color: turquoise', 'color: red'),
+      )
+      await expect.poll(() => getColor(imported)).toBe('red')
+    },
+  )
 
   sassModuleTests()
 
