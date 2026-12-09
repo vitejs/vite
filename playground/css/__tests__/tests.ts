@@ -447,16 +447,19 @@ export function tests() {
     expect(cssFile).not.toMatch('#ffff00b3')
   })
 
-  test(
-    '?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so PostCSS does not run on it',
-      { vite: [22863] },
-    ),
-    async () => {
-      expect(await getColor('.url-imported-css')).toBe('yellow')
-    },
-  )
+  test('?url', async () => {
+    expect(await getColor('.url-imported-css')).toBe('yellow')
+  })
+
+  test('?url applies imported rules', async () => {
+    expect(await getColor('.url-import-dependency')).toBe('green')
+  })
+
+  test('?url rewrites asset URLs', async () => {
+    expect(await getBg('.url-imported-css')).toMatch(
+      isBundled ? /\/assets\/ok-[\w-]+\.png/ : `${viteTestUrl}/ok.png`,
+    )
+  })
 
   test('?raw', async () => {
     const rawImportCss = await page.$('.raw-imported-css')
