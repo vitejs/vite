@@ -2,7 +2,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import connect from 'connect'
 import type { DevEngine } from 'rolldown/experimental'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '../..'
 import { BUNDLED_DEV_HMR_HAVE_CONTENT_TYPE } from '../../../../shared/constants'
@@ -142,14 +142,6 @@ describe('PayloadMapStore', () => {
 })
 
 describe('bundled dev payload routes', () => {
-  let httpServer: http.Server | undefined
-
-  afterEach(async () => {
-    httpServer?.closeAllConnections()
-    await new Promise((resolve) => httpServer?.close(resolve))
-    httpServer = undefined
-  })
-
   async function setup(parent?: Connect.NextHandleFunction) {
     const bundledDev = new BundledDev({} as DevEnvironment)
     const devEngine = {
@@ -180,7 +172,11 @@ describe('bundled dev payload routes', () => {
       res.statusCode = 404
       res.end('next')
     })
-    httpServer = http.createServer(app)
+    const httpServer = http.createServer(app)
+    onTestFinished(async () => {
+      httpServer?.closeAllConnections()
+      await new Promise((resolve) => httpServer?.close(resolve))
+    })
     await new Promise<void>((resolve) =>
       httpServer!.listen(0, '127.0.0.1', resolve),
     )
