@@ -668,7 +668,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               if (sourcemap.mappings) {
                 if (isBundledCssUrl) {
                   sourcemap.sources = sourcemap.sources.map((source) =>
-                    source !== null && transformOnlyRE.test(source)
+                    source != null && transformOnlyRE.test(source)
                       ? removeTransformOnlyQuery(source)
                       : source,
                   )
