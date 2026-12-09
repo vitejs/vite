@@ -1,55 +1,48 @@
-import type { RolldownOutput } from 'rolldown'
-import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { HotPayload } from '#types/hmrPayload'
-import { BundledDev } from '../bundledDev'
+import { describe, expect, test } from 'vitest'
+import { PendingReloads } from '../bundledDev'
 
-function setup() {
-  const sent: HotPayload[] = []
-  const environment = {
-    hot: { send: (payload: HotPayload) => sent.push(payload) },
-    logger: { info: () => {}, error: () => {} },
-    config: { root: '/root' },
-  }
-  const bundledDev = new BundledDev(environment as any)
-  const output = { output: [] } as unknown as RolldownOutput
-  const fullReloads = () =>
-    sent.filter((payload) => payload.type === 'full-reload').length
-  const errors = () => sent.filter((payload) => payload.type === 'error').length
-  return { bundledDev, output, fullReloads, errors }
-}
-
-describe('BundledDev', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
+describe('PendingReloads', () => {
   // The engine reloads every page when the graph is built from scratch, for
   // example after a tsconfig edit. That reload sends no push. Until a later
-  // push makes a page ask the server (and get a reload), only this pending
-  // reload replaces the page.
-  test('keeps a full reload pending across a failed build', () => {
-    vi.useFakeTimers()
-    const { bundledDev, output, fullReloads, errors } = setup()
+  // push makes a page ask the server (and get a reload), only this request
+  // replaces the page.
+  test('a reload of every page waits for a build that succeeds', () => {
+    const reloads = new PendingReloads()
+    reloads.requestAll()
+    expect(reloads.buildEnded(true)).toBe(false)
+    expect(reloads.buildEnded(true)).toBe(false)
+    expect(reloads.buildEnded(false)).toBe(true)
+    expect(reloads.buildEnded(false)).toBe(false)
+  })
 
-    bundledDev.handleHmrUpdates({
-      update: { type: 'FullReload', reason: 'tsconfig change' },
-      changedFiles: ['/root/tsconfig.json'],
-    })
-    // the full build fails: the overlay shows, and nothing reloads
-    bundledDev.handleOutput(new Error('Unexpected token'), undefined)
-    vi.advanceTimersByTime(100)
-    expect(errors()).toBe(1)
-    expect(fullReloads()).toBe(0)
+  test('client reloads wait for a build that succeeds', () => {
+    const reloads = new PendingReloads()
+    reloads.requestClient('a')
+    reloads.requestClient('b')
+    reloads.buildEnded(true)
+    expect(reloads.takeClients()).toStrictEqual([])
+    expect(reloads.hasClients).toBe(true)
+    reloads.buildEnded(false)
+    expect(reloads.takeClients()).toStrictEqual(['a', 'b'])
+    expect(reloads.hasClients).toBe(false)
+    expect(reloads.takeClients()).toStrictEqual([])
+  })
 
-    // a source fix that is not a tsconfig edit builds again
-    bundledDev.handleOutput(output, { hmrGeneration: 3 })
-    vi.advanceTimersByTime(100)
-    expect(fullReloads()).toBe(1)
-    expect(bundledDev.outputGeneration).toBe(3)
+  test('a client that left gets no reload', () => {
+    const reloads = new PendingReloads()
+    reloads.requestClient('a')
+    reloads.requestClient('b')
+    reloads.dropClient('a')
+    expect(reloads.takeClients()).toStrictEqual(['b'])
+  })
 
-    // the reload went out once
-    bundledDev.handleOutput(output, { hmrGeneration: 3 })
-    vi.advanceTimersByTime(100)
-    expect(fullReloads()).toBe(1)
+  test('client reloads and the reload of every page are separate', () => {
+    const reloads = new PendingReloads()
+    reloads.requestClient('a')
+    expect(reloads.buildEnded(false)).toBe(false)
+    expect(reloads.hasClients).toBe(true)
+    reloads.requestAll()
+    expect(reloads.takeClients()).toStrictEqual(['a'])
+    expect(reloads.buildEnded(false)).toBe(true)
   })
 })

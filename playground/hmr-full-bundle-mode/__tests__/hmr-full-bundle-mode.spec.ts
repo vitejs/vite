@@ -149,10 +149,34 @@ if (isBuild) {
     try {
       await expect.poll(() => page.textContent('.hmr')).toBe('hello1')
 
+      const response = await hmrPatchFileRes
+      expect(response.headers()['content-type']).toBe('text/javascript')
+      expect(response.headers()['cache-control']).toBe('no-store')
       // ensure that the generated hmr patch contains ESM syntax
       // so that it's not possible to load it in a <script> tag without type="module"
       // which would allow cross origin reads
-      expect(await (await hmrPatchFileRes).text()).toMatch(/export\s*\{\}/)
+      const code = await response.text()
+      const mapUrl = code.match(
+        /\n; export \{\}\n\/\/# sourceMappingURL=(\S+)$/,
+      )?.[1]
+      expect(mapUrl).toMatch(/^\/__rolldown_payload_map_p\d+\.map$/)
+
+      const map = await page.request.get(new URL(mapUrl!, page.url()).href)
+      expect(map.status()).toBe(200)
+      expect(map.headers()['content-type']).toBe('application/json')
+      const { version, sources } = await map.json()
+      expect(version).toBe(3)
+      expect(
+        sources.map((source: string) => new URL(source, map.url()).pathname),
+      ).toContain('/hmr.js')
+      // with this Accept, the SPA fallback does not answer for the map route
+      for (const unknownId of ['p999999', 'l999999']) {
+        const unknownMap = await page.request.get(
+          new URL(`/__rolldown_payload_map_${unknownId}.map`, page.url()).href,
+          { headers: { accept: 'application/json' } },
+        )
+        expect(unknownMap.status(), unknownId).toBe(404)
+      }
     } finally {
       editFile('hmr.js', (code) =>
         code.replace("const foo = 'hello1'", "const foo = 'hello'"),
@@ -617,6 +641,7 @@ if (isBuild) {
   test('a lazy route that does not compile answers 500, and a later import works', async () => {
     const original = readFile('lazy-error.js')
     onTestFinished(() => addFile('lazy-error.js', original))
+    const serverLogIndex = serverLogs.length
     // the route is not compiled yet, so the edit sends no update
     editFile('lazy-error.js', (code) => code.replace('=', '= ;'))
 
@@ -628,6 +653,9 @@ if (isBuild) {
     })
     await page.click('#load-lazy-error')
     expect((await failed).status()).toBe(500)
+    expect(serverLogs.slice(serverLogIndex)).toContainEqual(
+      expect.stringContaining('Failed to render the HMR payload'),
+    )
     await expect.poll(() => page.textContent('.lazy-error')).toBe('failed')
     expect(await page.$('vite-error-overlay')).toBeNull()
 
@@ -661,6 +689,25 @@ if (isBuild) {
       })
       return response.text()
     })
+    // the default `server.cors` allows localhost origins only
+    const foreign = await fetch(new URL('/__rolldown_hmr_have', page.url()), {
+      method: 'POST',
+      headers: {
+        origin: 'https://example.com',
+        'content-type': 'application/x-rolldown-hmr-have',
+      },
+      body: 's=0',
+    })
+    // the route stores the body, but no CORS header lets that origin read the token
+    expect(foreign.status).toBe(200)
+    expect(foreign.headers.get('content-type')).toBe('text/plain')
+    expect(foreign.headers.get('access-control-allow-origin')).toBeNull()
+    // only POST is handled
+    const get = await page.request.get(
+      new URL('/__rolldown_hmr_have', page.url()).href,
+      { headers: { accept: 'application/json' } },
+    )
+    expect(get.status()).toBe(404)
     const tokenReload =
       '__rolldown_runtime__.reloadNeeded("the have-set token is unknown or expired")'
     const url = new URL(`/__rolldown_hmr_patch.js?t=${token}&n=1`, page.url())

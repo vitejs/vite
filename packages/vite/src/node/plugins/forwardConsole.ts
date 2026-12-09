@@ -6,8 +6,9 @@ import c from 'picocolors'
 import type { ForwardConsolePayload } from '#types/customEvent'
 import type { DevEnvironment, Plugin } from '..'
 import { normalizePath } from '..'
+import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../shared/constants'
 import { cleanUrl } from '../../shared/utils'
-import type { MemoryFiles } from '../server/bundledDev'
+import type { BundledDev, MemoryFiles } from '../server/bundledDev'
 import { extractSourcemapFromFile } from '../server/sourcemap'
 import { generateCodeFrame } from '../utils'
 
@@ -76,7 +77,7 @@ export function escapeUnsupportedAnsiSequences(message: string): string {
   )
 }
 
-function formatError(
+export function formatError(
   payload: Extract<
     ForwardConsolePayload,
     { type: 'error' | 'unhandled-rejection' }
@@ -84,7 +85,7 @@ function formatError(
   environment: DevEnvironment,
   sourceMapCache: Map<string, any>,
   bundledDevOutDir: string,
-) {
+): string {
   const error = payload.data
   const memoryFiles = environment.bundledDev?.memoryFiles
   const stacks = parseErrorStacktrace(error, {
@@ -96,7 +97,9 @@ function formatError(
             memoryFiles,
             bundledDevOutDir,
             id,
-          ) ?? id
+          ) ??
+          getBundledDevPayloadPath(environment, bundledDevOutDir, id) ??
+          id
         )
       }
       const moduleGraph = environment.moduleGraph
@@ -121,7 +124,13 @@ function formatError(
     },
     getSourceMap(id) {
       if (memoryFiles) {
-        return getBundledDevSourceMap(memoryFiles, bundledDevOutDir, id)
+        return (
+          getBundledDevPayloadSourceMap(
+            environment.bundledDev!,
+            bundledDevOutDir,
+            id,
+          ) ?? getBundledDevSourceMap(memoryFiles, bundledDevOutDir, id)
+        )
       }
       if (sourceMapCache.has(id)) {
         return sourceMapCache.get(id)
@@ -248,4 +257,29 @@ function getBundledDevSourceMap(
   } catch {
     return null
   }
+}
+
+// An update or lazy-load payload is rendered per request, so the request query
+// tells which map it has. The map sources are relative to the output dir. The
+// query never has a `/`, so the sources resolve against this path correctly.
+function getBundledDevPayloadPath(
+  environment: DevEnvironment,
+  outDir: string,
+  url: string,
+): string | undefined {
+  const prefix = `${environment.config.decodedBase}${BUNDLED_DEV_HMR_PATCH_FILENAME}?`
+  if (url.startsWith(prefix)) {
+    return `${outDir}/${BUNDLED_DEV_HMR_PATCH_FILENAME}?${url.slice(prefix.length)}`
+  }
+}
+
+function getBundledDevPayloadSourceMap(
+  bundledDev: BundledDev,
+  outDir: string,
+  path: string,
+) {
+  const prefix = `${outDir}/${BUNDLED_DEV_HMR_PATCH_FILENAME}?`
+  if (!path.startsWith(prefix)) return null
+  const map = bundledDev.getPayloadMap(path.slice(prefix.length))
+  return map === undefined ? null : JSON.parse(map)
 }

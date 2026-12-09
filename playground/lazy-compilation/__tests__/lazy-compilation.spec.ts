@@ -1,6 +1,10 @@
-import type { Response, Route } from 'playwright-chromium'
-import { beforeAll, describe, expect, test } from 'vitest'
-import { isBundledDev, lazyTargetsOf, page, promiseWithResolvers } from '~utils'
+import { describe, expect, onTestFinished, test } from 'vitest'
+import {
+  factoryPattern,
+  isBundledDev,
+  page,
+  promiseWithResolvers,
+} from '~utils'
 
 // Regression test for rolldown/rolldown#10774.
 //
@@ -17,56 +21,46 @@ import { isBundledDev, lazyTargetsOf, page, promiseWithResolvers } from '~utils'
 // Both tests share one page session on purpose: the second test continues from
 // the state the first test leaves behind, a page that ran A and B.
 
-const factoryFor = (file: string) =>
-  new RegExp(`registerFactory\\("[^"]*/${file}"`)
-
-const lazyBodies: { ids: string[]; body: Promise<string> }[] = []
-const findLazyBody = (route: string) =>
-  lazyBodies.find((e) => e.ids.some((id) => id.includes(route)))
-const lazyBody = async (route: string) => {
-  // the listener maps the numbers of a response after it arrived
-  await expect.poll(() => findLazyBody(route) !== undefined).toBe(true)
-  return findLazyBody(route)!.body
-}
-
-const onResponse = async (res: Response) => {
-  if (res.url().includes('/__rolldown_hmr_patch.js?')) {
-    const body = res.text()
-    const ids = await lazyTargetsOf(res.url())
-    if (ids.length > 0) lazyBodies.push({ ids, body })
+/**
+ * Records the body of every pull before the page gets it. `hold` can delay
+ * the delivery of a body.
+ */
+async function recordPulls(hold?: (body: string) => Promise<void>) {
+  const bodies: string[] = []
+  const handled: Promise<void>[] = []
+  const router = await page.route('**/__rolldown_hmr_patch.js?*', (route) => {
+    const done = (async () => {
+      const response = await route.fetch()
+      const body = await response.text()
+      bodies.push(body)
+      await hold?.(body)
+      await route.fulfill({ response })
+    })()
+    handled.push(done)
+    return done
+  })
+  onTestFinished(async () => {
+    // disposing the route first makes a pending `fulfill` throw
+    await Promise.allSettled(handled)
+    await router.dispose()
+  })
+  return (file: string) => {
+    const body = bodies.find((body) => factoryPattern(file).test(body))
+    expect(body, `the pull that brings ${file}`).toBeDefined()
+    return body!
   }
 }
 
 describe.runIf(isBundledDev)('lazy compilation', () => {
-  beforeAll(() => {
-    page.on('response', onResponse)
-    return () => {
-      page.off('response', onResponse)
-    }
-  })
-
   test('a chunk compiled while an earlier chunk is still in flight carries the shared factory', async () => {
-    // Resolved once A's response has fully arrived from the server; the route
-    // then waits on `releaseA` before handing it to the page.
     const aFetched = promiseWithResolvers<void>()
     const releaseA = promiseWithResolvers<void>()
-    // Resolved once the held response was handed to the page, so teardown can
-    // dispose the route safely (disposing first makes the pending `fulfill`
-    // throw).
-    const aFulfilled = promiseWithResolvers<void>()
-
-    const lazyRoute = async (route: Route) => {
-      const ids = await lazyTargetsOf(route.request().url())
-      if (!ids.some((id) => id.includes('page-a'))) {
-        return route.continue()
+    const pullOf = await recordPulls(async (body) => {
+      if (factoryPattern('page-a.js').test(body)) {
+        aFetched.resolve()
+        await releaseA.promise
       }
-      const response = await route.fetch()
-      aFetched.resolve()
-      await releaseA.promise
-      await route.fulfill({ response })
-      aFulfilled.resolve()
-    }
-    const router = await page.route('**/__rolldown_hmr_patch.js?*', lazyRoute)
+    })
 
     try {
       await page.click('#route-a-btn')
@@ -75,34 +69,28 @@ describe.runIf(isBundledDev)('lazy compilation', () => {
       // B is requested while A's bytes are held back from the page, so the
       // client does not hold shared.js yet and B must carry it.
       await page.click('#route-b-btn')
-      const bodyB = await lazyBody('page-b')
-      expect(bodyB).toMatch(factoryFor('page-b.js'))
-      expect(bodyB).toMatch(factoryFor('shared.js'))
-
       await expect
         .poll(() => page.textContent('#route-b-content'))
         .toBe('B:shared-value')
+      expect(pullOf('page-b.js')).toMatch(factoryPattern('shared.js'))
 
       releaseA.resolve()
       await expect
         .poll(() => page.textContent('#route-a-content'))
         .toBe('A:shared-value')
-      expect(await lazyBody('page-a')).toMatch(factoryFor('shared.js'))
+      expect(pullOf('page-a.js')).toMatch(factoryPattern('shared.js'))
     } finally {
       releaseA.resolve()
-      await aFulfilled.promise
-      await router.dispose()
     }
   })
 
   test('a chunk requested after the earlier chunks were evaluated omits the shared factory', async () => {
+    const pullOf = await recordPulls()
     await page.click('#route-c-btn')
     await expect
       .poll(() => page.textContent('#route-c-content'))
       .toBe('C:shared-value')
 
-    const bodyC = await lazyBody('page-c')
-    expect(bodyC).toMatch(factoryFor('page-c.js'))
-    expect(bodyC).not.toMatch(factoryFor('shared.js'))
+    expect(pullOf('page-c.js')).not.toMatch(factoryPattern('shared.js'))
   })
 })

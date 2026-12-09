@@ -73,26 +73,17 @@ export class ModuleRunner {
    */
   private rolldownDevRuntimeNeedsReset = false
   /**
-   * The runtime that asked for each payload that is still loading.
-   * A full reload can replace the runtime while a request runs. Its payload
-   * must run against the runtime that asked for it, or a Reload answer to an
-   * old request would mark the new runtime.
+   * The runtime that asked for each payload. A full reload can replace the
+   * runtime while a request runs, and the payload must still run against the
+   * runtime that asked for it: a Reload answer to an old request must not mark
+   * the new runtime. Keyed by the payload's own module node, which is not in
+   * the module graph, so the entry goes away with the node.
    */
-  private payloadRuntimes = new Map<string, DevRuntime>()
+  private payloadRuntimes = new WeakMap<EvaluatedModuleNode, DevRuntime>()
   /**
-   * For each payload whose sourcemap is kept, the factories it installed. The
-   * map is kept while one of them is still installed, so stack traces of the
-   * code it brought stay mapped.
+   * The module id of each payload URL whose sourcemap `cachedModule` kept,
+   * until the runtime releases the payload (`onPayloadReleased`)
    */
-  private payloadFactories = new Map<
-    string,
-    {
-      runtime: DevRuntime
-      moduleId: string
-      factories: [id: string, factory: unknown][]
-    }
-  >()
-  /** The module id of each payload URL whose sourcemap `cachedModule` kept */
   private payloadModuleIds = new Map<string, string>()
 
   private closed = false
@@ -167,7 +158,7 @@ export class ModuleRunner {
    * URL to execute. Accepts file path, server path or id relative to the root.
    */
   public async import<T = any>(url: string): Promise<T> {
-    if (this.rolldownDevRuntimeNeedsReset && !this.payloadRuntimes.has(url)) {
+    if (this.rolldownDevRuntimeNeedsReset) {
       this.rolldownDevRuntimeNeedsReset = false
       await this._resetBundledDevRuntime()
     }
@@ -177,12 +168,8 @@ export class ModuleRunner {
       fetchedModule,
     )
     // A push can come before the entry is fetched, and the entry then runs the
-    // code from before the push. A payload import is part of a pull, and the
-    // pull catches up itself.
-    if (
-      this.rolldownDevRuntime?.missedUpdate() &&
-      !this.payloadRuntimes.has(url)
-    ) {
+    // code from before the push.
+    if (this.rolldownDevRuntime?.missedUpdate()) {
       await this._bundledDevHmrClient?.catchUpMissedUpdates()
     }
     if (
@@ -206,7 +193,6 @@ export class ModuleRunner {
    */
   public clearCache(): void {
     this.evaluatedModules.clear()
-    this.payloadFactories.clear()
     this.payloadModuleIds.clear()
     this.hmrClient?.clear()
   }
@@ -216,59 +202,39 @@ export class ModuleRunner {
     runtime: DevRuntime,
     url: string,
   ): Promise<unknown> {
-    this.payloadRuntimes.set(url, runtime)
-    let installed: string[] = []
     try {
-      const exports = await this.import(url)
-      installed = exports?.__rolldown_payload__?.ids ?? []
-      return exports
+      // Not through `import()`: it can reset the runtime or wait for a
+      // catch-up, and a catch-up can wait for this very pull. Not through
+      // `cachedModule` either, so two runtimes never share one node.
+      const mod = await this.getModuleInformation(url, undefined, undefined)
+      this.payloadRuntimes.set(mod, runtime)
+      return await this.cachedRequest(url, mod)
     } finally {
-      if (this.payloadRuntimes.get(url) === runtime) {
-        this.payloadRuntimes.delete(url)
+      // A full reload replaced the runtime while the request ran. The old
+      // runtime gets no more updates, so it would never release this payload.
+      if (runtime !== this.rolldownDevRuntime) {
+        this.releasePayload(url)
       }
-      const moduleId = this.payloadModuleIds.get(url)
-      if (moduleId !== undefined) {
-        this.payloadModuleIds.delete(url)
-        this.payloadFactories.set(url, {
-          runtime,
-          moduleId,
-          factories: installed.map((id) => [id, runtime.factories.get(id)]),
-        })
-      }
-      this.releasePayloadMaps()
     }
   }
 
-  /**
-   * Drops the kept sourcemap of each payload none of whose factories is
-   * installed any more: a newer payload replaced them, or an update dropped
-   * them.
-   */
-  private releasePayloadMaps(): void {
-    for (const [
-      url,
-      { runtime, moduleId, factories },
-    ] of this.payloadFactories) {
-      const inUse =
-        runtime === this.rolldownDevRuntime &&
-        factories.some(([id, factory]) => runtime.factories.get(id) === factory)
-      if (!inUse) {
-        this.payloadFactories.delete(url)
-        this.evaluatedModules.releaseSourceMap(moduleId)
-      }
-    }
+  private releasePayload(url: string): void {
+    const moduleId = this.payloadModuleIds.get(url)
+    if (moduleId === undefined) return
+    this.payloadModuleIds.delete(url)
+    this.evaluatedModules.releaseSourceMap(moduleId)
   }
 
   /** @internal */
   public async _resetBundledDevRuntime(): Promise<void> {
     this.evaluatedModules.clear()
-    this.payloadFactories.clear()
     this.payloadModuleIds.clear()
     this.moduleHotContexts.clear()
 
     const oldClientId = this.rolldownDevRuntime!.clientId
     const runtime = this.createRolldownDevRuntime()
     await this._bundledDevHmrClient?.resetForFullReload(runtime)
+    if (this.closed) return
     this.rolldownDevRuntime = runtime
     await this.transport.invoke('resetBundledDevClient', [
       oldClientId,
@@ -277,12 +243,16 @@ export class ModuleRunner {
   }
 
   /**
-   * Clears all caches, removes all HMR listeners, and resets source map support.
+   * Clears all caches, removes all HMR listeners, drops the bundled dev
+   * runtime, and resets source map support.
    * This method doesn't stop the HMR connection.
    */
   public async close(): Promise<void> {
     this.resetSourceMapSupport?.()
     this.clearCache()
+    this.moduleHotContexts.clear()
+    this.rolldownDevRuntime = undefined
+    this.rolldownDevRuntimeNeedsReset = false
     this.hmrClient = undefined
     this._bundledDevHmrClient = undefined
     this.closed = true
@@ -470,6 +440,11 @@ export class ModuleRunner {
             ])
       ) as ResolvedResult
 
+    // `close()` can run while the fetch is pending
+    if (this.closed) {
+      throw new Error(`Vite module runner has been closed.`)
+    }
+
     if ('cache' in fetchedModule) {
       if (!cachedModule || !cachedModule.meta) {
         throw new Error(
@@ -509,7 +484,7 @@ export class ModuleRunner {
     }
 
     // Do not keep payloads in memory. Each payload has a unique id, so its
-    // sourcemap is kept only until `releasePayloadMaps` drops it.
+    // sourcemap is kept only until the runtime releases the payload.
     if (module.url.startsWith(`/${BUNDLED_DEV_HMR_PATCH_FILENAME}?`)) {
       this.evaluatedModules.removeModule(module, { retainSourceMap: true })
       this.payloadModuleIds.set(module.url, module.id)
@@ -606,7 +581,7 @@ export class ModuleRunner {
         }),
       [ssrImportMetaKey]: meta,
       [ssrRolldownRuntimeKey]:
-        this.payloadRuntimes.get(fetchResult.url) ?? this.rolldownDevRuntime,
+        this.payloadRuntimes.get(mod) ?? this.rolldownDevRuntime,
     }
 
     this.debug?.('[module runner] executing', meta.href)
@@ -635,7 +610,8 @@ export class ModuleRunner {
       }
 
       override hooks: DevRuntime['hooks'] = {
-        createModuleHotContext: (id) => this.runner.ensureModuleHotContext(id),
+        createModuleHotContext: (id) =>
+          this.runner.createBundledModuleHotContext(this, id),
         onModuleCacheRemoval: (id) =>
           this.runner._bundledDevHmrClient?.handleModuleCacheRemoval(id),
         // A replaced runtime can still finish a request it started. The
@@ -656,6 +632,10 @@ export class ModuleRunner {
             this.runner.rolldownDevRuntimeNeedsReset = true
           }
         },
+        onPayloadReleased: (url) => {
+          if (this.runner.rolldownDevRuntime !== this) return
+          this.runner.releasePayload(url)
+        },
         onCaughtUp: () => {
           if (this.runner.rolldownDevRuntime !== this) return
           this.runner._bundledDevHmrClient?.catchUpMissedUpdates()
@@ -663,6 +643,32 @@ export class ModuleRunner {
       }
     }
     return new ViteDevRuntime(this)
+  }
+
+  /**
+   * A module of the bundle asks for its hot context each time it runs. Like
+   * the browser client, it gets a new context, which drops the accept
+   * callbacks of the version that ran before. `hot.data` is kept.
+   */
+  private createBundledModuleHotContext(runtime: DevRuntime, id: string) {
+    const client = this._bundledDevHmrClient
+    if (!client) {
+      return
+    }
+    // A replaced runtime can still run a module it requested. The shared
+    // client serves the new runtime, so that module gets a context of its own
+    // that no update reaches.
+    if (runtime !== this.rolldownDevRuntime) {
+      return new HMRContext(
+        new HMRClient(client.logger, this.transport, () =>
+          Promise.reject(new Error('a replaced runtime gets no updates')),
+        ),
+        id,
+      )
+    }
+    const hotContext = new BundledDevHMRContext(client, id)
+    this.moduleHotContexts.set(id, hotContext)
+    return hotContext
   }
 
   private ensureModuleHotContext(url: string) {

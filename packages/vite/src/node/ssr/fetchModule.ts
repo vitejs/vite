@@ -269,17 +269,12 @@ async function transformBundledPayload(
   file: string,
   options: FetchModuleOptions,
 ): Promise<ViteFetchResult> {
-  // The runner reads which factories a payload installed from its scope
-  // (`ModuleRunner#_importPayload`). A reload body has no scope.
-  const code = payload.reload
-    ? payload.code
-    : `${payload.code}\nexport { __rolldown_payload__ }`
   // See https://github.com/rolldown/rolldown/issues/8376
   const ssrResult = await ssrTransform(
-    code,
+    payload.code,
     payload.map ? JSON.parse(payload.map) : null,
     file,
-    code,
+    payload.code,
   )
   if (!ssrResult) {
     throw new Error(`[vite] cannot apply ssr transform to '${url}'.`)
