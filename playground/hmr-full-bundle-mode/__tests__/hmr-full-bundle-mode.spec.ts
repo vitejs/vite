@@ -7,6 +7,7 @@ import {
   editFile,
   isBuild,
   page,
+  promiseWithResolvers,
   readFile,
   serverLogs,
   viteServer,
@@ -220,50 +221,44 @@ if (isBuild) {
       await expect.poll(() => page.textContent('.hmr')).toBe('hello')
     }
 
-    let release!: () => void
-    const released = new Promise<void>((resolve) => (release = resolve))
-    let entryRequested!: () => void
-    const entryRequestedPromise = new Promise<void>(
-      (resolve) => (entryRequested = resolve),
-    )
+    const release = promiseWithResolvers<void>()
+    const entryRequested = promiseWithResolvers<void>()
     const entryUrl = '**/assets/index.js'
     await page.route(entryUrl, async (route) => {
       // fetched before the edit, so it is the output from before the push
       const response = await route.fetch()
-      entryRequested()
-      await released
+      entryRequested.resolve()
+      await release.promise
       await route.fulfill({ response })
     })
     onTestFinished(async () => {
-      release()
+      release.resolve()
       await page.unroute(entryUrl)
       addFile('hmr.js', original)
       await expect.poll(() => page.textContent('.hmr')).toBe('hello')
     })
 
-    let clientConnected!: () => void
-    const clientConnectedPromise = new Promise<void>(
-      (resolve) => (clientConnected = resolve),
-    )
-    let pushed!: () => void
-    const pushedPromise = new Promise<void>((resolve) => (pushed = resolve))
+    const clientConnected = promiseWithResolvers<void>()
+    const pushed = promiseWithResolvers<void>()
     page.once('websocket', (ws) => {
       ws.on('framesent', ({ payload }) => {
-        if (String(payload).includes('vite:client-connected')) clientConnected()
+        if (String(payload).includes('vite:client-connected')) {
+          clientConnected.resolve()
+        }
       })
       ws.on('framereceived', ({ payload }) => {
-        if (String(payload).includes('"bundled-dev-update"')) pushed()
+        if (String(payload).includes('"bundled-dev-update"')) pushed.resolve()
       })
     })
 
     const reload = page.reload()
-    await entryRequestedPromise
-    await clientConnectedPromise
+    await entryRequested.promise
+    await clientConnected.promise
     editFile('hmr.js', (code) =>
       code.replace("const foo = 'hello'", "const foo = 'hello-pushed'"),
     )
-    await pushedPromise
-    release()
+    await pushed.promise
+    release.resolve()
     await reload
     await expect.poll(() => page.textContent('.hmr')).toBe('hello-pushed')
   })
