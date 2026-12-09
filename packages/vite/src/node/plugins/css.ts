@@ -412,23 +412,19 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           }
 
           // *.css?url
-          if (isBuild) {
+          // in unbundled dev, it's handled by the assets plugin.
+          if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
-            return (
-              `import ${JSON.stringify(id)};` +
-              `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                'hex',
-              )}__"`
-            )
-          }
-          if (
-            this.environment.config.isBundled &&
-            this.environment.config.consumer === 'client'
-          ) {
-            id = injectQuery(removeUrlQuery(id), 'transform-only')
+            if (isBuild) {
+              return (
+                `import ${JSON.stringify(id)};` +
+                `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                  'hex',
+                )}__"`
+              )
+            }
             return `export { default } from ${JSON.stringify(id)}`
           }
-          // Plain dev and non-client bundled dev fall through to the asset plugin.
         }
       },
     },
