@@ -36,10 +36,6 @@ worker.addEventListener('message', (e) => {
   text('.dep-cjs', e.data.depCjs.test)
 })
 
-new Worker(new URL('../css-url-worker.js', import.meta.url), {
-  type: 'module',
-}).addEventListener('message', (e) => text('.css-url', e.data))
-
 const namedWorker = new myWorker({ name: 'namedWorker' })
 namedWorker.postMessage('ping')
 namedWorker.addEventListener('message', (e) => {

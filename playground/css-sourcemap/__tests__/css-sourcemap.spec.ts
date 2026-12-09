@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest'
 import {
   extractSourcemap,
   formatSourcemapForSnapshot,
-  isBuild,
   isBundled,
   isBundledDev,
   isServe,
@@ -11,7 +10,7 @@ import {
   serverLogs,
 } from '~utils'
 
-test.runIf(isBuild)('should not output sourcemap warning (#4939)', () => {
+test.runIf(isBundled)('should not output sourcemap warning (#4939)', () => {
   serverLogs.forEach((log) => {
     expect(log).not.toMatch('Sourcemap is likely to be incorrect')
   })
