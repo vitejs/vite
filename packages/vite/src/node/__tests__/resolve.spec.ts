@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
 import type { EnvironmentOptions, InlineConfig } from '../config'
+import { resolveConfig } from '../config'
+import { createIdResolver } from '../idResolver'
 import { resolveSubpathImports } from '../plugins/resolve'
 import { createServer } from '../server'
 import { createServerModuleRunner } from '../ssr/runtime/serverModuleRunner'
@@ -389,5 +393,166 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(
       normalizePath(join(fixtureDir, 'regex-target/file.js')),
     )
+  })
+})
+
+describe('alias with query and hash postfixes', () => {
+  const fixtureDir = join(import.meta.dirname, 'fixtures/alias-special-pattern')
+
+  function createPostfixFixture() {
+    const dir = mkdtempSync(join(tmpdir(), 'vite-alias-postfix-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    mkdirSync(join(dir, 'css'), { recursive: true })
+    writeFileSync(join(dir, 'css/sub.css'), 'body{color:red}\n')
+    writeFileSync(join(dir, 'css/all.css'), 'body{color:blue}\n')
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<script type="module" src="/entry.js"></script>\n',
+    )
+    writeFileSync(
+      join(dir, 'entry.js'),
+      'import u from "pkg/css/sub?url"; console.log(u);\n',
+    )
+    return dir
+  }
+
+  test('build resolves exact subpath alias with ?url before shorter parent prefix', async () => {
+    const dir = createPostfixFixture()
+    const output = await build({
+      root: dir,
+      logLevel: 'silent',
+      build: {
+        write: false,
+      },
+      resolve: {
+        alias: {
+          'pkg/css/sub': join(dir, 'css/sub.css'),
+          'pkg/css': join(dir, 'css/all.css'),
+        },
+      },
+    })
+    const outputs = Array.isArray(output) ? output : [output]
+    const jsChunk = outputs
+      .flatMap((item) => ('output' in item ? item.output : []))
+      .find((chunk) => chunk.type === 'chunk')
+    expect(jsChunk?.type).toBe('chunk')
+  })
+
+  test('dev, ssr, and idResolver match exact alias with ?query and #hash', async () => {
+    const dir = createPostfixFixture()
+    const alias = {
+      'pkg/css/sub': join(dir, 'css/sub.css'),
+      'pkg/css': join(dir, 'css/all.css'),
+      'pkg/dollar': join(fixtureDir, '$$'),
+    }
+    const server = await createServer({
+      configFile: false,
+      root: dir,
+      logLevel: 'silent',
+      resolve: { alias },
+      optimizeDeps: {
+        noDiscovery: true,
+        include: [],
+      },
+      server: {
+        middlewareMode: true,
+        ws: false,
+      },
+    })
+    onTestFinished(() => server.close())
+
+    const expectedSubUrl = normalizePath(join(dir, 'css/sub.css?url'))
+    const clientResolved =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/css/sub?url',
+        join(dir, 'entry.js'),
+      )
+    const ssrResolved = await server.environments.ssr.pluginContainer.resolveId(
+      'pkg/css/sub?url',
+      join(dir, 'entry.js'),
+    )
+    const hashResolved =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/css/sub#frag',
+        join(dir, 'entry.js'),
+      )
+    const dollarResolved =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/dollar?raw',
+        join(dir, 'entry.js'),
+      )
+    const nonExactSibling =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/css/sub-other?url',
+        join(dir, 'entry.js'),
+      )
+
+    expect(clientResolved?.id).toBe(expectedSubUrl)
+    expect(ssrResolved?.id).toBe(expectedSubUrl)
+    expect(hashResolved?.id).toBe(normalizePath(join(dir, 'css/sub.css#frag')))
+    expect(dollarResolved?.id).toBe(
+      normalizePath(join(fixtureDir, '$$/index.js?raw')),
+    )
+    expect(nonExactSibling?.id).toBe(
+      normalizePath(join(dir, 'css/all.css/sub-other?url')),
+    )
+
+    const resolvedConfig = await resolveConfig(
+      {
+        configFile: false,
+        root: dir,
+        logLevel: 'silent',
+        resolve: { alias },
+      },
+      'serve',
+    )
+    const idResolver = createIdResolver(resolvedConfig)
+    expect(
+      await idResolver(
+        server.environments.client,
+        'pkg/css/sub?inline',
+        join(dir, 'entry.js'),
+        true,
+      ),
+    ).toBe(normalizePath(join(dir, 'css/sub.css?inline')))
+  })
+
+  test('preserves declared entry order for parent prefix and RegExp aliases', async () => {
+    const dir = createPostfixFixture()
+    const server = await createServer({
+      configFile: false,
+      root: dir,
+      logLevel: 'silent',
+      resolve: {
+        alias: [
+          { find: /\?special$/, replacement: '?hit' },
+          { find: 'pkg/parent', replacement: join(dir, 'css/all.css') },
+          { find: 'pkg/parent/sub', replacement: join(dir, 'css/sub.css') },
+        ],
+      },
+      optimizeDeps: {
+        noDiscovery: true,
+        include: [],
+      },
+      server: {
+        middlewareMode: true,
+        ws: false,
+      },
+    })
+    onTestFinished(() => server.close())
+
+    const parentWins =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/parent/sub?url',
+        join(dir, 'entry.js'),
+      )
+    const regexWins =
+      await server.environments.client.pluginContainer.resolveId(
+        'pkg/parent/sub?special',
+        join(dir, 'entry.js'),
+      )
+
+    expect(parentWins?.id).toBe(normalizePath(join(dir, 'css/all.css/sub?url')))
+    expect(regexWins?.id).toBe('pkg/parent/sub?hit')
   })
 })

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { ResolverFunction, ResolverObject } from '#dep-types/alias'
 import type {
   Alias,
   AliasOptions,
@@ -103,7 +104,7 @@ function optimizeAliasReplacementForSSR(
   return false
 }
 
-// In sync with rollup plugin alias logic
+// In sync with rollup plugin alias logic, plus exact-alias ?query / #hash boundaries
 function matches(pattern: string | RegExp, importee: string) {
   if (pattern instanceof RegExp) {
     return pattern.test(importee)
@@ -114,7 +115,118 @@ function matches(pattern: string | RegExp, importee: string) {
   if (importee === pattern) {
     return true
   }
-  return importee.startsWith(withTrailingSlash(pattern))
+  if (importee.startsWith(withTrailingSlash(pattern))) {
+    return true
+  }
+  return matchesAliasPostfix(pattern, importee)
+}
+
+function matchesAliasPostfix(pattern: string, importee: string): boolean {
+  if (
+    pattern.length === 0 ||
+    pattern.endsWith('/') ||
+    !importee.startsWith(pattern)
+  ) {
+    return false
+  }
+  const next = importee[pattern.length]
+  return next === '?' || next === '#'
+}
+
+function resolveCustomResolver(
+  customResolver: Alias['customResolver'],
+): ResolverFunction | null {
+  if (!customResolver) {
+    return null
+  }
+  if (typeof customResolver === 'function') {
+    return customResolver
+  }
+  const hook = (customResolver as ResolverObject).resolveId as
+    | ResolverFunction
+    | { handler?: ResolverFunction }
+    | undefined
+  if (typeof hook === 'function') {
+    return hook
+  }
+  if (hook && typeof hook === 'object' && typeof hook.handler === 'function') {
+    return hook.handler
+  }
+  return null
+}
+
+/**
+ * Matches exact string aliases followed by `?query` or `#hash` before a
+ * later shorter parent-prefix alias can intercept the specifier.
+ */
+export function aliasPostfixPlugin(
+  fallbackEntries: Alias[] = [],
+  useNoResolvedMeta = false,
+): Plugin {
+  return {
+    name: 'vite:alias-postfix',
+    resolveId: {
+      filter: { id: /[?#]/ },
+      async handler(source, importer, resolveOptions) {
+        const entries =
+          this.environment?.config.resolve.alias ?? fallbackEntries
+        let matchedEntry: Alias | undefined
+        for (const entry of entries) {
+          if (entry.find instanceof RegExp) {
+            if (entry.find.test(source)) {
+              return null
+            }
+            continue
+          }
+          if (
+            source === entry.find ||
+            source.startsWith(withTrailingSlash(entry.find))
+          ) {
+            return null
+          }
+          if (matchesAliasPostfix(entry.find, source)) {
+            matchedEntry = entry
+            break
+          }
+        }
+        if (!matchedEntry) {
+          return null
+        }
+
+        const updatedId =
+          matchedEntry.replacement +
+          source.slice((matchedEntry.find as string).length)
+        const entryResolver = resolveCustomResolver(matchedEntry.customResolver)
+        if (entryResolver) {
+          return entryResolver.call(
+            this,
+            updatedId,
+            importer,
+            resolveOptions as Parameters<ResolverFunction>[2],
+          )
+        }
+
+        const resolved = await this.resolve(updatedId, importer, {
+          ...resolveOptions,
+          skipSelf: true,
+        })
+        if (resolved) {
+          return resolved
+        }
+        if (
+          useNoResolvedMeta &&
+          (!this.environment?.config.isBundled ||
+            entries.some((v) => v.customResolver))
+        ) {
+          return {
+            id: updatedId,
+            meta: { 'vite:alias': { noResolved: true } },
+          }
+        }
+        return { id: updatedId }
+      },
+    },
+  }
 }
 
 function getAliasPatterns(
