@@ -31,14 +31,20 @@ test('?url', async () => {
   )
 })
 
-test('?init updates when the wasm file changes', async () => {
+test('?init and import source refresh when the wasm file changes', async () => {
   await expect.poll(() => page.textContent('.hmr-wasm .result')).toMatch('42')
+  await expect
+    .poll(() => page.textContent('.hmr-source-wasm .result'))
+    .toMatch('42')
   if (isBuild) return
 
   // heavy.wasm has the same imports and exports, and passes 24 instead of 42
   const newContent = readFile('heavy.wasm', null)
   editFile('hmr.wasm', null, () => newContent)
   await expect.poll(() => page.textContent('.hmr-wasm .result')).toMatch('24')
+  await expect
+    .poll(() => page.textContent('.hmr-source-wasm .result'))
+    .toMatch('24')
 })
 
 test('should work when wasm in worker', async () => {
