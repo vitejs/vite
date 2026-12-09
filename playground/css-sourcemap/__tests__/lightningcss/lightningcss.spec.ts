@@ -324,10 +324,33 @@ describe.runIf(isServe)('serve', () => {
       headers: { accept: 'text/css' },
     })
     const css = await response.text()
-    expect(css).toMatch(/\.url-imported\s*\{\s*color:\s*red\s*(?:;\s*)?\}/)
+    expect(css).toContain('sourceMappingURL')
     const map = extractSourcemap(css)
-    expect(map.mappings).not.toBe('')
-    expect(map.sources).toStrictEqual(['url-imported.css', 'be-imported.css'])
+    expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+      SourceMap {
+        content: {
+          "mappings": "ACAA;;;;ADEA",
+          "sources": [
+            "url-imported.css",
+            "be-imported.css",
+          ],
+          "sourcesContent": [
+            "@import '@/be-imported.css';
+
+      .url-imported {
+        color: red;
+      }
+      ",
+            ".be-imported {
+        color: red;
+      }
+      ",
+          ],
+          "version": 3,
+        },
+        visualization: "https://evanw.github.io/source-map-visualization/#NjQALmJlLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9CgoudXJsLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9CjIxNAB7Im1hcHBpbmdzIjoiQUNBQTs7OztBREVBIiwic291cmNlcyI6WyJ1cmwtaW1wb3J0ZWQuY3NzIiwiYmUtaW1wb3J0ZWQuY3NzIl0sInNvdXJjZXNDb250ZW50IjpbIkBpbXBvcnQgJ0AvYmUtaW1wb3J0ZWQuY3NzJztcblxuLnVybC1pbXBvcnRlZCB7XG4gIGNvbG9yOiByZWQ7XG59XG4iLCIuYmUtaW1wb3J0ZWQge1xuICBjb2xvcjogcmVkO1xufVxuIl0sInZlcnNpb24iOjN9"
+      }
+    `)
   })
 
   test('should not output missing source file warning', () => {
