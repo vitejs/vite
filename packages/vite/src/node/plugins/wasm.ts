@@ -194,12 +194,7 @@ export const initWasm = ${initWasmCode}
           const isSource = wasmSourceRE.test(id)
           const isInstance = wasmInstanceRE.test(id)
           const cleanedId = isInstance ? cleanUrl(id) : id.split('?')[0]
-          // Rolldown reloads this module on a file change only if the file is
-          // registered here, because the id may have a query such as `?init`.
-          // Plain dev finds the module by `cleanUrl(id)`, so it does not need this.
-          if (this.environment.config.isBundled) {
-            this.addWatchFile(cleanedId)
-          }
+          this.addWatchFile(cleanedId)
 
           // Direct .wasm import (WASM ESM Integration)
           let wasmInfo: WasmInfo | undefined
