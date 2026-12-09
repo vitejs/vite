@@ -18,6 +18,11 @@
   <span class="result"></span>
 </div>
 
+<div class="hmr-wasm">
+  <h3>?init HMR, result should be 42, then 24 after the file is replaced</h3>
+  <span class="result"></span>
+</div>
+
 <div>
   <h3>Importing as URL</h3>
   <span class="url"></span>
@@ -154,6 +159,12 @@
         res instanceof WebAssembly.Instance,
       )
     })
+
+  import hmrInit from './hmr.wasm?init'
+  testWasm(hmrInit, document.querySelector('.hmr-wasm .result'))
+  import.meta.hot?.accept('./hmr.wasm?init', (m) => {
+    testWasm(m.default, document.querySelector('.hmr-wasm .result'))
+  })
 
   import lightUrl from './light.wasm?url'
   text('.url', lightUrl)
