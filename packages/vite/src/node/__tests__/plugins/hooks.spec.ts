@@ -785,27 +785,23 @@ describe('preview startup failure', () => {
   })
 
   test('closes the server when the port cannot be used', async () => {
-    const blocker = net.createServer()
+    await using blocker = net.createServer()
     await new Promise<void>((resolve) =>
       blocker.listen(0, '127.0.0.1', resolve),
     )
     const port = (blocker.address() as net.AddressInfo).port
     const closePreviewServer = vi.fn()
 
-    try {
-      await expect(
-        preview({
-          configFile: false,
-          root: import.meta.dirname,
-          plugins: [{ name: 'test', closePreviewServer }],
-          logLevel: 'error',
-          preview: { port, strictPort: true, host: '127.0.0.1' },
-        }),
-      ).rejects.toThrow(`Port ${port} is already in use`)
-      expect(closePreviewServer).toHaveBeenCalledOnce()
-    } finally {
-      await new Promise<void>((resolve) => blocker.close(() => resolve()))
-    }
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [{ name: 'test', closePreviewServer }],
+        logLevel: 'error',
+        preview: { port, strictPort: true, host: '127.0.0.1' },
+      }),
+    ).rejects.toThrow(`Port ${port} is already in use`)
+    expect(closePreviewServer).toHaveBeenCalledOnce()
   })
 })
 
