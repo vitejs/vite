@@ -8,7 +8,7 @@ describe('normalizeModuleRunnerTransport', () => {
   test('throws SendBeforeConnectError when send is called before initial connect', async () => {
     const send = vi.fn()
     const transport = normalizeModuleRunnerTransport({
-      connect() {},
+      connect: vi.fn(),
       send,
     })
 
@@ -47,8 +47,8 @@ describe('normalizeModuleRunnerTransport', () => {
   test('ignores send after explicit disconnect', async () => {
     const send = vi.fn()
     const transport = normalizeModuleRunnerTransport({
-      connect() {},
-      disconnect() {},
+      connect: vi.fn(),
+      disconnect: vi.fn(),
       send,
     })
 
