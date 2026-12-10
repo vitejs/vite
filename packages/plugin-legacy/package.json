@@ -1,6 +1,6 @@
 {
   "name": "@vitejs/plugin-legacy",
-  "version": "8.2.4",
+  "version": "8.2.5",
   "type": "module",
   "license": "MIT",
   "author": "Evan You",
