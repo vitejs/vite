@@ -188,7 +188,7 @@ function extractImportedBindings(
 export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
   const { root, base } = config
   const clientPublicPath = path.posix.join(base, CLIENT_PUBLIC_PATH)
-  const { hmrPartialAccept: enablePartialAccept, skipImportDeferStrippping } =
+  const { hmrPartialAccept: enablePartialAccept, skipImportDeferStripping } =
     config.experimental
   const matchAlias = getAliasPatternMatcher(config.resolve.alias)
 
@@ -578,7 +578,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
             importSpecifier.type === 'static' &&
             importSpecifier.phase === 'defer'
           const preserveImportDefer =
-            isDeferredImport && skipImportDeferStrippping
+            isDeferredImport && skipImportDeferStripping
 
           if (isDeferredImport && !preserveImportDefer) {
             const prefix = source.slice(expStart, start - 1)

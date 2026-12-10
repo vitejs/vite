@@ -631,7 +631,7 @@ export interface ExperimentalOptions {
    * @experimental
    * @default false
    */
-  skipImportDeferStrippping?: boolean
+  skipImportDeferStripping?: boolean
   /**
    * Enable full bundle mode during `serve`.
    *
@@ -934,7 +934,7 @@ const configDefaults = Object.freeze({
     importGlobRestoreExtension: false,
     renderBuiltUrl: undefined,
     hmrPartialAccept: false,
-    skipImportDeferStrippping: false,
+    skipImportDeferStripping: false,
     bundledDev: false,
   },
   future: {
