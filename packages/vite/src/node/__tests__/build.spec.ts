@@ -140,6 +140,59 @@ describe('build', () => {
     expect(chunk?.code).toContain(`console.log("bar")`)
   })
 
+  test('injects ssr deprecation getter on resolveId, load, and transform options', async () => {
+    const warnings: string[] = []
+    const ssrValues: boolean[] = []
+    await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'warn',
+      customLogger: {
+        ...createLogger('warn'),
+        warn(msg) {
+          warnings.push(msg)
+        },
+        warnOnce(msg) {
+          warnings.push(msg)
+        },
+      },
+      future: {
+        removePluginHookSsrArgument: 'warn',
+      },
+      build: {
+        write: false,
+        ssr: 'entry.js',
+      },
+      plugins: [
+        {
+          name: 'test-ssr-deprecation',
+          resolveId(id, _importer, options) {
+            if (id.endsWith('entry.js')) {
+              ssrValues.push(!!options.ssr)
+              return '\0entry.js'
+            }
+          },
+          load(id, options) {
+            if (id === '\0entry.js') {
+              ssrValues.push(!!options.ssr)
+              return `export const x = 1`
+            }
+          },
+          transform(_code, id, options) {
+            if (id === '\0entry.js') {
+              ssrValues.push(!!options.ssr)
+              expect(options.magicString).toBeTypeOf('object')
+              expect(Object.keys(options)).toContain('ssr')
+            }
+          },
+        },
+      ],
+    })
+    expect(ssrValues).toStrictEqual([true, true, true])
+    expect(
+      warnings.some((w) => w.includes('Used in plugin "test-ssr-deprecation"')),
+    ).toBe(true)
+  })
+
   test('file hash should change when renderBuiltUrl changes', async () => {
     const createRenderBuiltUrl = (base: string) => (filename: string) =>
       `${base}/${filename}`

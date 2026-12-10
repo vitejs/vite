@@ -1405,12 +1405,17 @@ function wrapEnvironmentResolveId(
   if (!hook) return
 
   const fn = getHookHandler(hook)
+  const ssr = environment.config.consumer === 'server'
+  const warnDeprecation = isFutureDeprecationEnabled(
+    environment.getTopLevelConfig(),
+    'removePluginHookSsrArgument',
+  )
   const handler: Plugin['resolveId'] = function (id, importer, options) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       id,
       importer,
-      injectSsrFlag(options, environment, pluginName),
+      injectSsrFlag(options, ssr, warnDeprecation, environment, pluginName),
     )
   }
 
@@ -1429,11 +1434,16 @@ function wrapEnvironmentLoad(
   if (!hook) return
 
   const fn = getHookHandler(hook)
+  const ssr = environment.config.consumer === 'server'
+  const warnDeprecation = isFutureDeprecationEnabled(
+    environment.getTopLevelConfig(),
+    'removePluginHookSsrArgument',
+  )
   const handler: Plugin['load'] = function (id, ...args) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       id,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlag(args[0], ssr, warnDeprecation, environment, pluginName),
     )
   }
 
@@ -1452,12 +1462,23 @@ function wrapEnvironmentTransform(
   if (!hook) return
 
   const fn = getHookHandler(hook)
+  const ssr = environment.config.consumer === 'server'
+  const warnDeprecation = isFutureDeprecationEnabled(
+    environment.getTopLevelConfig(),
+    'removePluginHookSsrArgument',
+  )
   const handler: Plugin['transform'] = function (code, importer, ...args) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       code,
       importer,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlagToTransformMeta(
+        args[0],
+        ssr,
+        warnDeprecation,
+        environment,
+        pluginName,
+      ),
     )
   }
 
@@ -1539,65 +1560,64 @@ function injectEnvironmentInContext<Context extends MinimalPluginContext>(
   return context
 }
 
-function injectSsrFlag<T extends Record<string, any>>(
+function defineDeprecatedSsrProperty(
+  target: object,
+  initialSsr: boolean,
+  environment: Environment,
+  pluginName: string,
+): void {
+  let ssr = initialSsr
+  Object.defineProperty(target, 'ssr', {
+    get() {
+      warnFutureDeprecation(
+        environment.getTopLevelConfig(),
+        'removePluginHookSsrArgument',
+        `Used in plugin "${pluginName}".`,
+      )
+      return ssr
+    },
+    set(v: boolean) {
+      ssr = v
+    },
+    enumerable: true,
+    configurable: true,
+  })
+}
+
+function injectSsrFlag<T extends object>(
   options: T | undefined,
+  ssr: boolean,
+  warnDeprecation: boolean,
   environment: Environment,
   pluginName: string,
 ): T & { ssr?: boolean } {
-  let ssr = environment.config.consumer === 'server'
-  // spreading the options would drop non-enumerable properties (e.g. the lazy
-  // `magicString` and `ast` getters rolldown attaches to the transform meta),
-  // so copy the property descriptors instead. Plain data properties are
-  // assigned directly because `Object.getOwnPropertyDescriptors` +
-  // `Object.defineProperties` is several times slower on this hot path.
-  const newOptions = {} as T & { ssr?: boolean }
-  let hasSsr = false
-  if (options) {
-    for (const key of Reflect.ownKeys(options)) {
-      if (key === 'ssr') {
-        newOptions.ssr = ssr
-        hasSsr = true
-        continue
-      }
-      const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
-      if (
-        descriptor.writable &&
-        descriptor.enumerable &&
-        descriptor.configurable &&
-        key !== '__proto__'
-      ) {
-        ;(newOptions as any)[key] = descriptor.value
-      } else {
-        Object.defineProperty(newOptions, key, descriptor)
-      }
-    }
+  const newOptions = { ...options, ssr } as T & { ssr?: boolean }
+  if (warnDeprecation) {
+    defineDeprecatedSsrProperty(newOptions, ssr, environment, pluginName)
   }
-  if (!hasSsr) {
-    newOptions.ssr = ssr
-  }
-
-  if (
-    isFutureDeprecationEnabled(
-      environment?.getTopLevelConfig(),
-      'removePluginHookSsrArgument',
-    )
-  ) {
-    Object.defineProperty(newOptions, 'ssr', {
-      get() {
-        warnFutureDeprecation(
-          environment?.getTopLevelConfig(),
-          'removePluginHookSsrArgument',
-          `Used in plugin "${pluginName}".`,
-        )
-        return ssr
-      },
-      set(v) {
-        ssr = v
-      },
-    })
-  }
-
   return newOptions
+}
+
+function injectSsrFlagToTransformMeta<T extends object>(
+  options: T | undefined,
+  ssr: boolean,
+  warnDeprecation: boolean,
+  environment: Environment,
+  pluginName: string,
+): T & { ssr?: boolean } {
+  // Rolldown creates a fresh meta object per transform call with non-enumerable
+  // lazy getters (`magicString`, `ast`). Attach `ssr` directly when possible to
+  // avoid copying property descriptors on this hot path.
+  const target =
+    options && Object.isExtensible(options) && !Object.hasOwn(options, 'ssr')
+      ? (options as T & { ssr?: boolean })
+      : ({ ...options } as T & { ssr?: boolean })
+  if (warnDeprecation) {
+    defineDeprecatedSsrProperty(target, ssr, environment, pluginName)
+  } else {
+    target.ssr = ssr
+  }
+  return target
 }
 
 /*
