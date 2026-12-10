@@ -223,13 +223,20 @@ export function tests() {
     expect(await imported.getAttribute('class')).toMatch(
       /.composes-path-resolving-module__path-resolving-css___[\w-]{5}/,
     )
-
-    // @todo HMR is not working on this situation.
-    // editFile('composed.module.css', (code) =>
-    //   code.replace('color: turquoise', 'color: red')
-    // )
-    // await expect.poll(() => getColor(imported)).toBe('red')
   })
+
+  test.runIf(isServe)(
+    'css modules HMR for a composed dependency (#16074)',
+    async () => {
+      const imported = await page.$('.path-resolved-modules-css')
+      expect(await getColor(imported)).toBe('turquoise')
+
+      editFile('composed.module.css', (code) =>
+        code.replace('color: turquoise', 'color: red'),
+      )
+      await expect.poll(() => getColor(imported)).toBe('red')
+    },
+  )
 
   sassModuleTests()
 
@@ -388,12 +395,14 @@ export function tests() {
   test('URL separation', async () => {
     const urlSeparated = await page.$('.url-separated')
     const baseUrl = 'url(images/dog.webp)'
-    const cases = new Array(5)
+    const cases = Array.from({ length: 5 })
       .fill('')
       .flatMap((_, i) =>
         [',', ' ,', ', ', ' , '].map(
           (sep) =>
-            `background-image:${new Array(i + 1).fill(baseUrl).join(sep)};`,
+            `background-image:${Array.from({ length: i + 1 })
+              .fill(baseUrl)
+              .join(sep)};`,
         ),
       )
 
@@ -438,16 +447,19 @@ export function tests() {
     expect(cssFile).not.toMatch('#ffff00b3')
   })
 
-  test(
-    '?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so PostCSS does not run on it',
-      { vite: [22863] },
-    ),
-    async () => {
-      expect(await getColor('.url-imported-css')).toBe('yellow')
-    },
-  )
+  test('?url', async () => {
+    expect(await getColor('.url-imported-css')).toBe('yellow')
+  })
+
+  test('?url applies imported rules', async () => {
+    expect(await getColor('.url-import-dependency')).toBe('green')
+  })
+
+  test('?url rewrites asset URLs', async () => {
+    expect(await getBg('.url-imported-css')).toMatch(
+      isBundled ? /\/assets\/ok-[\w-]+\.png/ : `${viteTestUrl}/ok.png`,
+    )
+  })
 
   test('?raw', async () => {
     const rawImportCss = await page.$('.raw-imported-css')
@@ -501,6 +513,23 @@ export function tests() {
 
   test('resolve imports field in CSS', async () => {
     expect(await getColor('.imports-field')).toBe('red')
+  })
+
+  test('resolve imports field in CSS URLs', async () => {
+    for (const selector of [
+      '.imports-field-url',
+      '.imports-field-pattern-url',
+    ]) {
+      expect(await getBg(selector)).toMatch(
+        isBundled ? /\/assets\/ok-[\w-]+\.png/ : '/ok.png?no-inline',
+      )
+    }
+    expect(
+      await page.$eval(
+        '.imports-field-fragment',
+        (el) => getComputedStyle(el).filter,
+      ),
+    ).toContain('#filter')
   })
 
   test.runIf(isBuild)(
@@ -572,7 +601,7 @@ export function tests() {
         undefined,
         'assets/dir/dir2',
       ),
-    ).not.toBeUndefined()
+    ).toBeDefined()
   })
 
   test.runIf(isBuild)('CSS modules should be treeshaken if not used', () => {
@@ -596,7 +625,7 @@ export function tests() {
     'empty CSS files should generate .css assets, not .js assets',
     () => {
       // Check that empty CSS entry point generates a .css file, not a .js file
-      expect(findAssetFile(/empty-[-\w]{8}\.css$/)).not.toBeUndefined()
+      expect(findAssetFile(/empty-[-\w]{8}\.css$/)).toBeDefined()
       expect(findAssetFile(/empty-[-\w]{8}\.js$/)).toBeUndefined()
     },
   )

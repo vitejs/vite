@@ -4,7 +4,6 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { promisify } from 'node:util'
 import { ignoreInput, ignoreOutput } from '@voidzero-dev/vite-task-client'
-import { init, parse } from 'es-module-lexer'
 import colors from 'picocolors'
 import {
   type RolldownOptions,
@@ -14,13 +13,14 @@ import {
 } from 'rolldown'
 import { isDynamicPattern } from 'tinyglobby'
 import type { DepsOptimizerEsbuildOptions } from '#types/internal/esbuildOptions'
-import { isWindows } from '../../shared/utils'
+import { isWindows, withTrailingSlash } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
   METADATA_FILENAME,
 } from '../constants'
 import type { Environment } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { transformWithOxc } from '../plugins/oxc'
 import { fileToModuleUrl } from '../server/moduleUrl'
 import {
@@ -105,15 +105,6 @@ export interface DepOptimizationConfig {
    */
   esbuildOptions?: DepsOptimizerEsbuildOptions
   /**
-   * @deprecated Use `rolldownOptions` instead.
-   */
-  rollupOptions?: Omit<RolldownOptions, 'input' | 'logLevel' | 'output'> & {
-    output?: Omit<
-      RolldownOutputOptions,
-      'format' | 'sourcemap' | 'dir' | 'banner'
-    >
-  }
-  /**
    * Options to pass to rolldown during the dep scanning and optimization
    *
    * Certain options are omitted since changing them would not be compatible
@@ -128,8 +119,9 @@ export interface DepOptimizationConfig {
     >
   }
   /**
-   * List of file extensions that can be optimized. A corresponding esbuild
-   * plugin must exist to handle the specific extension.
+   * List of file extensions that can be optimized. A corresponding Rolldown
+   * plugin must exist in `rolldownOptions.plugins` to handle the specific
+   * extension.
    *
    * By default, Vite can optimize `.mjs`, `.js`, `.ts`, and `.mts` files. This option
    * allows specifying additional extensions.
@@ -843,6 +835,7 @@ async function prepareRolldownOptimizerRun(
   async function build() {
     const bundle = await rolldown({
       ...rolldownOptions,
+      tsconfig: environment.config.tsconfig ?? rolldownOptions.tsconfig,
       input: flatIdDeps,
       logLevel: 'silent',
       plugins,
@@ -855,6 +848,9 @@ async function prepareRolldownOptimizerRun(
       resolve: {
         extensions: ['.tsx', '.ts', '.jsx', '.js', '.css', '.json'],
         ...rolldownOptions.resolve,
+        ...(environment.config.tsconfig
+          ? { tsconfigFilename: undefined }
+          : undefined),
       },
       // TODO: remove this and enable rolldown's CSS support later
       moduleTypes: {
@@ -988,7 +984,7 @@ function getDepsCacheDirPrefix(environment: Environment): string {
 export function createIsOptimizedDepFile(
   environment: Environment,
 ): (id: string) => boolean {
-  const depsCacheDirPrefix = getDepsCacheDirPrefix(environment)
+  const depsCacheDirPrefix = withTrailingSlash(getDepsCacheDir(environment))
   return (id) => id.startsWith(depsCacheDirPrefix)
 }
 
@@ -996,8 +992,10 @@ export function createIsOptimizedDepUrl(
   environment: Environment,
 ): (url: string) => boolean {
   const { root } = environment.config
-  const depsCacheDir = getDepsCacheDirPrefix(environment)
-  const depsCacheDirPrefix = fileToModuleUrl(depsCacheDir, root)
+  const depsCacheDir = getDepsCacheDir(environment)
+  const depsCacheDirPrefix = withTrailingSlash(
+    fileToModuleUrl(depsCacheDir, root),
+  )
   return function isOptimizedDepUrl(url: string): boolean {
     return url.startsWith(depsCacheDirPrefix)
   }
@@ -1106,7 +1104,7 @@ export async function extractExportsData(
   environment: Environment,
   filePath: string,
 ): Promise<ExportsData> {
-  await init
+  await initEsModuleLexer()
 
   const { optimizeDeps } = environment.config
 
@@ -1142,22 +1140,26 @@ export async function extractExportsData(
         format: 'esm',
         sourcemap: false,
       })
-      const [, exports, , hasModuleSyntax] = parse(result.output[0].code)
+      const [, exports, , hasModuleSyntax] = parseWithEsModuleLexer(
+        result.output[0].code,
+      )
       return {
         hasModuleSyntax,
-        exports: exports.map((e) => e.n),
+        exports: exports.flatMap((e) =>
+          e.type === 'reexport-all' || e.typeOnly ? [] : [e.name],
+        ),
       }
     } finally {
       await build.close()
     }
   }
 
-  let parseResult: ReturnType<typeof parse>
+  let parseResult: ReturnType<typeof parseWithEsModuleLexer>
   let usedJsxLoader = false
 
   const entryContent = fs.readFileSync(filePath, 'utf-8')
   try {
-    parseResult = parse(entryContent)
+    parseResult = parseWithEsModuleLexer(entryContent)
   } catch {
     const lang = rolldownOptions.moduleTypes?.[path.extname(filePath)] || 'jsx'
     debug?.(
@@ -1173,14 +1175,16 @@ export async function extractExportsData(
       undefined,
       environment.config,
     )
-    parseResult = parse(transformed.code)
+    parseResult = parseWithEsModuleLexer(transformed.code)
     usedJsxLoader = true
   }
 
   const [, exports, , hasModuleSyntax] = parseResult
   const exportsData: ExportsData = {
     hasModuleSyntax,
-    exports: exports.map((e) => e.n),
+    exports: exports.flatMap((e) =>
+      e.type === 'reexport-all' || e.typeOnly ? [] : [e.name],
+    ),
     jsxLoader: usedJsxLoader,
   }
   return exportsData
@@ -1316,6 +1320,7 @@ function getConfigHash(environment: Environment): string {
         ? process.env.NODE_ENV || config.mode
         : null,
       root: config.root,
+      tsconfig: config.tsconfig,
       resolve: config.resolve,
       assetsInclude: config.assetsInclude,
       plugins: config.plugins.map((p) => p.name),
@@ -1369,7 +1374,16 @@ export function getLockfileHash(root: string): string {
       )
       const stat = tryStatSync(fullPath)
       if (stat?.isDirectory()) {
-        content += stat.mtimeMs.toString()
+        // the patches directory's mtime only changes when entries are added
+        // or removed, so use each patch file's mtime to also detect in-place
+        // edits and overwrites of existing patch files
+        for (const name of fs.readdirSync(fullPath)) {
+          if (!name.endsWith('.patch')) continue
+          const fileStat = tryStatSync(path.join(fullPath, name))
+          if (fileStat?.isFile()) {
+            content += name + fileStat.mtimeMs.toString()
+          }
+        }
       }
     }
   }

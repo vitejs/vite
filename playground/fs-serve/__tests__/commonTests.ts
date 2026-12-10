@@ -19,13 +19,14 @@ import {
   isBundledDev,
   isServe,
   page,
+  playgroundTempDir,
   viteServer,
   viteTestUrl,
 } from '~utils'
 import { getWindows83ShortNameForDotEnv as getWindows83ShortNameForDotEnv } from '../root/windows83Filename'
 import testJSON from '../safe.json'
 
-export function tests() {
+export function tests(fsStrict: true | 'extended' = true) {
   // `viteTestUrl` is set lazily, so this must be a function.
   // `viteTestUrl` keeps its trailing slash when the playground sets a base, so
   // plain concatenation would produce `//`-prefixed paths, which the server
@@ -125,6 +126,13 @@ export function tests() {
         content: safeJsonContent,
         status: '200',
         disableVariants: [''],
+      },
+
+      {
+        name: 'unsafe WASM import',
+        testId: 'unsafe-wasm-import',
+        content: /403 Restricted/,
+        status: '403',
       },
 
       {
@@ -228,6 +236,28 @@ export function tests() {
         content: /403 Restricted/,
         status: '403',
         disableVariants: [''],
+      },
+      // Legacy strict mode serves the worker wrappers. Extended strict mode
+      // denies the requests before serving a wrapper.
+      {
+        name: 'unsafe fetch with worker import query',
+        testId: 'unsafe-worker-import',
+        content: fsStrict === 'extended' ? /403 Restricted/ : /WorkerWrapper/,
+        status: fsStrict === 'extended' ? '403' : '200',
+      },
+      {
+        name: 'unsafe fetch with sharedworker import query',
+        testId: 'unsafe-sharedworker-import',
+        content: fsStrict === 'extended' ? /403 Restricted/ : /WorkerWrapper/,
+        status: fsStrict === 'extended' ? '403' : '200',
+      },
+      // The page fetches the same file after both worker wrapper requests to
+      // check that the file is still restricted.
+      {
+        name: 'unsafe fetch after a worker import query',
+        testId: 'unsafe-after-worker-import',
+        content: /403 Restricted/,
+        status: '403',
       },
       // It is 404 in `fs-serve/base` test, 403 in `fs-serve` test
       {
@@ -591,10 +621,7 @@ export function tests() {
   })
 
   describe.runIf(isServe)('fetchModule via WebSocket', () => {
-    const root = path.resolve(
-      import.meta.dirname.replace('playground', 'playground-temp'),
-      '..',
-    )
+    const root = path.resolve(playgroundTempDir, 'fs-serve')
 
     const fetchModuleViaWebSocket = async (filePath: string) => {
       const resolvedPath = path.resolve(root, filePath)
@@ -646,13 +673,13 @@ export function tests() {
     test('should not read files inside allowed directories as fetchModule is disabled', async () => {
       const result = await fetchModuleViaWebSocket('root/src/safe.txt?raw')
       expect(result.result).toBeUndefined()
-      expect(result.error).toBeTruthy()
+      expect(result.error).toBeDefined()
     })
 
     test('should not read files outside allowed directories', async () => {
       const result = await fetchModuleViaWebSocket('root/unsafe.txt?raw')
       expect(result.result).toBeUndefined()
-      expect(result.error).toBeTruthy()
+      expect(result.error).toBeDefined()
     })
   })
 

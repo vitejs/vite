@@ -5,68 +5,74 @@ import { createServer } from '../server'
 import { bindCLIShortcuts } from '../shortcuts'
 
 describe('bindCLIShortcuts', () => {
-  test.each([
+  for (const [serverName, startServer] of [
     ['dev server', () => createServer()],
     ['preview server', () => preview()],
-  ])('binding custom shortcuts with the %s', async (_, startServer) => {
-    const server = await startServer()
+  ] as const) {
+    test(`binding custom shortcuts with the ${serverName}`, async () => {
+      const server = await startServer()
 
-    try {
-      const xAction = vi.fn()
-      const yAction = vi.fn()
+      try {
+        const xAction = vi.fn()
+        const yAction = vi.fn()
 
-      bindCLIShortcuts(
-        server,
-        {
-          customShortcuts: [
-            { key: 'x', description: 'test x', action: xAction },
-            { key: 'y', description: 'test y', action: yAction },
-          ],
-        },
-        true,
-      )
+        bindCLIShortcuts(
+          server,
+          {
+            customShortcuts: [
+              { key: 'x', description: 'test x', action: xAction },
+              { key: 'y', description: 'test y', action: yAction },
+            ],
+          },
+          true,
+        )
 
-      expect.assert(
-        server._shortcutsState?.rl,
-        'The readline interface should be defined after binding shortcuts.',
-      )
-      expect(xAction).not.toHaveBeenCalled()
+        expect.assert(
+          server._shortcutsState?.rl,
+          'The readline interface should be defined after binding shortcuts.',
+        )
+        expect(xAction).not.toHaveBeenCalled()
 
-      server._shortcutsState.rl.emit('line', 'x')
-      await vi.waitFor(() => expect(xAction).toHaveBeenCalledOnce())
+        server._shortcutsState.rl.emit('line', 'x')
+        await vi.waitFor(() => expect(xAction).toHaveBeenCalledOnce())
 
-      const xUpdatedAction = vi.fn()
-      const zAction = vi.fn()
+        const xUpdatedAction = vi.fn()
+        const zAction = vi.fn()
 
-      bindCLIShortcuts(
-        server,
-        {
-          customShortcuts: [
-            { key: 'x', description: 'test x updated', action: xUpdatedAction },
-            { key: 'z', description: 'test z', action: zAction },
-          ],
-        },
-        true,
-      )
+        bindCLIShortcuts(
+          server,
+          {
+            customShortcuts: [
+              {
+                key: 'x',
+                description: 'test x updated',
+                action: xUpdatedAction,
+              },
+              { key: 'z', description: 'test z', action: zAction },
+            ],
+          },
+          true,
+        )
 
-      expect(xUpdatedAction).not.toHaveBeenCalled()
-      server._shortcutsState.rl.emit('line', 'x')
-      await vi.waitFor(() => expect(xUpdatedAction).toHaveBeenCalledOnce())
+        expect(xUpdatedAction).not.toHaveBeenCalled()
+        server._shortcutsState.rl.emit('line', 'x')
+        await vi.waitFor(() => expect(xUpdatedAction).toHaveBeenCalledOnce())
 
-      // Ensure original xAction is not called again
-      expect(xAction).toHaveBeenCalledOnce()
+        // Ensure original xAction is not called again
+        expect(xAction).toHaveBeenCalledOnce()
 
-      expect(yAction).not.toHaveBeenCalled()
-      server._shortcutsState.rl.emit('line', 'y')
-      await vi.waitFor(() => expect(yAction).toHaveBeenCalledOnce())
+        expect(yAction).not.toHaveBeenCalled()
+        server._shortcutsState.rl.emit('line', 'y')
+        await vi.waitFor(() => expect(yAction).toHaveBeenCalledOnce())
 
-      expect(zAction).not.toHaveBeenCalled()
-      server._shortcutsState.rl.emit('line', 'z')
-      await vi.waitFor(() => expect(zAction).toHaveBeenCalledOnce())
-    } finally {
-      await server.close()
-    }
-  })
+        expect(zAction).not.toHaveBeenCalled()
+        server._shortcutsState.rl.emit('line', 'z')
+        await vi.waitFor(() => expect(zAction).toHaveBeenCalledOnce())
+      } finally {
+        await server.close()
+      }
+    })
+  }
 
   test('rebinds shortcuts after server restart', async () => {
     const manualShortcutAction = vi.fn()
@@ -139,7 +145,7 @@ describe('bindCLIShortcuts', () => {
       // Check the order of shortcuts before restart
       expect(
         server._shortcutsState?.options.customShortcuts?.map((s) => s.key),
-      ).toEqual(['x', 'y'])
+      ).toStrictEqual(['x', 'y'])
 
       // Restart the server
       await server.restart()
@@ -147,7 +153,7 @@ describe('bindCLIShortcuts', () => {
       // Shortcut orders should be preserved after restart
       expect(
         server._shortcutsState?.options.customShortcuts?.map((s) => s.key),
-      ).toEqual(['x', 'y'])
+      ).toStrictEqual(['x', 'y'])
 
       expect.assert(
         server._shortcutsState?.rl === readline,
