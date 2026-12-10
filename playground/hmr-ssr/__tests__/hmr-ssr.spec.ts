@@ -324,9 +324,8 @@ describe.skipIf(isBuild)('hmr works correctly', () => {
 })
 
 describe('self accept with different entry point formats', () => {
-  test.each(['./unresolved.ts', './unresolved', '/unresolved'])(
-    'accepts if entry point is relative to root %s',
-    async (entrypoint) => {
+  for (const entrypoint of ['./unresolved.ts', './unresolved', '/unresolved']) {
+    test(`accepts if entry point is relative to root ${entrypoint}`, async () => {
       await setupModuleRunner(entrypoint, {}, '/unresolved.ts')
 
       const originalUnresolvedFile = readFile('unresolved.ts')
@@ -365,8 +364,8 @@ describe('self accept with different entry point formats', () => {
         true,
       )
       await expect.poll(() => el()).toMatch('3')
-    },
-  )
+    })
+  }
 })
 
 describe('acceptExports', () => {

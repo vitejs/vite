@@ -267,9 +267,9 @@ export async function parseImportGlob(
   const tasks = matches.map(async (match, index) => {
     const start = match.index!
 
-    const err = (msg: string) => {
+    const err = (msg: string, pos: number = start) => {
       const e = new Error(`Invalid glob import syntax: ${msg}`)
-      ;(e as any).pos = start
+      ;(e as any).pos = pos
       return e
     }
 
@@ -293,7 +293,10 @@ export async function parseImportGlob(
       throw err(`Expect CallExpression, got ${ast.type}`)
     }
     if (ast.arguments.length < 1 || ast.arguments.length > 2)
-      throw err(`Expected 1-2 arguments, but got ${ast.arguments.length}`)
+      throw err(
+        `Expected 1-2 arguments, but got ${ast.arguments.length}`,
+        ast.arguments.length > 2 ? start + ast.arguments[2].start : start,
+      )
 
     const arg1 = ast.arguments[0]
     const arg2 = ast.arguments[1]
@@ -308,17 +311,19 @@ export async function parseImportGlob(
         if (typeof element.value !== 'string')
           throw err(
             `Expected glob to be a string, but got "${typeof element.value}"`,
+            start + element.start,
           )
         globs.push(element.value)
       } else if (element.type === 'TemplateLiteral') {
         if (element.expressions.length !== 0) {
           throw err(
             `Expected glob to be a string, but got dynamic template literal`,
+            start + element.start,
           )
         }
         globs.push(element.quasis[0].value.raw)
       } else {
-        throw err('Could only use literals')
+        throw err('Could only use literals', start + element.start)
       }
     }
 
@@ -336,6 +341,7 @@ export async function parseImportGlob(
       if (arg2.type !== 'ObjectExpression')
         throw err(
           `Expected the second argument to be an object literal, but got "${arg2.type}"`,
+          start + arg2.start,
         )
 
       options = parseGlobOptions(
@@ -720,6 +726,6 @@ export function getCommonBase(globsResolved: string[]): null | string {
 }
 
 export function isVirtualModule(id: string): boolean {
-  // https://vite.dev/guide/api-plugin.html#virtual-modules-convention
+  // https://rolldown.rs/apis/plugin-api#virtual-modules
   return id.startsWith('virtual:') || id[0] === '\0' || !id.includes('/')
 }

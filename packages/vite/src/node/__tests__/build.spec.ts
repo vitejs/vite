@@ -94,6 +94,52 @@ describe('build', () => {
     assertOutputHashContentChange(result[0], result[1])
   })
 
+  test('transform hook meta keeps rolldown magicString and ast', async () => {
+    const metaTypes: Array<
+      [string | undefined, string | undefined, boolean | undefined]
+    > = []
+    const result = (await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+      },
+      plugins: [
+        {
+          name: 'test',
+          resolveId(id) {
+            if (id === 'entry.js') {
+              return '\0' + id
+            }
+          },
+          load(id) {
+            if (id === '\0entry.js') {
+              return `console.log('foo')`
+            }
+          },
+          transform(_code, id, options) {
+            if (id === '\0entry.js') {
+              metaTypes.push([
+                typeof options.magicString,
+                typeof options.ast,
+                options.ssr,
+              ])
+              const magicString = options.magicString!
+              magicString.replaceAll(`'foo'`, `'bar'`)
+              return { code: magicString }
+            }
+          },
+        },
+      ],
+    })) as RolldownOutput
+    expect(metaTypes).toStrictEqual([['object', 'object', false]])
+    const [chunk] = result.output.filter(
+      (chunk): chunk is OutputChunk => chunk.type === 'chunk',
+    )
+    expect(chunk?.code).toContain(`console.log("bar")`)
+  })
+
   test('file hash should change when renderBuiltUrl changes', async () => {
     const createRenderBuiltUrl = (base: string) => (filename: string) =>
       `${base}/${filename}`
@@ -342,6 +388,67 @@ describe('build', () => {
     )
   })
 
+  for (const modulePreload of [true, false]) {
+    test(`file hash should change when a chunk behind a mapped chunk changes (modulePreload: ${modulePreload})`, async () => {
+      const buildProject = async (lazy: string, color: string) => {
+        const modules: Record<string, string> = {
+          'entry.js': `window.loadLazy = () => import('lazy.js')`,
+          'lazy.js': `
+            import { dep } from 'dep.js'
+            export const lazy = dep + '${lazy}'`,
+          'dep.js': `
+            import 'dep.css'
+            export const dep = 'dep'.repeat(64)`,
+          'dep.css': `.dep { color: ${color} }`,
+        }
+        return (await build({
+          root: resolve(dirname, 'packages/build-project'),
+          logLevel: 'silent',
+          input: 'entry.js',
+          build: {
+            chunkImportMap: true,
+            modulePreload,
+            minify: false,
+            write: false,
+            rolldownOptions: {
+              experimental: { chunkImportMap: { include: '_lazy' } },
+              output: {
+                codeSplitting: { groups: [{ name: 'dep', test: /dep\./ }] },
+              },
+            },
+          },
+          plugins: [
+            {
+              name: 'partial-chunk-import-map',
+              resolveId(id) {
+                if (id in modules) return `\0${id}`
+              },
+              load(id) {
+                return modules[id.slice(1)]
+              },
+            },
+          ],
+        })) as RolldownOutput
+      }
+
+      const [base, lazyChanged, depChanged] = await Promise.all([
+        buildProject('a', 'red'),
+        buildProject('b', 'red'),
+        buildProject('a', 'blue'),
+      ])
+      expect(getOutputHashChanges(base, lazyChanged).changed).toStrictEqual([
+        '_lazy',
+      ])
+      assertOutputHashContentChange(base, lazyChanged)
+      expect(getOutputHashChanges(base, depChanged).changed).toStrictEqual([
+        '_entry',
+        '_lazy',
+        'dep',
+        'dep.css',
+      ])
+    })
+  }
+
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
       (filename) => injectQuery(filename, 'dpl=id'),
@@ -523,6 +630,73 @@ describe('build', () => {
     }
   })
 
+  describe('shared CSS and inline common chunks', () => {
+    async function buildProject(emitAssets: boolean) {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-chunk-size-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'a.js': "import './shared.css'; import './a.css'; console.log('a')",
+        'b.js': "import './shared.css'; import './b.css'; console.log('b')",
+        'a.css': '.local-a { color: red; }\n',
+        'b.css': '.local-b { color: blue; }\n',
+        // 133 UTF-16 code units and 333 UTF-8 bytes straddle the limit.
+        'shared.css': `.shared::before { content: "${'界'.repeat(100)}"; }\n`,
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      return (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          emitAssets,
+          minify: false,
+          write: false,
+          rolldownOptions: {
+            input: { a: join(root, 'a.js'), b: join(root, 'b.js') },
+            output: {
+              codeSplitting: {
+                experimentalInlineCommonChunks: { maxSize: 256 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+    }
+
+    test('keeps a large shared stylesheet in a single asset', async () => {
+      const { output } = await buildProject(true)
+      const sharedAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' &&
+          item.fileName.endsWith('.css') &&
+          String(item.source).includes('.shared::before'),
+      )
+      expect(sharedAssets).toHaveLength(1)
+      expect(sharedAssets[0].source).not.toContain('.local-')
+    })
+
+    test('keeps the shared stylesheet module out of entry chunks when emitAssets is false', async () => {
+      const { output } = await buildProject(false)
+      expect(
+        output.filter(
+          (item) =>
+            item.type === 'chunk' &&
+            item.isEntry &&
+            item.moduleIds.some((id) => basename(id) === 'shared.css'),
+        ),
+      ).toHaveLength(0)
+    })
+  })
+
   test('file hash should change when pure css chunk changes', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
@@ -584,6 +758,46 @@ describe('build', () => {
       }
     `)
     assertOutputHashContentChange(result[0], result[1])
+  })
+
+  test('cssCodeSplit: false emits the CSS of an inlined common chunk once', async () => {
+    const root = resolve(
+      dirname,
+      'fixtures/css-single-bundle-inline-common-chunks',
+    )
+    const result = (await build({
+      root,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        cssCodeSplit: false,
+        cssMinify: false,
+        rolldownOptions: {
+          input: [resolve(root, 'a.js'), resolve(root, 'b.js')],
+          output: {
+            codeSplitting: {
+              experimentalInlineCommonChunks: { maxSize: 10_000 },
+            },
+          },
+        },
+      },
+    })) as RolldownOutput
+
+    const sharedCarriers = result.output.filter(
+      (o) =>
+        o.type === 'chunk' &&
+        o.moduleIds.some((id) => id.endsWith('shared.css')),
+    )
+    expect(sharedCarriers).toHaveLength(2)
+    const css = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName.endsWith('.css'),
+    )!
+    // shared.css comes once, before the a.css rule that overrides it
+    expect(css.source.toString().match(/color: \w+/g)).toStrictEqual([
+      'color: red',
+      'color: blue',
+    ])
   })
 
   test('css entries with the same basename should not cross-link manifest assets', async () => {
@@ -681,16 +895,15 @@ describe('build', () => {
     })
   }
 
-  test.for([
+  for (const [stringify, namedExports] of [
     [true, true],
     [true, false],
     [false, true],
     [false, false],
     ['auto', true],
     ['auto', false],
-  ] as const)(
-    'large json object files should have tree-shaking (json.stringify: %s, json.namedExports: %s)',
-    async ([stringify, namedExports]) => {
+  ] as const) {
+    test(`large json object files should have tree-shaking (json.stringify: ${stringify}, json.namedExports: ${namedExports})`, async () => {
       const esBundle = (await build({
         mode: 'development',
         root: resolve(dirname, 'packages/build-project'),
@@ -741,8 +954,8 @@ describe('build', () => {
       ) as OutputChunk
       expect(foo.code).not.toContain('JSON_ARR')
       expect(foo.code).not.toContain('JSON_OBJ')
-    },
-  )
+    })
+  }
 
   test('external modules should not be hoisted in library build', async () => {
     const [esBundle] = (await build({
@@ -1484,9 +1697,8 @@ test('default sharedConfigBuild true on build api', async () => {
   expect(counter).toBe(1)
 })
 
-test.for([true, false])(
-  'minify per environment (builder.sharedPlugins: %s)',
-  async (sharedPlugins) => {
+for (const sharedPlugins of [true, false]) {
+  test(`minify per environment (builder.sharedPlugins: ${sharedPlugins})`, async () => {
     const root = resolve(dirname, 'fixtures/shared-plugins/minify')
     const builder = await createBuilder({
       root,
@@ -1540,8 +1752,8 @@ test.for([true, false])(
         (o) => o.output[0].code.split('\n').length,
       ),
     ).toStrictEqual([1, 7, 1, 7])
-  },
-)
+  })
+}
 
 test('chunkImportMap per environment with shared plugins', async () => {
   const root = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
@@ -2117,9 +2329,8 @@ describe('onRollupLog', () => {
     ).rejects.toThrowError(/Rolldown failed to resolve import/)
   })
 
-  test.each([[`Unsupported expression`], [`statically analyzed`]])(
-    'should ignore dynamic import warnings (%s)',
-    async (message: string) => {
+  for (const message of ['Unsupported expression', 'statically analyzed']) {
+    test(`should ignore dynamic import warnings (${message})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2129,12 +2340,11 @@ describe('onRollupLog', () => {
         plugin: 'rollup-plugin-dynamic-import-variables',
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 
-  test.each([[`CIRCULAR_DEPENDENCY`], [`THIS_IS_UNDEFINED`]])(
-    'should ignore some warnings (%s)',
-    async (code: string) => {
+  for (const code of ['CIRCULAR_DEPENDENCY', 'THIS_IS_UNDEFINED']) {
+    test(`should ignore some warnings (${code})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2144,8 +2354,8 @@ describe('onRollupLog', () => {
         plugin: pluginName,
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 })
 
 test('watch rebuild manifest', async (ctx) => {

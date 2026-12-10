@@ -11,14 +11,12 @@ import {
   isBundled,
   isServe,
   listAssets,
-  notifyRebuildComplete,
   page,
   readFile,
   readManifest,
   serverLogs,
   viteTestUrl,
   waitForRebuild,
-  watcher,
 } from '~utils'
 
 const assetMatch = isBundled
@@ -37,18 +35,11 @@ const fetchPath = (p: string) => {
   })
 }
 
-test(
-  'should have no 404s',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so its relative `url()` gives a 404',
-    { vite: [22863] },
-  ),
-  () => {
-    browserLogs.forEach((msg) => {
-      expect(msg).not.toMatch('404')
-    })
-  },
-)
+test('should have no 404s', () => {
+  browserLogs.forEach((msg) => {
+    expect(msg).not.toMatch('404')
+  })
+})
 
 test.runIf(isBuild)(
   'should not warn about VITE_ASSET tokens in image-set',
@@ -422,26 +413,19 @@ describe('css url() references', () => {
     expect(await getBg('.css-image-set-svg')).toMatch(/data:image\/svg\+xml,.+/)
   })
 
-  test(
-    'url() with svg in .css?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so the svg in its `url()` is not inlined',
-      { vite: [22863] },
-    ),
-    async () => {
-      const bg = await getBg('.css-url-svg-in-url')
-      expect(bg).toMatch(/data:image\/svg\+xml,.+/)
-      expect(bg).toContain('blue')
-      expect(bg).not.toContain('red')
+  test('url() with svg in .css?url', async () => {
+    const bg = await getBg('.css-url-svg-in-url')
+    expect(bg).toMatch(/data:image\/svg\+xml,.+/)
+    expect(bg).toContain('blue')
+    expect(bg).not.toContain('red')
 
-      if (isServe) {
-        editFile('nested/fragment-bg-hmr2.svg', (code) =>
-          code.replace('fill="blue"', 'fill="red"'),
-        )
-        await expect.poll(() => getBg('.css-url-svg')).toMatch('red')
-      }
-    },
-  )
+    if (isServe) {
+      editFile('nested/fragment-bg-hmr2.svg', (code) =>
+        code.replace('fill="blue"', 'fill="red"'),
+      )
+      await expect.poll(() => getBg('.css-url-svg-in-url')).toMatch('red')
+    }
+  })
 
   test.runIf(isServe)('non inlined url() HMR', async () => {
     const bg = await getBg('.css-url-non-inline-hmr')
@@ -665,21 +649,14 @@ test('?url import', async () => {
   )
 })
 
-test(
-  '?url import on css',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, instead of being emitted as a CSS file',
-    { vite: [22863] },
-  ),
-  async () => {
-    const txt = await page.textContent('.url-css')
-    expect(txt).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
-        : '/foo/bar/css/icons.css',
-    )
-  },
-)
+test('?url import on css', async () => {
+  const txt = await page.textContent('.url-css')
+  expect(txt).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
+      : '/foo/bar/css/icons.css',
+  )
+})
 
 describe('unicode url', () => {
   test('from js import', async () => {
@@ -854,7 +831,7 @@ test.runIf(isBuild)('manifest', async () => {
 describe.runIf(isBuild)('css and assets in css in build watch', () => {
   test('css will not be lost and css does not contain undefined', async () => {
     editFile('index.html', (code) => code.replace('Assets', 'assets2'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('index.html')
     const cssFile = findAssetFile(/index-[-\w]+\.css$/, 'foo')
     expect(cssFile).not.toBe('')
     expect(cssFile).not.toMatch(/undefined/)
@@ -870,7 +847,7 @@ describe.runIf(isBuild)('css and assets in css in build watch', () => {
     const oldMainJsFile = oldMainJsFiles[0]
 
     editFile('asset/update.js', (code) => code.replace('hello', 'world2'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('asset/update.js')
     await page.reload()
     await expect.poll(() => page.textContent('.update-content')).toBe('world2')
 
