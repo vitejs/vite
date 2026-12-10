@@ -449,6 +449,46 @@ describe('build', () => {
     })
   }
 
+  for (const entryFirst of [false, true]) {
+    test(`a small ?url entry emits the asset in either load order (entry first: ${entryFirst})`, async () => {
+      const root = resolve(dirname, 'packages/build-project')
+      const assetId = normalizePath(resolve(root, 'asset.txt'))
+      const input = `${assetId}?url`
+      let importedCode: string | null | undefined
+
+      const result = (await build({
+        root,
+        logLevel: 'silent',
+        input,
+        build: { write: false },
+        plugins: [
+          {
+            name: 'asset-entry-load-order',
+            enforce: 'pre',
+            async load(id) {
+              if (id === input && !entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+            async transform(_, id) {
+              if (id === input && entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      expect(importedCode).toContain('data:text/plain;base64,')
+      expect(result.output).toContainEqual(
+        expect.objectContaining({
+          type: 'asset',
+          originalFileNames: ['asset.txt'],
+        }),
+      )
+    })
+  }
+
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
       (filename) => injectQuery(filename, 'dpl=id'),
