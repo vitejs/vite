@@ -474,8 +474,16 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         isPureCss: code === '' && importedCssCount > 0,
       })
 
-      // The preload list is written after hashing. Write the preliminary file
-      // names of its chunks into the code now, so that the hash covers them.
+      // Vite includes emitted CSS filenames in the hash of their owning JS
+      // chunk. Without an import map, ordinary imports propagate that hash.
+      // With a full map, mapped JS and CSS preload URLs stay stable across
+      // content changes, and augmentChunkHash tracks preload keys and CSS counts.
+      //
+      // With a partial map, a dynamic import can use a stable URL while its
+      // preload list uses hashed JS and CSS URLs for an unmapped dependency.
+      // generateBundle writes those URLs after hashing. The marker puts the
+      // preliminary JS filenames in the code so Rolldown can follow their
+      // hash placeholders and pick up both JS and CSS changes.
       if (hasPartialImportMap(this.environment)) {
         const files = new Set(
           chunk.dynamicImports.flatMap((dynamicImport) =>
