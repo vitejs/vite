@@ -160,6 +160,12 @@ Whether to use import maps feature to optimize chunk caching efficiency.
 
 Note that this option requires [`import.meta.resolve` support](https://caniuse.com/mdn-javascript_operators_import_meta_resolve). If you need to support older browsers, check out [`@vitejs/plugin-legacy`](https://github.com/vitejs/vite/tree/main/packages/plugin-legacy).
 
+To include only selected chunks in the import map, configure
+[`experimental.chunkImportMap.include`](https://rolldown.rs/reference/InputOptions.experimental#chunkimportmap)
+under [`build.rolldownOptions`](#build-rolldownoptions). This requires
+`build.chunkImportMap` to be enabled. Chunks not included continue to use
+content-hashed filenames.
+
 ## build.rolldownOptions
 
 - **Type:** [`RolldownOptions`](https://rolldown.rs/reference/)
