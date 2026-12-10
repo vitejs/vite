@@ -388,6 +388,67 @@ describe('build', () => {
     )
   })
 
+  for (const modulePreload of [true, false]) {
+    test(`file hash should change when a chunk behind a mapped chunk changes (modulePreload: ${modulePreload})`, async () => {
+      const buildProject = async (lazy: string, color: string) => {
+        const modules: Record<string, string> = {
+          'entry.js': `window.loadLazy = () => import('lazy.js')`,
+          'lazy.js': `
+            import { dep } from 'dep.js'
+            export const lazy = dep + '${lazy}'`,
+          'dep.js': `
+            import 'dep.css'
+            export const dep = 'dep'.repeat(64)`,
+          'dep.css': `.dep { color: ${color} }`,
+        }
+        return (await build({
+          root: resolve(dirname, 'packages/build-project'),
+          logLevel: 'silent',
+          input: 'entry.js',
+          build: {
+            chunkImportMap: true,
+            modulePreload,
+            minify: false,
+            write: false,
+            rolldownOptions: {
+              experimental: { chunkImportMap: { include: '_lazy' } },
+              output: {
+                codeSplitting: { groups: [{ name: 'dep', test: /dep\./ }] },
+              },
+            },
+          },
+          plugins: [
+            {
+              name: 'partial-chunk-import-map',
+              resolveId(id) {
+                if (id in modules) return `\0${id}`
+              },
+              load(id) {
+                return modules[id.slice(1)]
+              },
+            },
+          ],
+        })) as RolldownOutput
+      }
+
+      const [base, lazyChanged, depChanged] = await Promise.all([
+        buildProject('a', 'red'),
+        buildProject('b', 'red'),
+        buildProject('a', 'blue'),
+      ])
+      expect(getOutputHashChanges(base, lazyChanged).changed).toStrictEqual([
+        '_lazy',
+      ])
+      assertOutputHashContentChange(base, lazyChanged)
+      expect(getOutputHashChanges(base, depChanged).changed).toStrictEqual([
+        '_entry',
+        '_lazy',
+        'dep',
+        'dep.css',
+      ])
+    })
+  }
+
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
       (filename) => injectQuery(filename, 'dpl=id'),
@@ -834,16 +895,15 @@ describe('build', () => {
     })
   }
 
-  test.for([
+  for (const [stringify, namedExports] of [
     [true, true],
     [true, false],
     [false, true],
     [false, false],
     ['auto', true],
     ['auto', false],
-  ] as const)(
-    'large json object files should have tree-shaking (json.stringify: %s, json.namedExports: %s)',
-    async ([stringify, namedExports]) => {
+  ] as const) {
+    test(`large json object files should have tree-shaking (json.stringify: ${stringify}, json.namedExports: ${namedExports})`, async () => {
       const esBundle = (await build({
         mode: 'development',
         root: resolve(dirname, 'packages/build-project'),
@@ -894,8 +954,8 @@ describe('build', () => {
       ) as OutputChunk
       expect(foo.code).not.toContain('JSON_ARR')
       expect(foo.code).not.toContain('JSON_OBJ')
-    },
-  )
+    })
+  }
 
   test('external modules should not be hoisted in library build', async () => {
     const [esBundle] = (await build({
@@ -1637,9 +1697,8 @@ test('default sharedConfigBuild true on build api', async () => {
   expect(counter).toBe(1)
 })
 
-test.for([true, false])(
-  'minify per environment (builder.sharedPlugins: %s)',
-  async (sharedPlugins) => {
+for (const sharedPlugins of [true, false]) {
+  test(`minify per environment (builder.sharedPlugins: ${sharedPlugins})`, async () => {
     const root = resolve(dirname, 'fixtures/shared-plugins/minify')
     const builder = await createBuilder({
       root,
@@ -1693,8 +1752,8 @@ test.for([true, false])(
         (o) => o.output[0].code.split('\n').length,
       ),
     ).toStrictEqual([1, 7, 1, 7])
-  },
-)
+  })
+}
 
 test('chunkImportMap per environment with shared plugins', async () => {
   const root = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
@@ -2270,9 +2329,8 @@ describe('onRollupLog', () => {
     ).rejects.toThrowError(/Rolldown failed to resolve import/)
   })
 
-  test.each([[`Unsupported expression`], [`statically analyzed`]])(
-    'should ignore dynamic import warnings (%s)',
-    async (message: string) => {
+  for (const message of ['Unsupported expression', 'statically analyzed']) {
+    test(`should ignore dynamic import warnings (${message})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2282,12 +2340,11 @@ describe('onRollupLog', () => {
         plugin: 'rollup-plugin-dynamic-import-variables',
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 
-  test.each([[`CIRCULAR_DEPENDENCY`], [`THIS_IS_UNDEFINED`]])(
-    'should ignore some warnings (%s)',
-    async (code: string) => {
+  for (const code of ['CIRCULAR_DEPENDENCY', 'THIS_IS_UNDEFINED']) {
+    test(`should ignore some warnings (${code})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2297,8 +2354,8 @@ describe('onRollupLog', () => {
         plugin: pluginName,
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 })
 
 test('watch rebuild manifest', async (ctx) => {

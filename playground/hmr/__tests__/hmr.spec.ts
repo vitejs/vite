@@ -1046,17 +1046,25 @@ if (!isBuild) {
           .toMatch('parent:not-child'),
       ])
 
+      // Restoring the file reloads the page. Wait for that before restoring
+      // the import: the watcher can report the two edits in different polls,
+      // and an update for `parent.js` that reaches the reloading page before
+      // `parent.js` has run is dropped, leaving the page on the old module.
       await untilBrowserLogAfter(async () => {
         const loadPromise = page.waitForEvent('load')
         addFile(childFile, originalChildFileCode)
-        editFile(parentFile, (code) =>
-          code.replace(
-            "export const childValue = 'not-child'",
-            "export { value as childValue } from './child'",
-          ),
-        )
         await loadPromise
       }, [/connected/])
+      await expect
+        .poll(() => page.textContent('.file-delete-restore'))
+        .toMatch('parent:not-child')
+
+      editFile(parentFile, (code) =>
+        code.replace(
+          "export const childValue = 'not-child'",
+          "export { value as childValue } from './child'",
+        ),
+      )
       await expect
         .poll(() => page.textContent('.file-delete-restore'))
         .toMatch('parent:child')
