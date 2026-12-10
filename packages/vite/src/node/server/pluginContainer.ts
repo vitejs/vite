@@ -787,7 +787,7 @@ const fsModule: RollupFsModule = {
 
 class PluginContext
   extends MinimalPluginContext
-  implements Omit<RollupPluginContext, 'cache' | 'markNotCacheable'>
+  implements RollupPluginContext
 {
   ssr = false
   _scan = false
@@ -911,6 +911,11 @@ class PluginContext
         id,
         this.environment.config.root,
       )
+  }
+
+  /** not implemented */
+  markNotCacheable(_reason?: string): void {
+    throw new Error('Not implemented')
   }
 
   getWatchFiles(): string[] {
@@ -1108,7 +1113,7 @@ class LoadPluginContext extends PluginContext {
 
 class TransformPluginContext
   extends LoadPluginContext
-  implements Omit<RollupTransformPluginContext, 'cache' | 'markNotCacheable'>
+  implements RollupTransformPluginContext
 {
   filename: string
   originalCode: string
