@@ -45,4 +45,13 @@ describe('PendingReloads', () => {
     expect(reloads.takeClients()).toStrictEqual(['a'])
     expect(reloads.buildEnded(false)).toBe(true)
   })
+
+  test('the reload of every page takes the client reloads too', () => {
+    const reloads = new PendingReloads()
+    reloads.requestClient('a')
+    reloads.requestAll()
+    expect(reloads.buildEnded(false)).toBe(true)
+    expect(reloads.hasClients).toBe(false)
+    expect(reloads.takeClients()).toStrictEqual([])
+  })
 })
