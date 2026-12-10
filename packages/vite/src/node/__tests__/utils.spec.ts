@@ -643,6 +643,12 @@ describe('isFileReadable', () => {
     expect(isFileReadable('/does_not_exist')).toBe(false)
   })
 
+  test('directory returns false', async () => {
+    expect(isFileReadable(path.resolve(import.meta.dirname, './utils'))).toBe(
+      false,
+    )
+  })
+
   const testFile = path.resolve(
     import.meta.dirname,
     './utils/isFileReadable/permission-test-file',

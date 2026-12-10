@@ -619,7 +619,8 @@ export function generateCodeFrame(
 }
 
 export function isFileReadable(filename: string): boolean {
-  if (!tryStatSync(filename)) {
+  const stat = tryStatSync(filename)
+  if (!stat?.isFile()) {
     return false
   }
 
