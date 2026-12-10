@@ -633,12 +633,13 @@ export class PendingReloads {
 
   /**
    * Call when a build ends. Returns true when the reload of every page is due
-   * now, and takes it.
+   * now, and takes it together with the client reloads, which it covers.
    */
   buildEnded(failed: boolean): boolean {
     this.lastBuildFailed = failed
     if (failed || !this.all) return false
     this.all = false
+    this.clientIds.clear()
     return true
   }
 
