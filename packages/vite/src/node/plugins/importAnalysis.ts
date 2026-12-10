@@ -13,6 +13,7 @@ import colors from 'picocolors'
 import type { PartialResolvedId, RollupError } from 'rolldown'
 import { parseAst } from 'rolldown/parseAst'
 import type { ESTree } from 'rolldown/utils'
+import { stripLiteral } from 'strip-literal'
 import {
   cleanUrl,
   moduleUrlToBrowserUrl,
@@ -93,6 +94,8 @@ export const hasViteIgnoreRE: RegExp = /\/\*\s*@vite-ignore\s*\*\//
 const urlIsStringRE = /^(?:'.*'|".*"|`.*`)$/
 
 const templateLiteralRE = /^\s*`(.*)`\s*$/
+
+const importDeferPrefixRE = /^import\s+(?=defer\s*\*)/
 
 interface UrlPosition {
   url: string
@@ -185,7 +188,8 @@ function extractImportedBindings(
 export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
   const { root, base } = config
   const clientPublicPath = path.posix.join(base, CLIENT_PUBLIC_PATH)
-  const enablePartialAccept = config.experimental.hmrPartialAccept
+  const { hmrPartialAccept: enablePartialAccept, skipImportDeferStrippping } =
+    config.experimental
   const matchAlias = getAliasPatternMatcher(config.resolve.alias)
 
   let _env: string | undefined
@@ -570,6 +574,26 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           }
 
           const isDynamicImport = importSpecifier.type === 'dynamic'
+          const isDeferredImport =
+            importSpecifier.type === 'static' &&
+            importSpecifier.phase === 'defer'
+          const preserveImportDefer =
+            isDeferredImport && skipImportDeferStrippping
+
+          if (isDeferredImport && !preserveImportDefer) {
+            const prefix = source.slice(expStart, start - 1)
+            const match = importDeferPrefixRE.exec(stripLiteral(prefix))
+            if (match) {
+              const deferStart = expStart + match[0].length
+              str().remove(deferStart, deferStart + 'defer'.length)
+              this.warn(
+                '`import defer` is currently lowered to a normal import in unbundled dev mode. ' +
+                  'This changes execution timing because side effects run immediately ' +
+                  'instead of when the deferred import is first used.',
+                deferStart,
+              )
+            }
+          }
 
           // strip import attributes as we can process them ourselves
           if (!isDynamicImport && importSpecifier.attributesStart > -1) {
@@ -613,6 +637,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 depsOptimizer?.isOptimizedDepFile(importer) &&
                 specifier[0] === '.'
               if (
+                !preserveImportDefer &&
                 !isOptimizerEmittedImport &&
                 id != null &&
                 depsOptimizer?.isOptimizedDepFile(id) &&
@@ -666,6 +691,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               // would fail as it's `export default` only. Apply interop for builtin modules to
               // correctly throw the error message.
               else if (
+                !preserveImportDefer &&
                 id?.startsWith(browserExternalId) &&
                 source.slice(expStart, start).includes('{')
               ) {
