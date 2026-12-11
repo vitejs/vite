@@ -68,6 +68,44 @@ describe('plugin container', () => {
       expect(metaArray).toStrictEqual([{ x: 1 }, { x: 2 }, { x: 3 }])
     })
 
+    it('returns undefined for unsupported properties instead of throwing', async () => {
+      const entryUrl = '/x.js'
+      const seen: any[] = []
+      const plugin: Plugin = {
+        name: 'p1',
+        resolveId(id) {
+          if (id === entryUrl) {
+            return id
+          }
+        },
+        load(id) {
+          if (id === entryUrl) {
+            return { code: 'export {}' }
+          }
+        },
+        transform(_code, id) {
+          if (id === entryUrl) {
+            // plugins feature-detecting Rollup-only properties like
+            // `assertions` or `isEntry` should get undefined, not a throw
+            const info: any = this.getModuleInfo(id)
+            seen.push(info.assertions, info.isEntry, info.attributes)
+            return { code: _code }
+          }
+        },
+      }
+
+      await using environment = await getDevEnvironment({
+        plugins: [plugin],
+      })
+
+      await environment.moduleGraph.ensureEntryFromUrl(entryUrl, false)
+      const loadResult: any = await environment.pluginContainer.load(entryUrl)
+      await environment.pluginContainer.transform(loadResult.code, entryUrl)
+      await environment.pluginContainer.close()
+
+      expect(seen).toStrictEqual([undefined, undefined, undefined])
+    })
+
     it('resolveId metadata for imports with a query (#6766)', async () => {
       const root = path.resolve(import.meta.dirname, 'fixtures/resolve-id-meta')
       const depId = normalizePath(path.join(root, 'dep.js'))

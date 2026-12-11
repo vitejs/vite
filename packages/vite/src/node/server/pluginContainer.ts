@@ -237,25 +237,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       return null
     }
     if (!module.info) {
-      module.info = new Proxy(
-        { id, meta: module.meta || EMPTY_OBJECT } as ModuleInfo,
-        // throw when an unsupported ModuleInfo property is accessed,
-        // so that incompatible plugins fail in a non-cryptic way.
-        {
-          get(info: any, key: string) {
-            if (key in info) {
-              return info[key]
-            }
-            // Don't throw an error when returning from an async function
-            if (key === 'then') {
-              return undefined
-            }
-            throw Error(
-              `[vite] The "${key}" property of ModuleInfo is not supported.`,
-            )
-          },
-        },
-      )
+      // Unsupported ModuleInfo properties are simply undefined, so that
+      // plugins feature-detecting them (e.g. `assertions`) do not throw.
+      module.info = {
+        id,
+        meta: module.meta || EMPTY_OBJECT,
+      } as ModuleInfo
     }
     return module.info ?? null
   }
