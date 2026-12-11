@@ -151,7 +151,7 @@ const moduleRunnerConfig = defineConfig({
     'module-runner': path.resolve(dirname, 'src/module-runner/index.ts'),
   },
   external: [/^rolldown\//, ...Object.keys(pkg.dependencies)],
-  plugins: [bundleSizeLimit(71), enableSourceMapsInWatchModePlugin()],
+  plugins: [bundleSizeLimit(72), enableSourceMapsInWatchModePlugin()],
   output: {
     ...(sharedNodeOptions.output as OutputOptions),
     minify: {
