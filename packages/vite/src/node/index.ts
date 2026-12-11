@@ -137,6 +137,14 @@ export type {
   MinimalPluginContextWithoutEnvironment,
 } from './plugin'
 export type { Environment } from './environment'
+export type {
+  BuiltAssetSpecifier,
+  PartialUrl,
+  RenderBuiltUrlHook,
+  RenderBuiltUrlInfo,
+  RenderBuiltUrlType,
+  UrlComponents,
+} from './builtUrl'
 export type { FilterPattern } from './utils'
 export type { CorsOptions, CorsOrigin, CommonServerOptions } from './http'
 export type {

@@ -1481,7 +1481,8 @@ describe('resolveConfig', () => {
       console: { warn } as unknown as Console,
     })
 
-    await resolveConfig(
+    const renderBuiltUrl = vi.fn((url) => url)
+    const resolved = await resolveConfig(
       {
         configFile: false,
         customLogger: logger,
@@ -1495,21 +1496,27 @@ describe('resolveConfig', () => {
                 configEnvironment: () => undefined,
                 configureServer: () => undefined,
                 configResolved: () => undefined,
+                renderBuiltUrl,
                 resolveId: () => undefined,
               }
             },
           },
         ],
       },
-      'serve',
+      'build',
     )
 
     expect(warn).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
+        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved, renderBuiltUrl) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
       ),
     )
+    const plugin = resolved.environments.client.plugins.find(
+      (plugin) => plugin.name === 'environment-plugin',
+    )
+    expect(plugin?.renderBuiltUrl).toBeUndefined()
+    expect(plugin?.resolveId).toBeTypeOf('function')
   })
 
   test('syncs `build.rollupOptions` and `build.rolldownOptions`', async () => {
