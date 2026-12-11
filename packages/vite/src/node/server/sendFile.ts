@@ -50,27 +50,115 @@ export function sendFile(
 ): void {
   const { size, mtime } = stats
   const etag = `W/"${size}-${mtime.getTime()}"`
+  if (sendNotModified(req, res, headers, etag)) return
 
-  // Nothing is written to the response before the outcome is known, so that
-  // a file that cannot be read is still answered as an error.
-  const writeHeaders = (status: number) => {
-    res.statusCode = status
-    if (headers) {
-      for (const name in headers) {
-        res.setHeader(name, headers[name]!)
-      }
+  const body = selectBody(req, res, headers, {
+    size,
+    etag,
+    lastModified: mtime.toUTCString(),
+    type: mrmime.lookup(file),
+  })
+  if (!body) return
+  const { start, end, writeHeaders } = body
+
+  if (size <= CHUNK_SIZE) {
+    fs.readFile(file, (err, data) => {
+      if (err) return next(err)
+      writeHeaders()
+      res.end(data.subarray(start, end + 1))
+    })
+  } else {
+    const stream = fs.createReadStream(file, { start, end })
+    stream.once('open', () => {
+      writeHeaders()
+      stream.pipe(res)
+    })
+    stream.once('error', (err) => (stream.pending ? next(err) : res.destroy()))
+    res.once('close', () => stream.destroy())
+  }
+}
+
+/**
+ * Sends content that is held in memory the way `sendFile` sends a file.
+ */
+export function sendBytes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  source: string | Uint8Array,
+  etag: string | undefined,
+  type: string | undefined,
+  headers: OutgoingHttpHeaders | undefined,
+): void {
+  if (sendNotModified(req, res, headers, etag)) return
+
+  const bytes = typeof source === 'string' ? Buffer.from(source) : source
+  const body = selectBody(req, res, headers, {
+    size: bytes.byteLength,
+    etag,
+    lastModified: undefined,
+    type,
+  })
+  if (!body) return
+
+  body.writeHeaders()
+  res.end(bytes.subarray(body.start, body.end + 1))
+}
+
+function writeHeaders(
+  res: ServerResponse,
+  status: number,
+  headers: OutgoingHttpHeaders | undefined,
+  etag: string | undefined,
+): void {
+  res.statusCode = status
+  if (headers) {
+    for (const name in headers) {
+      res.setHeader(name, headers[name]!)
     }
-    setDefaultHeader(res, 'Cache-Control', 'no-cache')
-    setDefaultHeader(res, 'ETag', etag)
   }
+  setDefaultHeader(res, 'Cache-Control', 'no-cache')
+  if (etag) setDefaultHeader(res, 'ETag', etag)
+}
 
-  if (matchesEtag(req.headers['if-none-match'], etag)) {
-    writeHeaders(304)
-    res.end()
-    return
-  }
+function sendNotModified(
+  req: IncomingMessage,
+  res: ServerResponse,
+  headers: OutgoingHttpHeaders | undefined,
+  etag: string | undefined,
+): boolean {
+  if (!etag || !matchesEtag(req.headers['if-none-match'], etag)) return false
+  writeHeaders(res, 304, headers, etag)
+  res.end()
+  return true
+}
 
-  const lastModified = mtime.toUTCString()
+interface Content {
+  size: number
+  etag: string | undefined
+  lastModified: string | undefined
+  type: string | undefined
+}
+
+interface Body {
+  start: number
+  end: number
+  /**
+   * Nothing is written to the response before the bytes are at hand, so that
+   * content that cannot be read is still answered as an error.
+   */
+  writeHeaders: () => void
+}
+
+/**
+ * Finds which bytes of the content the request asks for. A request that asks
+ * for none is answered here.
+ */
+function selectBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+  headers: OutgoingHttpHeaders | undefined,
+  { size, etag, lastModified, type }: Content,
+): Body | undefined {
   let start = 0
   let end = size - 1
   const ifRange = req.headers['if-range']
@@ -87,16 +175,15 @@ export function sendFile(
       if (range[2]) end = Math.min(+range[2], end)
     }
     if (start > end) {
-      writeHeaders(416)
+      writeHeaders(res, 416, headers, etag)
       res.setHeader('Content-Range', `bytes */${size}`)
       res.end()
       return
     }
   }
 
-  const writeFileHeaders = () => {
-    writeHeaders(range ? 206 : 200)
-    const type = mrmime.lookup(file)
+  const writeBodyHeaders = () => {
+    writeHeaders(res, range ? 206 : 200, headers, etag)
     if (type) {
       setDefaultHeader(
         res,
@@ -104,7 +191,7 @@ export function sendFile(
         type === 'text/html' ? 'text/html;charset=utf-8' : type,
       )
     }
-    setDefaultHeader(res, 'Last-Modified', lastModified)
+    if (lastModified) setDefaultHeader(res, 'Last-Modified', lastModified)
     res.setHeader('Accept-Ranges', 'bytes')
     res.setHeader('Content-Length', end - start + 1)
     if (range) {
@@ -113,23 +200,11 @@ export function sendFile(
   }
 
   if (req.method === 'HEAD' || start > end) {
-    writeFileHeaders()
+    writeBodyHeaders()
     res.end()
-  } else if (size <= CHUNK_SIZE) {
-    fs.readFile(file, (err, data) => {
-      if (err) return next(err)
-      writeFileHeaders()
-      res.end(data.subarray(start, end + 1))
-    })
-  } else {
-    const stream = fs.createReadStream(file, { start, end })
-    stream.once('open', () => {
-      writeFileHeaders()
-      stream.pipe(res)
-    })
-    stream.once('error', (err) => (stream.pending ? next(err) : res.destroy()))
-    res.once('close', () => stream.destroy())
+    return
   }
+  return { start, end, writeHeaders: writeBodyHeaders }
 }
 
 function setDefaultHeader(

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { createFileFinder, sendFile } from '../sendFile'
+import { createFileFinder, sendBytes, sendFile } from '../sendFile'
 
 const large = Buffer.from(Array.from({ length: 100 * 1024 }, (_, i) => i % 251))
 
@@ -28,6 +28,17 @@ beforeAll(async () => {
   const findFile = createFileFinder(dir)
   server = http.createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url!, 'http://localhost')
+    if (pathname.startsWith('/memory/')) {
+      sendBytes(
+        req,
+        res,
+        pathname === '/memory/string' ? 'héllo' : Buffer.from('0123456789'),
+        searchParams.has('untagged') ? undefined : 'W/"memory"',
+        'text/plain',
+        { 'X-Configured': 'yes' },
+      )
+      return
+    }
     const file = findFile(pathname)
     if (!file) {
       res.statusCode = 404
@@ -207,4 +218,51 @@ describe('sendFile', () => {
       expect(await res.text()).toBe('ENOENT')
     })
   }
+})
+
+describe('sendBytes', () => {
+  test('sends the bytes with their type, length and entity tag', async () => {
+    const res = await get('/memory/bytes')
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('0123456789')
+    expect(Object.fromEntries(res.headers)).toMatchObject({
+      'accept-ranges': 'bytes',
+      'cache-control': 'no-cache',
+      'content-length': '10',
+      'content-type': 'text/plain',
+      etag: 'W/"memory"',
+      'x-configured': 'yes',
+    })
+    expect(res.headers.has('last-modified')).toBe(false)
+  })
+
+  test('sends a range', async () => {
+    const res = await get('/memory/bytes', { range: 'bytes=-3' })
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe('bytes 7-9/10')
+    expect(await res.text()).toBe('789')
+  })
+
+  test('counts a string in bytes', async () => {
+    const res = await get('/memory/string', { range: 'bytes=0-2' })
+    expect(res.headers.get('content-range')).toBe('bytes 0-2/6')
+    expect(await res.text()).toBe('hé')
+  })
+
+  test('sends the length for HEAD', async () => {
+    const res = await fetch(origin + '/memory/bytes', { method: 'HEAD' })
+    expect(res.headers.get('content-length')).toBe('10')
+    expect(await res.text()).toBe('')
+  })
+
+  test('answers 304 to a matching If-None-Match', async () => {
+    const res = await get('/memory/bytes', { 'if-none-match': '"memory"' })
+    expect(res.status).toBe(304)
+  })
+
+  test('sends content that has no entity tag', async () => {
+    const res = await get('/memory/bytes?untagged', { 'if-none-match': '*' })
+    expect(res.status).toBe(200)
+    expect(res.headers.has('etag')).toBe(false)
+  })
 })

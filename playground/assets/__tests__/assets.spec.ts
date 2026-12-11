@@ -74,6 +74,16 @@ test('should serve a public file with the configured headers', async () => {
   expect(res.headers.get('X-Configured')).toBe(isBuild ? 'preview' : 'server')
 })
 
+test('should serve a range of an imported asset', async () => {
+  const url = await page.textContent('.asset-import-relative')
+  const res = await fetch(new URL(url, viteTestUrl), {
+    headers: { Range: 'bytes=0-7' },
+  })
+  expect(res.status).toBe(206)
+  expect(res.headers.get('Content-Range')).toMatch(/^bytes 0-7\//)
+  expect((await res.arrayBuffer()).byteLength).toBe(8)
+})
+
 test('should fallback to index.html when accessing non-existent html file', async () => {
   expect((await fetchPath('doesnt-exist.html')).status).toBe(200)
 })
