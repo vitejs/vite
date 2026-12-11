@@ -1,0 +1,5 @@
+{
+  "name": "ssr-external-nested-dep",
+  "private": true,
+  "type": "module"
+}
