@@ -29,6 +29,7 @@ const input = {
   linkProps: resolve(dirname, 'link-props/index.html'),
   valid: resolve(dirname, 'valid.html'),
   importmapOrder: resolve(dirname, 'importmapOrder.html'),
+  dynamicImportmap: resolve(dirname, 'dynamicImportmap.html'),
   env: resolve(dirname, 'env.html'),
   sideEffects: resolve(dirname, 'side-effects/index.html'),
   'a á': resolve(dirname, 'a á.html'),
