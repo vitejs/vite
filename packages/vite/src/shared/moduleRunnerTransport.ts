@@ -190,6 +190,7 @@ export const normalizeModuleRunnerTransport = (
   const invokeableTransport = createInvokeableTransport(transport)
 
   let isConnected = !invokeableTransport.connect
+  let hasDisconnected = false
   let connectingPromise: Promise<void> | undefined
 
   return {
@@ -203,10 +204,12 @@ export const normalizeModuleRunnerTransport = (
               return
             }
 
+            hasDisconnected = false
             const maybePromise = invokeableTransport.connect!({
               onMessage: onMessage ?? (() => {}),
               onDisconnection() {
                 isConnected = false
+                hasDisconnected = true
               },
             })
             if (maybePromise) {
@@ -226,6 +229,7 @@ export const normalizeModuleRunnerTransport = (
               await connectingPromise
             }
             isConnected = false
+            hasDisconnected = true
             await invokeableTransport.disconnect!()
           },
         }
@@ -236,6 +240,8 @@ export const normalizeModuleRunnerTransport = (
       if (!isConnected) {
         if (connectingPromise) {
           await connectingPromise
+        } else if (hasDisconnected) {
+          return
         } else {
           throw new SendBeforeConnectError('send was called before connect')
         }
