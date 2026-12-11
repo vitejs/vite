@@ -18,6 +18,7 @@ import type {
 import type { ESTree } from 'rolldown/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import type { BuildAppHook } from './build'
+import type { RenderBuiltUrlHook, RenderBuiltUrlType } from './builtUrl'
 import type {
   ConfigEnv,
   EnvironmentOptions,
@@ -359,6 +360,16 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
    */
   transformIndexHtml?: IndexHtmlTransform
   /**
+   * Transform the specifier for a built URL. Each handler receives the
+   * specifier returned by the preceding handler in hook order.
+   *
+   * @experimental
+   */
+  renderBuiltUrl?: ObjectHook<
+    RenderBuiltUrlHook,
+    { filter?: { type?: RenderBuiltUrlType[] } }
+  >
+  /**
    * Build Environments
    *
    * @experimental
@@ -426,6 +437,7 @@ const ignoredEnvironmentPluginHooks = [
   'configEnvironment',
   'configureServer',
   'configResolved',
+  'renderBuiltUrl',
 ] as const
 
 export async function resolveEnvironmentPlugins(
@@ -442,7 +454,7 @@ export async function resolveEnvironmentPlugins(
         const appliedPlugins = (await asyncFlatten(arraify(applied))).filter(
           Boolean,
         ) as Plugin[]
-        for (const appliedPlugin of appliedPlugins) {
+        for (let appliedPlugin of appliedPlugins) {
           const ignoredHooks = ignoredEnvironmentPluginHooks.filter(
             (hook) => appliedPlugin[hook],
           )
@@ -450,9 +462,18 @@ export async function resolveEnvironmentPlugins(
             environment.logger.warnOnce(
               `Plugin "${appliedPlugin.name}" defines Vite-specific hooks (${ignoredHooks.join(', ')}) in a plugin returned from applyToEnvironment. These hooks will be ignored.`,
             )
+            // A plugin object can also be used directly by another environment.
+            const descriptors = Object.getOwnPropertyDescriptors(appliedPlugin)
+            for (const hook of ignoredHooks) {
+              descriptors[hook] = { value: undefined }
+            }
+            appliedPlugin = Object.create(
+              Object.getPrototypeOf(appliedPlugin),
+              descriptors,
+            ) as Plugin
           }
+          environmentPlugins.push(appliedPlugin)
         }
-        environmentPlugins.push(...appliedPlugins)
         continue
       }
     }

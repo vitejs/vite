@@ -34,6 +34,7 @@ import {
   resolveLibFilename,
   resolveRolldownOptions,
 } from '../build'
+import { getRenderBuiltUrlPlugins, runRenderBuiltUrlHooks } from '../builtUrl'
 import type { Logger } from '../logger'
 import { createLogger } from '../logger'
 import { injectQuery } from '../utils'
@@ -43,6 +44,69 @@ const dirname = import.meta.dirname
 type FormatsToFileNames = [LibraryFormats, string][]
 
 describe('build', () => {
+  test('renderBuiltUrl hooks compose in order for the current environment', async () => {
+    const calls: string[] = []
+    await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: { write: false, rolldownOptions: { input: 'entry.js' } },
+      plugins: [
+        {
+          name: 'last',
+          renderBuiltUrl(url) {
+            expect(url).toStrictEqual({ type: 'raw', value: 'first' })
+            calls.push('last')
+            return { type: 'raw', value: 'last' }
+          },
+        },
+        {
+          name: 'first',
+          applyToEnvironment: (environment) => environment.name === 'client',
+          renderBuiltUrl: {
+            order: 'pre',
+            filter: { type: ['asset'] },
+            handler(url) {
+              expect(this.environment.name).toBe('client')
+              expect(url).toStrictEqual({ type: 'raw', value: 'input' })
+              calls.push('first')
+              return { type: 'raw', value: 'first' }
+            },
+          },
+        },
+        {
+          name: 'filtered',
+          renderBuiltUrl: {
+            filter: { type: ['public'] },
+            handler(url) {
+              calls.push('filtered')
+              return url
+            },
+          },
+        },
+        {
+          name: 'probe',
+          resolveId(id) {
+            if (id === 'entry.js') return '\0entry.js'
+          },
+          load(id) {
+            if (id === '\0entry.js') return 'console.log("entry")'
+          },
+          generateBundle() {
+            expect(
+              runRenderBuiltUrlHooks(
+                this,
+                getRenderBuiltUrlPlugins(this),
+                { type: 'raw', value: 'input' },
+                { type: 'asset', hostId: 'entry.js', hostType: 'js' },
+              ),
+            ).toStrictEqual({ type: 'raw', value: 'last' })
+          },
+        },
+      ],
+    })
+    expect(calls).toStrictEqual(['first', 'last'])
+  })
+
   test('file hash should change when css changes for dynamic entries', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
