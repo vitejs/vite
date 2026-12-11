@@ -216,7 +216,20 @@ describe('DevTools plugin resolution', () => {
     )
   })
 })
+describe('worker config', () => {
+  test('defaults to es format', async () => {
+    const config = await resolveConfig({ configFile: false }, 'build')
+    expect(config.worker.format).toBe('es')
+  })
 
+  test('allows explicitly setting iife format', async () => {
+    const config = await resolveConfig(
+      { configFile: false, worker: { format: 'iife' } },
+      'build',
+    )
+    expect(config.worker.format).toBe('iife')
+  })
+})
 describe('mergeConfig', () => {
   test('handles configs with different alias schemas', () => {
     const baseConfig = defineConfig({
