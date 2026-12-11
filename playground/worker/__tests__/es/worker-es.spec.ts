@@ -167,6 +167,10 @@ describe.runIf(isBuild)('build', () => {
     expect(content).toMatch(
       /try\{if\(\w+=\w+&&\(self\.URL\|\|self\.webkitURL\)\.createObjectURL\(\w+\),!\w+\)throw``/,
     )
+    // the Blob is created on each call, inside the wrapper (#24386)
+    expect(content).toMatch(
+      /function \w+\(\w+\)\{let (\w+)=typeof self<`u`&&self\.Blob&&new Blob\(.*?\),\w+;try\{if\(\w+=\1&&/,
+    )
     // inlined shared worker
     expect(content).toMatch(
       'return new SharedWorker(`data:text/javascript;charset=utf-8,',
