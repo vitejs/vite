@@ -17,9 +17,10 @@ import type {
   SourceMapInput,
 } from 'rolldown'
 import { stripLiteral } from 'strip-literal'
-import { cleanUrl } from '../../shared/utils'
+import { cleanUrl, splitFileAndPostfix } from '../../shared/utils'
 import { getNodeAssetAttributes } from '../assetSource'
 import { toOutputFilePathInHtml } from '../build'
+import { relativeBuiltUrl, renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
 import { resolveEnvPrefix } from '../env'
@@ -469,15 +470,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const publicBase = getBaseInHTML(relativeUrlPath, config)
 
         const publicToRelative = (filename: string) => publicBase + filename
-        const toOutputPublicFilePath = (url: string) =>
-          toOutputFilePathInHtml(
-            url.slice(1),
-            'public',
-            relativeUrlPath,
-            'html',
-            config,
-            publicToRelative,
+        const toOutputPublicFilePath = (url: string, attribute = true) => {
+          const filename = url.slice(1)
+          const { file, postfix } = splitFileAndPostfix(filename)
+          const rendered = renderBuiltAssetUrl(
+            this,
+            file,
+            postfix,
+            { type: 'public', hostId: relativeUrlPath, hostType: 'html' },
+            relativeBuiltUrl,
           )
+          if (rendered !== undefined) {
+            return attribute ? escapeHtml(rendered) : rendered
+          }
+          return partialEncodeURIPath(
+            toOutputFilePathInHtml(
+              filename,
+              'public',
+              relativeUrlPath,
+              'html',
+              config,
+              publicToRelative,
+            ),
+          )
+        }
         // Determines true start position for the node, either the < character
         // position, or the newline at the end of the previous line's node.
         const nodeStartWithLeadingWhitespace = (
@@ -582,7 +598,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                 overwriteAttrValue(
                   s,
                   srcSourceCodeLocation!,
-                  partialEncodeURIPath(toOutputPublicFilePath(url)),
+                  toOutputPublicFilePath(url),
                 )
               }
 
@@ -697,7 +713,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                 overwriteAttrValue(
                   s,
                   attr.location,
-                  partialEncodeURIPath(toOutputPublicFilePath(url)),
+                  toOutputPublicFilePath(url),
                 )
               } else if (!isExcludedUrl(url)) {
                 if (
@@ -796,11 +812,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         // emit <script>import("./aaa")</script> asset
         for (const { start, end, url } of scriptUrls) {
           if (checkPublicFile(url, config)) {
-            s.update(
-              start,
-              end,
-              partialEncodeURIPath(toOutputPublicFilePath(url)),
-            )
+            s.update(start, end, toOutputPublicFilePath(url, false))
           } else if (!isExcludedUrl(url)) {
             s.update(
               start,
@@ -982,10 +994,15 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         const toOutputAssetFilePath = (filename: string) =>
-          toOutputFilePath(filename, 'asset')
-
-        const toOutputPublicAssetFilePath = (filename: string) =>
-          toOutputFilePath(filename, 'public')
+          (isExternalUrl(filename)
+            ? undefined
+            : renderBuiltAssetUrl(
+                this,
+                filename,
+                '',
+                { type: 'asset', hostId: relativeUrlPath, hostType: 'html' },
+                relativeBuiltUrl,
+              )) ?? toOutputFilePath(filename, 'asset')
 
         const isAsync = isAsyncScriptMap.get(config)!.get(normalizedId)!
 
@@ -1108,16 +1125,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           if (chunk) {
             chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
           }
+          const postfix = getAssetUrlPostfix(this.environment, urlId)
           return (
-            encodeURIPath(toOutputAssetFilePath(file)) +
-            getAssetUrlPostfix(this.environment, urlId)
+            renderBuiltAssetUrl(
+              this,
+              file,
+              postfix,
+              { type: 'asset', hostId: relativeUrlPath, hostType: 'html' },
+              relativeBuiltUrl,
+            ) ?? encodeURIPath(toOutputFilePath(file, 'asset')) + postfix
           )
         })
 
         result = result.replace(publicAssetUrlRE, (_, fileHash) => {
-          const publicAssetPath = toOutputPublicAssetFilePath(
-            getPublicAssetFilename(fileHash, config)!,
+          const filename = getPublicAssetFilename(fileHash, config)!
+          const { file, postfix } = splitFileAndPostfix(filename)
+          const rendered = renderBuiltAssetUrl(
+            this,
+            file,
+            postfix,
+            { type: 'public', hostId: relativeUrlPath, hostType: 'html' },
+            relativeBuiltUrl,
           )
+          if (rendered !== undefined) return rendered
+          const publicAssetPath = toOutputFilePath(filename, 'public')
 
           return encodeURIPath(
             URL.canParse(publicAssetPath)

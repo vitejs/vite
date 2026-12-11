@@ -38,15 +38,21 @@ import type { LightningCSSOptions } from '#types/internal/lightningcssOptions'
 import type { CustomPluginOptionsVite } from '#types/metadata'
 import { type DevEnvironment } from '..'
 import { NULL_BYTE_PLACEHOLDER } from '../../shared/constants'
-import { cleanUrl, isWindows, joinUrlSegments, slash } from '../../shared/utils'
+import {
+  cleanUrl,
+  isWindows,
+  joinUrlSegments,
+  slash,
+  splitFileAndPostfix,
+} from '../../shared/utils'
 import { PartialEnvironment } from '../baseEnvironment'
 import {
-  createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   resolveUserExternal,
   toOutputFilePathInCss,
-  toOutputFilePathInJS,
 } from '../build'
 import type { LibraryOptions } from '../build'
+import { renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,
@@ -836,19 +842,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
               // replace asset url references with resolved url.
               chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
-                const filename =
-                  this.getFileName(fileHash) +
-                  getAssetUrlPostfix(this.environment, urlId)
-                chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                return encodeURIPath(
-                  toOutputFilePathInCss(
+                const filename = this.getFileName(fileHash)
+                const postfix = getAssetUrlPostfix(this.environment, urlId)
+                chunk.viteMetadata!.importedAssets.add(filename)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
                     filename,
-                    'asset',
-                    cssAssetName,
-                    'css',
-                    config,
+                    postfix,
+                    { type: 'asset', hostId: cssAssetName, hostType: 'css' },
                     toRelative,
-                  ),
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      filename + postfix,
+                      'asset',
+                      cssAssetName,
+                      'css',
+                      config,
+                      toRelative,
+                    ),
+                  )
                 )
               })
               // resolve public URL from CSS paths
@@ -857,15 +871,25 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               )
               chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
                 const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-                return encodeURIPath(
-                  toOutputFilePathInCss(
-                    publicUrl,
-                    'public',
-                    cssAssetName,
-                    'css',
-                    config,
-                    () => `${relativePathToPublicFromCSS}/${publicUrl}`,
-                  ),
+                const { file, postfix } = splitFileAndPostfix(publicUrl)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
+                    file,
+                    postfix,
+                    { type: 'public', hostId: cssAssetName, hostType: 'css' },
+                    toRelative,
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      publicUrl,
+                      'public',
+                      cssAssetName,
+                      'css',
+                      config,
+                      () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+                    ),
+                  )
                 )
               })
               return chunkCSS
@@ -930,11 +954,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               ),
             )
             if (urlEmitTasks.length > 0) {
-              const toRelativeRuntime =
-                createToImportMetaURLBasedRelativeRuntime(
-                  opts.format,
-                  config.isWorker,
-                )
               s ||= new MagicString(code)
 
               for (const {
@@ -953,17 +972,17 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
                 const filename = this.getFileName(referenceId)
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                const replacement = toOutputFilePathInJS(
-                  this.environment,
+                const replacement = renderAssetOutputUrlInJS(
+                  this,
                   filename,
+                  '',
                   'asset',
                   chunk.fileName,
-                  'js',
-                  toRelativeRuntime,
+                  opts.format,
                 )
                 const replacementString =
                   typeof replacement === 'string'
-                    ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+                    ? JSON.stringify(replacement).slice(1, -1)
                     : `"+${replacement.runtime}+"`
                 s.update(start, end, replacementString)
               }

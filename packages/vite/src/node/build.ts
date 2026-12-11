@@ -31,6 +31,11 @@ import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
 import { joinUrlSegments } from '../shared/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import { BaseEnvironment } from './baseEnvironment'
+import {
+  isRelativeBuiltUrl,
+  relativeBuiltUrl,
+  renderBuiltAssetUrl,
+} from './builtUrl'
 import type {
   EnvironmentOptions,
   InlineConfig,
@@ -75,6 +80,7 @@ import {
   asyncFlatten,
   createDebugger,
   displayTime,
+  encodeURIPath,
   getPkgName,
   mergeConfig,
   mergeWithDefaults,
@@ -1681,9 +1687,9 @@ function escapeId(id: string): string {
 
 const getResolveUrl = (path: string, URL = 'URL') => `new ${URL}(${path}).href`
 
-const getRelativeUrlFromDocument = (relativePath: string, umd = false) =>
+const getRelativeUrlFromDocument = (relativeUrl: string, umd = false) =>
   getResolveUrl(
-    `'${escapeId(partialEncodeURIPath(relativePath))}', ${
+    `'${escapeId(relativeUrl)}', ${
       umd ? `typeof document === 'undefined' ? location.href : ` : ''
     }document.currentScript && document.currentScript.tagName.toUpperCase() === 'SCRIPT' && document.currentScript.src || document.baseURI`,
   )
@@ -1694,9 +1700,12 @@ const getFileUrlFromFullPath = (path: string) =>
 const getFileUrlFromRelativePath = (path: string) =>
   getFileUrlFromFullPath(`__dirname + '/${escapeId(path)}'`)
 
+const getFileUrlFromRelativeUrl = (url: string) =>
+  getResolveUrl(`'${escapeId(url)}', ${getFileUrlFromFullPath('__filename')}`)
+
 const relativeUrlMechanisms: Record<
   InternalModuleFormat,
-  (relativePath: string) => string
+  (relativePath: string, encoded?: boolean) => string
 > = {
   // amd: (relativePath) => {
   //   if (relativePath[0] !== '.') relativePath = './' + relativePath
@@ -1704,34 +1713,44 @@ const relativeUrlMechanisms: Record<
   //     `require.toUrl('${escapeId(relativePath)}'), document.baseURI`,
   //   )
   // },
-  cjs: (relativePath) =>
-    `(typeof document === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath)})`,
-  es: (relativePath) =>
+  cjs: (relativePath, encoded) =>
+    `(typeof document === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath))})`,
+  es: (relativePath, encoded) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', import.meta.url`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', import.meta.url`,
     ),
-  iife: (relativePath) => getRelativeUrlFromDocument(relativePath),
+  iife: (relativePath, encoded) =>
+    getRelativeUrlFromDocument(
+      encoded ? relativePath : partialEncodeURIPath(relativePath),
+    ),
   // NOTE: make sure rollup generate `module` params
   // system: (relativePath) =>
   //   getResolveUrl(
   //     `'${escapeId(partialEncodeURIPath(relativePath))}', module.meta.url`,
   //   ),
-  umd: (relativePath) =>
-    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath, true)})`,
+  umd: (relativePath, encoded) =>
+    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath), true)})`,
 }
 /* end of copy */
 
 const customRelativeUrlMechanisms = {
   ...relativeUrlMechanisms,
-  'worker-iife': (relativePath) =>
+  'worker-iife': (relativePath, encoded = false) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', self.location.href`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', self.location.href`,
     ),
-} as const satisfies Record<string, (relativePath: string) => string>
+} as const satisfies Record<
+  string,
+  (relativePath: string, encoded?: boolean) => string
+>
 
 export type RenderBuiltAssetUrl = (
   filename: string,
@@ -1780,6 +1799,39 @@ export function toOutputFilePathInJS(
     return toRelative(filename, hostId)
   }
   return joinUrlSegments(decodedBase, filename)
+}
+
+export function renderAssetOutputUrlInJS(
+  context: PluginContext,
+  filename: string,
+  postfix: string,
+  type: 'asset' | 'public',
+  hostId: string,
+  format: InternalModuleFormat,
+): string | { runtime: string } {
+  const { environment } = context
+  const isWorker = environment.config.isWorker
+  const rendered = renderBuiltAssetUrl(
+    context,
+    filename,
+    postfix,
+    { type, hostId, hostType: 'js' },
+    relativeBuiltUrl,
+  )
+  if (rendered !== undefined) {
+    if (!isRelativeBuiltUrl(rendered)) return rendered
+    const formatKey = isWorker && format === 'iife' ? 'worker-iife' : format
+    return { runtime: customRelativeUrlMechanisms[formatKey](rendered, true) }
+  }
+  const url = toOutputFilePathInJS(
+    environment,
+    filename + postfix,
+    type,
+    hostId,
+    'js',
+    createToImportMetaURLBasedRelativeRuntime(format, isWorker),
+  )
+  return typeof url === 'string' ? encodeURIPath(url) : url
 }
 
 export function createToImportMetaURLBasedRelativeRuntime(
