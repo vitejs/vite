@@ -356,8 +356,25 @@ export async function asyncReplace(
   replacer: (match: RegExpExecArray) => string | Promise<string>,
 ): Promise<string> {
   let match: RegExpExecArray | null
-  let remaining = input
   let rewritten = ''
+  if (re.global) {
+    const clonedRe = new RegExp(re.source, re.flags)
+    let lastIndex = 0
+    while ((match = clonedRe.exec(input))) {
+      rewritten += input.slice(lastIndex, match.index)
+      rewritten += await replacer(match)
+      lastIndex = clonedRe.lastIndex
+      if (match[0].length === 0) {
+        if (lastIndex >= input.length) break
+        rewritten += input[lastIndex]
+        lastIndex++
+        clonedRe.lastIndex = lastIndex
+      }
+    }
+    rewritten += input.slice(lastIndex)
+    return rewritten
+  }
+  let remaining = input
   while ((match = re.exec(remaining))) {
     rewritten += remaining.slice(0, match.index)
     rewritten += await replacer(match)

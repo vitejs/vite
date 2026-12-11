@@ -13,6 +13,7 @@ import { isWindows } from '../../shared/utils'
 import {
   SourcemapEditor,
   asyncFlatten,
+  asyncReplace,
   bareImportRE,
   combineSourcemaps,
   extractHostnamesFromCerts,
@@ -1578,5 +1579,26 @@ describe('resolveServerUrls', () => {
 
     expect(result.network).toStrictEqual(['http://10.0.0.5:3000/'])
     expect(result.networkInterfaceNames).toStrictEqual([undefined])
+  })
+})
+
+describe('asyncReplace', () => {
+  test('replaces all matches for non-global RegExp', async () => {
+    const result = await asyncReplace('foo foo foo', /foo/, async () => 'bar')
+    expect(result).toBe('bar bar bar')
+  })
+
+  test('replaces all matches for global RegExp without skipping', async () => {
+    expect(await asyncReplace('foo foo foo', /foo/g, async () => 'bar')).toBe(
+      'bar bar bar',
+    )
+    expect(await asyncReplace('ab', /a|b/g, async () => 'X')).toBe('XX')
+    expect(
+      await asyncReplace('1 2 3 4', /\d/g, async (m) => `[${m[0]}]`),
+    ).toBe('[1] [2] [3] [4]')
+  })
+
+  test('handles zero-length matches with global RegExp', async () => {
+    expect(await asyncReplace('ab', /^|$/g, async () => '|')).toBe('|ab|')
   })
 })
