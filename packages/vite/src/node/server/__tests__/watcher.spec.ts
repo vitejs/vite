@@ -1,4 +1,9 @@
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
@@ -36,6 +41,63 @@ describe('watcher configuration', () => {
     })
     expect(server.watcher.add.toString()).not.toMatch(stubGetWatchedCode)
   })
+
+  it.skipIf(process.platform !== 'darwin')(
+    'ignores extended-attribute-only changes with FSEvents',
+    async (ctx) => {
+      const root = fs.mkdtempSync(
+        join(fs.realpathSync(tmpdir()), 'vite-xattr-'),
+      )
+      ctx.onTestFinished(() =>
+        fs.rmSync(root, { recursive: true, force: true }),
+      )
+      const attrFile = join(root, 'attributes.css')
+      const editedFile = join(root, 'edited.css')
+      fs.writeFileSync(attrFile, '')
+
+      const { watcher } = await createTestServer({
+        root,
+        server: { watch: { useFsEvents: true } },
+      })
+      if (!watcher.options.useFsEvents) ctx.skip()
+      await once(watcher, 'ready')
+
+      async function addFile(path: string) {
+        const added = once(watcher, 'add')
+        fs.writeFileSync(path, '')
+        expect((await added)[0]).toBe(path)
+      }
+      await addFile(editedFile)
+
+      const changes: string[] = []
+      watcher.on('change', (path) => changes.push(path))
+      fs.writeFileSync(editedFile, 'body {}')
+      await vi.waitFor(() => expect(changes).toContain(editedFile))
+      // Separate the two writes past chokidar's 50 ms change throttle.
+      await setTimeout(100)
+      expect(changes.filter((path) => path === editedFile)).toHaveLength(1)
+
+      // A notification for the initial fixture can arrive after 'ready'.
+      changes.length = 0
+      const attrEvents = new Set<string>()
+      watcher.on('raw', (_event, path, details) => {
+        if (details.changes.xattrs) attrEvents.add(path)
+      })
+      execFileSync('xattr', [
+        '-w',
+        'dev.vite.test',
+        'value',
+        attrFile,
+        editedFile,
+      ])
+      await vi.waitFor(() => {
+        expect(attrEvents).toContain(attrFile)
+        expect(attrEvents).toContain(editedFile)
+      })
+      await addFile(join(root, 'marker.css'))
+      expect(changes).toStrictEqual([])
+    },
+  )
 
   it('keeps the watcher closed when add is called after server close', async () => {
     const server = await createTestServer()
