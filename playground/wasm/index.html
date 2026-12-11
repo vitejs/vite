@@ -23,6 +23,13 @@
   <span class="result"></span>
 </div>
 
+<div class="hmr-source-wasm">
+  <h3>
+    import source, result should be 42, then 24 after the file is replaced
+  </h3>
+  <span class="result"></span>
+</div>
+
 <div>
   <h3>Importing as URL</h3>
   <span class="url"></span>
@@ -90,6 +97,7 @@
   import { answer } from './global.wasm'
   import { bumpCounter } from './global.wasm'
   import heavy from './heavy.wasm?init'
+  import source hmrSourceModule from './hmr.wasm'
   import { getResult } from './imports.js'
   import { imported_func } from './imports.js'
   import { exported_func } from './light-with-imports.wasm'
@@ -165,6 +173,20 @@
   import.meta.hot?.accept('./hmr.wasm?init', (m) => {
     testWasm(m.default, document.querySelector('.hmr-wasm .result'))
   })
+
+  async function testSourceWasm(module, resultElement) {
+    const instance = await WebAssembly.instantiate(module, {
+      imports: {
+        imported_func: (result) => (resultElement.textContent = result),
+      },
+    })
+    instance.exports.exported_func()
+  }
+
+  testSourceWasm(
+    hmrSourceModule,
+    document.querySelector('.hmr-source-wasm .result'),
+  )
 
   import lightUrl from './light.wasm?url'
   text('.url', lightUrl)
