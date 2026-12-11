@@ -32,6 +32,10 @@ export function createHMRHandlerForRunner(
         break
       }
       case 'full-reload': {
+        // only the browser's bundling-fallback page acts on these (see
+        // `client.ts`). A runner never shows that page, and resetting it here
+        // would break requests that are running.
+        if (payload.ifFallback) break
         const { triggeredBy } = payload
         const clearEntrypointUrls = triggeredBy
           ? getModulesEntrypoints(
