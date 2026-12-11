@@ -118,6 +118,7 @@ import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
 import { getChunkOriginalFileName } from './manifest'
 import { IIFE_BEGIN_RE, UMD_BEGIN_RE } from './oxc'
+import { getBuiltImportRewrites } from './renderBuiltImports'
 
 const decoder = new TextDecoder()
 // const debug = createDebugger('vite:css')
@@ -1273,6 +1274,14 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
         let importMapReverseMapping: Record<string, string> | undefined
         if (importMap) {
+          for (const [key, file] of Object.entries(importMap.mapping)) {
+            if (pureCssChunkNameSet.has(file)) {
+              delete importMap.content.imports[
+                this.environment.config.base + key
+              ]
+            }
+          }
+          importMap.asset.source = JSON.stringify(importMap.content)
           importMapReverseMapping = Object.fromEntries(
             Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
           )
@@ -1281,6 +1290,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           const chunk = bundle[file]
           if (chunk.type === 'chunk') {
             const importedPureCssChunkNames: string[] = []
+            const rewrittenSpecifiers: string[] = []
+            const rewrites = getBuiltImportRewrites(this, chunk.fileName)
             // remove pure css chunk from other chunk's imports,
             // and also register the emitted CSS files under the importer
             // chunks instead.
@@ -1295,17 +1306,29 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 importedAssets.forEach((file) =>
                   chunk.viteMetadata!.importedAssets.add(file),
                 )
-                importedPureCssChunkNames.push(
-                  importMapReverseMapping?.[file] ?? file,
-                )
+                const specifier = rewrites.find(
+                  (rewrite) =>
+                    rewrite.type === 'static-import' && rewrite.target === file,
+                )?.rendered
+                if (specifier === undefined) {
+                  importedPureCssChunkNames.push(
+                    importMapReverseMapping?.[file] ?? file,
+                  )
+                } else {
+                  rewrittenSpecifiers.push(specifier)
+                }
                 return false
               }
               return true
             })
-            if (importedPureCssChunkNames.length) {
+            if (
+              importedPureCssChunkNames.length ||
+              rewrittenSpecifiers.length
+            ) {
               chunk.code = getEmptyChunkReplacer(
                 importedPureCssChunkNames,
                 opts.format,
+                rewrittenSpecifiers,
               )(chunk.code, chunk.fileName)
             }
           }
@@ -1332,6 +1355,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           }
 
           removedPureCssFiles.set(fileName, emptyJsPlaceholder)
+          // The emitted import can still use the stable name after its map entry is removed.
+          const stableName = importMapReverseMapping?.[fileName]
+          if (stableName)
+            removedPureCssFiles.set(stableName, emptyJsPlaceholder)
           delete bundle[fileName]
           delete bundle[`${fileName}.map`]
         })
@@ -1460,6 +1487,7 @@ function isCssScopeToRendered(
 export function getEmptyChunkReplacer(
   pureCssChunkNames: string[],
   outputFormat: InternalModuleFormat,
+  rewrittenSpecifiers: string[] = [],
 ): (code: string, chunkFileName: string) => string {
   return (code, chunkFileName) => {
     // match the path of each pure css chunk relative to this chunk, so that
@@ -1472,6 +1500,11 @@ export function getEmptyChunkReplacer(
           ? escapeRegex(importPath)
           : `(?:\\./)?${escapeRegex(importPath)}`
       })
+      .concat(
+        rewrittenSpecifiers.map((specifier) =>
+          escapeRegex(JSON.stringify(specifier).slice(1, -1)),
+        ),
+      )
       .join('|')
 
     // for cjs, require calls might be chained by minifier using the comma operator.

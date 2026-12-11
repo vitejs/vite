@@ -454,7 +454,7 @@ export async function resolveEnvironmentPlugins(
         const appliedPlugins = (await asyncFlatten(arraify(applied))).filter(
           Boolean,
         ) as Plugin[]
-        for (let appliedPlugin of appliedPlugins) {
+        for (const appliedPlugin of appliedPlugins) {
           const ignoredHooks = ignoredEnvironmentPluginHooks.filter(
             (hook) => appliedPlugin[hook],
           )
@@ -462,18 +462,9 @@ export async function resolveEnvironmentPlugins(
             environment.logger.warnOnce(
               `Plugin "${appliedPlugin.name}" defines Vite-specific hooks (${ignoredHooks.join(', ')}) in a plugin returned from applyToEnvironment. These hooks will be ignored.`,
             )
-            // A plugin object can also be used directly by another environment.
-            const descriptors = Object.getOwnPropertyDescriptors(appliedPlugin)
-            for (const hook of ignoredHooks) {
-              descriptors[hook] = { value: undefined }
-            }
-            appliedPlugin = Object.create(
-              Object.getPrototypeOf(appliedPlugin),
-              descriptors,
-            ) as Plugin
           }
-          environmentPlugins.push(appliedPlugin)
         }
+        environmentPlugins.push(...appliedPlugins)
         continue
       }
     }
