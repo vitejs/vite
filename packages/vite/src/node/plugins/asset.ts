@@ -625,10 +625,7 @@ function formatBuiltAsset(
 ): string {
   if (resolved.type === 'reference') {
     if (format === 'js') {
-      const base = urlId
-        ? `import.meta.ROLLDOWN_FILE_URL_${resolved.referenceId}_${urlId}`
-        : `import.meta.ROLLDOWN_FILE_URL_${resolved.referenceId}`
-      return base
+      return `import.meta.ROLLDOWN_FILE_URL_${resolved.referenceId}${urlId ? `_${urlId}` : ''}`
     }
     return `__VITE_ASSET__${resolved.referenceId}${urlId ? `_${urlId}` : ''}__`
   }
