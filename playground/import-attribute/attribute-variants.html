@@ -1,0 +1,20 @@
+<p class="first"></p>
+<p class="second"></p>
+
+<script type="module">
+  import * as first from 'virtual:variant-first'
+  import * as second from 'virtual:variant-second'
+
+  function render([first, second]) {
+    if (first) document.querySelector('.first').textContent = first.value
+    if (second) document.querySelector('.second').textContent = second.value
+  }
+
+  render([first, second])
+  if (import.meta.hot) {
+    import.meta.hot.accept(
+      ['virtual:variant-first', 'virtual:variant-second'],
+      render,
+    )
+  }
+</script>

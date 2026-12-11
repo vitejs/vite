@@ -399,7 +399,7 @@ function optimizerResolvePlugin(
           ],
         },
       },
-      async handler(id, importer, resolveOpts) {
+      async handler(id, _importer, resolveOpts) {
         // The resolve plugin is used for createIdResolver and the depsOptimizer should be
         // disabled in that case, so deps optimization is opt-in when creating the plugin.
         const depsOptimizer =
@@ -410,6 +410,7 @@ function optimizerResolvePlugin(
           return
         }
 
+        const importer = resolveOpts.importerRawId
         const options: InternalResolveOptions = {
           isRequire: resolveOpts.kind === 'require-call',
           ...this.environment.config.resolve,
