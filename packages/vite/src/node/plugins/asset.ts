@@ -426,7 +426,15 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
     },
 
     watchChange(id) {
-      assetCache.get(this.environment)?.delete(normalizePath(id))
+      const cache = assetCache.get(this.environment)
+      if (!cache) return
+      // Keys such as `/a.png?inline` keep their query, so match the file part.
+      const file = normalizePath(id)
+      for (const key of cache.keys()) {
+        if (cleanUrl(key) === file) {
+          cache.delete(key)
+        }
+      }
     },
   }
 }

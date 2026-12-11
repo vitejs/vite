@@ -312,6 +312,9 @@
 <h2>?inline png import</h2>
 <code class="inline-png"></code>
 
+<h2>?inline import HMR</h2>
+<code class="query-hmr-inline"></code>
+
 <h2>?inline public png import</h2>
 <code class="inline-public-png"></code>
 
@@ -617,6 +620,12 @@
 
   import inlinePng from './nested/asset.png?inline'
   text('.inline-png', inlinePng)
+
+  import queryHmrInline from './nested/query-hmr-inline.svg?inline'
+  text('.query-hmr-inline', queryHmrInline)
+  import.meta.hot?.accept('./nested/query-hmr-inline.svg?inline', (m) => {
+    text('.query-hmr-inline', m.default)
+  })
 
   import inlinePublicPng from '/icon.png?inline'
   text('.inline-public-png', inlinePublicPng)
