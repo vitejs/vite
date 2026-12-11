@@ -761,14 +761,14 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
               // Using blob URL for SharedWorker results in multiple instances of a same worker
               workerConstructor === 'Worker'
                 ? `${jsContent}
-            const blob = typeof self !== "undefined" && self.Blob && new Blob([${
-              // NOTE: Revoke the objURL after creating the worker, otherwise it breaks WebKit-based browsers
-              workerType === 'classic'
-                ? `'(self.URL || self.webkitURL).revokeObjectURL(self.location.href);',`
-                : // `URL` is always available, in `Worker[type="module"]`
-                  `'URL.revokeObjectURL(import.meta.url);',`
-            }jsContent], { type: "text/javascript;charset=utf-8" });
             export default function WorkerWrapper(options) {
+              const blob = typeof self !== "undefined" && self.Blob && new Blob([${
+                // NOTE: Revoke the objURL after creating the worker, otherwise it breaks WebKit-based browsers
+                workerType === 'classic'
+                  ? `'(self.URL || self.webkitURL).revokeObjectURL(self.location.href);',`
+                  : // `URL` is always available, in `Worker[type="module"]`
+                    `'URL.revokeObjectURL(import.meta.url);',`
+              }jsContent], { type: "text/javascript;charset=utf-8" });
               let objURL;
               try {
                 objURL = blob && (self.URL || self.webkitURL).createObjectURL(blob);
