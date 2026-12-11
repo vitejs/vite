@@ -699,6 +699,36 @@ describe('full reload in full bundle mode', () => {
   })
 })
 
+describe('fallback page reload in full bundle mode', () => {
+  it.override('fullBundle', ['./fixtures/fallback-reload/entry.js'])
+  it.override('config', { server: { hmr: true } })
+
+  // the server sends this reload when the initial build finishes, which can
+  // happen while a request is already rendering
+  it('ignores a reload addressed to the bundling fallback page', async ({
+    environment,
+    runner,
+  }) => {
+    const mod = await runner.import('/fixtures/fallback-reload/entry.js')
+
+    const notifyListeners = vi.spyOn(runner.hmrClient!, 'notifyListeners')
+    environment.hot.send({ type: 'full-reload', path: '*', ifFallback: true })
+    // payloads are handled in order, so the reload is done once this one arrives
+    environment.hot.send({ type: 'custom', event: 'test:flush' })
+    await vi.waitFor(() =>
+      expect(notifyListeners).toHaveBeenCalledWith('test:flush', undefined),
+    )
+
+    // a lazy import started by a module from before a runtime reset loads its
+    // chunk into the new runtime and fails with a `MissingFactoryError`
+    expect(await mod.loadLazy()).toHaveProperty('value', 'lazy')
+    expect(notifyListeners).not.toHaveBeenCalledWith(
+      'vite:beforeFullReload',
+      expect.anything(),
+    )
+  })
+})
+
 describe('invalid package', () => {
   it.override('config', {
     environments: {
