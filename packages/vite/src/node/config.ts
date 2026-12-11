@@ -2506,7 +2506,7 @@ export async function loadConfigFromFile(
     const logger = createLogger(logLevel, { customLogger })
     checkBadCharactersInPath('The config path', 'file', resolvedPath, logger)
     logger.error(colors.red(`failed to load config from ${resolvedPath}`), {
-      error: e,
+      error: typeof e === 'object' && e != null ? e : undefined,
     })
     throw e
   }
