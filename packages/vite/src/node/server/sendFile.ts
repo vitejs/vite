@@ -48,11 +48,12 @@ export function sendFile(
   { path: file, stats }: StaticFile,
   headers: OutgoingHttpHeaders | undefined,
 ): void {
+  setHeaders(res, headers)
   const { size, mtime } = stats
   const etag = `W/"${size}-${mtime.getTime()}"`
-  if (sendNotModified(req, res, headers, etag)) return
+  if (sendNotModified(req, res, etag)) return
 
-  const body = selectBody(req, res, headers, {
+  const body = selectBody(req, res, {
     size,
     etag,
     lastModified: mtime.toUTCString(),
@@ -69,11 +70,14 @@ export function sendFile(
     })
   } else {
     const stream = fs.createReadStream(file, { start, end })
+    let opened = false
     stream.once('open', () => {
+      opened = true
       writeHeaders()
       stream.pipe(res)
     })
-    stream.once('error', (err) => (stream.pending ? next(err) : res.destroy()))
+    // once the file is open the response has begun, and can only be cut short
+    stream.once('error', (err) => (opened ? res.destroy() : next(err)))
     res.once('close', () => stream.destroy())
   }
 }
@@ -89,10 +93,11 @@ export function sendBytes(
   type: string | undefined,
   headers: OutgoingHttpHeaders | undefined,
 ): void {
-  if (sendNotModified(req, res, headers, etag)) return
+  setHeaders(res, headers)
+  if (sendNotModified(req, res, etag)) return
 
   const bytes = typeof source === 'string' ? Buffer.from(source) : source
-  const body = selectBody(req, res, headers, {
+  const body = selectBody(req, res, {
     size: bytes.byteLength,
     etag,
     lastModified: undefined,
@@ -104,18 +109,27 @@ export function sendBytes(
   res.end(bytes.subarray(body.start, body.end + 1))
 }
 
-function writeHeaders(
+/**
+ * Sets the configured headers. This is done before anything asynchronous, so
+ * that a value that is not valid throws where the caller can still catch it.
+ */
+function setHeaders(
   res: ServerResponse,
-  status: number,
   headers: OutgoingHttpHeaders | undefined,
-  etag: string | undefined,
 ): void {
-  res.statusCode = status
   if (headers) {
     for (const name in headers) {
       res.setHeader(name, headers[name]!)
     }
   }
+}
+
+function writeHeaders(
+  res: ServerResponse,
+  status: number,
+  etag: string | undefined,
+): void {
+  res.statusCode = status
   setDefaultHeader(res, 'Cache-Control', 'no-cache')
   if (etag) setDefaultHeader(res, 'ETag', etag)
 }
@@ -123,11 +137,10 @@ function writeHeaders(
 function sendNotModified(
   req: IncomingMessage,
   res: ServerResponse,
-  headers: OutgoingHttpHeaders | undefined,
   etag: string | undefined,
 ): boolean {
   if (!etag || !matchesEtag(req.headers['if-none-match'], etag)) return false
-  writeHeaders(res, 304, headers, etag)
+  writeHeaders(res, 304, etag)
   res.end()
   return true
 }
@@ -143,8 +156,9 @@ interface Body {
   start: number
   end: number
   /**
-   * Nothing is written to the response before the bytes are at hand, so that
-   * content that cannot be read is still answered as an error.
+   * The status and the headers that describe the content are not written
+   * before the bytes are at hand, so that content that cannot be read is
+   * still answered as an error.
    */
   writeHeaders: () => void
 }
@@ -156,7 +170,6 @@ interface Body {
 function selectBody(
   req: IncomingMessage,
   res: ServerResponse,
-  headers: OutgoingHttpHeaders | undefined,
   { size, etag, lastModified, type }: Content,
 ): Body | undefined {
   let start = 0
@@ -175,7 +188,7 @@ function selectBody(
       if (range[2]) end = Math.min(+range[2], end)
     }
     if (start > end) {
-      writeHeaders(res, 416, headers, etag)
+      writeHeaders(res, 416, etag)
       res.setHeader('Content-Range', `bytes */${size}`)
       res.end()
       return
@@ -183,7 +196,7 @@ function selectBody(
   }
 
   const writeBodyHeaders = () => {
-    writeHeaders(res, range ? 206 : 200, headers, etag)
+    writeHeaders(res, range ? 206 : 200, etag)
     if (type) {
       setDefaultHeader(
         res,

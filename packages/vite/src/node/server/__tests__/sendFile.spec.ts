@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { createFileFinder, sendBytes, sendFile } from '../sendFile'
 
 const large = Buffer.from(Array.from({ length: 100 * 1024 }, (_, i) => i % 251))
@@ -11,6 +11,7 @@ const large = Buffer.from(Array.from({ length: 100 * 1024 }, (_, i) => i % 251))
 let dir: string
 let server: http.Server
 let origin: string
+let errors = 0
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-send-file-'))
@@ -52,10 +53,17 @@ beforeAll(async () => {
       fs.rmSync(file.path)
     }
     const next = (err?: any) => {
+      errors++
       res.statusCode = 500
       res.end(err?.code)
     }
-    sendFile(req, res, next, file, { 'X-Configured': 'yes' })
+    try {
+      sendFile(req, res, next, file, {
+        'X-Configured': searchParams.has('invalid') ? 'y\nes' : 'yes',
+      })
+    } catch (e) {
+      next(e)
+    }
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -218,6 +226,34 @@ describe('sendFile', () => {
       expect(await res.text()).toBe('ENOENT')
     })
   }
+  for (const pathname of ['/file.txt', '/large.bin']) {
+    test(`throws for a configured header that is not valid on ${pathname}`, async () => {
+      const res = await get(pathname + '?invalid')
+      expect(res.status).toBe(500)
+      expect(await res.text()).toBe('ERR_INVALID_CHAR')
+    })
+  }
+
+  test('cuts the response short when a read fails after the first', async () => {
+    const read = fs.read
+    let reads = 0
+    const spy = vi.spyOn(fs, 'read').mockImplementation(((...args: any[]) => {
+      if (++reads === 2) {
+        args.at(-1)(Object.assign(new Error('EIO'), { code: 'EIO' }))
+      } else {
+        ;(read as any)(...args)
+      }
+    }) as typeof fs.read)
+    const errorsBefore = errors
+    try {
+      const res = await get('/large.bin')
+      expect(res.status).toBe(200)
+      await expect(res.arrayBuffer()).rejects.toThrow('terminated')
+      expect(errors).toBe(errorsBefore)
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })
 
 describe('sendBytes', () => {
