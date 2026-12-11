@@ -83,7 +83,15 @@ type FileToBuiltUrlResult =
  */
 type AssetUrlFormat = 'string' | 'js'
 
-const assetCache = new WeakMap<Environment, Map<string, FileToBuiltUrlResult>>()
+type CachedBuiltAsset = FileToBuiltUrlResult | Promise<FileToBuiltUrlResult>
+type AssetCacheEntry = Record<
+  'inline' | 'noInline',
+  CachedBuiltAsset | undefined
+> & {
+  automatic?: CachedBuiltAsset
+}
+
+const assetCache = new WeakMap<Environment, Map<string, AssetCacheEntry>>()
 
 /**
  * Emitted asset file names referenced from each chunk (keyed by preliminary
@@ -474,7 +482,10 @@ export async function fileToDevUrl(
   if (cleanedId.endsWith('.svg')) {
     const file = publicFile || cleanedId
     const content = await fsp.readFile(file)
-    if (shouldInline(environment, file, id, content, undefined, undefined)) {
+    if (
+      !noInlineRE.test(id) &&
+      shouldInlineByDefault(environment, file, id, content)
+    ) {
       return assetToDataURL(environment, file, content)
     }
   }
@@ -639,7 +650,7 @@ function formatBuiltAsset(
 
 /**
  * Register an asset to be emitted (if necessary) and return the structured result,
- * cached per id so the emitted file is shared.
+ * cached per ID and inlining outcome so equivalent requests share the result.
  */
 async function resolveBuiltAsset(
   pluginContext: PluginContext,
@@ -664,19 +675,81 @@ async function resolveBuiltAsset(
     }
   }
 
+  const inline = getAssetInlineOverride(pluginContext, id) ?? forceInline
   const cache = assetCache.get(environment)!
-  const cached = cache.get(id)
-  if (cached) {
-    return cached
+  let results = cache.get(id)
+  if (!results) {
+    results = { inline: undefined, noInline: undefined }
+    cache.set(id, results)
+  }
+  if (inline !== undefined) {
+    return resolveCachedBuiltAsset(pluginContext, id, results, inline)
   }
 
+  const automatic = results.automatic
+  if (automatic) {
+    return automatic
+  }
+  const file = cleanUrl(id)
+  const pending = fsp
+    .readFile(file)
+    .then((content) =>
+      resolveCachedBuiltAsset(
+        pluginContext,
+        id,
+        results,
+        shouldInlineByDefault(environment, file, id, content),
+        content,
+      ),
+    )
+  results.automatic = pending
+  try {
+    const result = await pending
+    results.automatic = result
+    return result
+  } catch (error) {
+    results.automatic = undefined
+    throw error
+  }
+}
+
+function resolveCachedBuiltAsset(
+  pluginContext: PluginContext,
+  id: string,
+  results: AssetCacheEntry,
+  inline: boolean,
+  content?: Buffer,
+): CachedBuiltAsset {
+  const cacheKey = inline ? 'inline' : 'noInline'
+  return (results[cacheKey] ??= resolveUncachedBuiltAsset(
+    pluginContext,
+    id,
+    inline,
+    content,
+  ).then(
+    (result) => {
+      results[cacheKey] = result
+      return result
+    },
+    (error) => {
+      results[cacheKey] = undefined
+      throw error
+    },
+  ))
+}
+
+async function resolveUncachedBuiltAsset(
+  pluginContext: PluginContext,
+  id: string,
+  inline: boolean,
+  content?: Buffer,
+): Promise<FileToBuiltUrlResult> {
+  const { environment } = pluginContext
   let { file, postfix } = splitFileAndPostfix(id)
-  const content = await fsp.readFile(file)
+  content ??= await fsp.readFile(file)
 
   let result: FileToBuiltUrlResult
-  if (
-    shouldInline(environment, file, id, content, pluginContext, forceInline)
-  ) {
+  if (inline) {
     result = {
       type: 'string',
       value: assetToDataURL(environment, file, content),
@@ -712,7 +785,6 @@ async function resolveBuiltAsset(
     }
   }
 
-  cache.set(id, result)
   return result
 }
 
@@ -765,23 +837,22 @@ export async function urlToBuiltUrl(
   )
 }
 
-function shouldInline(
+function getAssetInlineOverride(
+  pluginContext: PluginContext,
+  id: string,
+): boolean | undefined {
+  if (noInlineRE.test(id)) return false
+  if (inlineRE.test(id) || pluginContext.environment.config.build.lib)
+    return true
+  return pluginContext.getModuleInfo(id)?.isEntry ? false : undefined
+}
+
+function shouldInlineByDefault(
   environment: Environment,
   file: string,
   id: string,
   content: Buffer,
-  /** Should be passed only in build */
-  buildPluginContext: PluginContext | undefined,
-  forceInline: boolean | undefined,
 ): boolean {
-  if (noInlineRE.test(id)) return false
-  if (inlineRE.test(id)) return true
-  // Do build only checks if passed the plugin context during build
-  if (buildPluginContext) {
-    if (environment.config.build.lib) return true
-    if (buildPluginContext.getModuleInfo(id)?.isEntry) return false
-  }
-  if (forceInline !== undefined) return forceInline
   if (file.endsWith('.html')) return false
   // Don't inline SVG with fragments, as they are meant to be reused
   if (file.endsWith('.svg') && id.includes('#')) return false
