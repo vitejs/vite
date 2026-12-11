@@ -61,11 +61,17 @@ test('should get a 404 when using incorrect case', async () => {
   expect(iconPngResult.headers.get('Content-Type')).toBe('text/html')
   expect(iconPngResult.status).toBe(200)
 
-  expect((await fetchPath('bar')).headers.get('Content-Type')).toBe('')
+  expect((await fetchPath('bar')).headers.get('Content-Type')).toBeNull()
   // fallback to index.html
   const barResult = await fetchPath('BAR')
   expect(barResult.headers.get('Content-Type')).toContain('text/html')
   expect(barResult.status).toBe(200)
+})
+
+test('should serve a public file with the configured headers', async () => {
+  const res = await fetchPath('foo.txt?query')
+  expect(res.headers.get('Content-Type')).toBe('text/plain')
+  expect(res.headers.get('X-Configured')).toBe(isBuild ? 'preview' : 'server')
 })
 
 test('should fallback to index.html when accessing non-existent html file', async () => {

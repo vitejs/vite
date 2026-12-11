@@ -4,8 +4,8 @@ import compression from '@polka/compression'
 import { disableCache } from '@voidzero-dev/vite-task-client'
 import connect from 'connect'
 import corsMiddleware from 'cors'
-import sirv from 'sirv'
 import type { Connect } from '#dep-types/connect'
+import { cleanUrl } from '../shared/utils'
 import { resolveConfig } from './config'
 import type { InlineConfig, ResolvedConfig } from './config'
 import { DEFAULT_PREVIEW_PORT } from './constants'
@@ -35,10 +35,12 @@ import {
   BasicMinimalPluginContext,
   basePluginContextMeta,
 } from './server/pluginContainer'
+import { createFileFinder, sendFile } from './server/sendFile'
 import { bindCLIShortcuts } from './shortcuts'
 import type { BindCLIShortcutsOptions, ShortcutsState } from './shortcuts'
 import type { RequiredExceptFor } from './typeUtils'
 import {
+  decodeURIIfPossible,
   getServerUrlByHost,
   normalizePath,
   resolveHostname,
@@ -269,24 +271,20 @@ export async function preview(
     }
 
     // static assets
-    const headers = config.preview.headers
-    const viteAssetMiddleware = (...args: readonly [any, any?, any?]) =>
-      sirv(distDir, {
-        etag: true,
-        dev: true,
-        extensions: [],
-        ignores: false,
-        setHeaders(res) {
-          if (headers) {
-            for (const name in headers) {
-              res.setHeader(name, headers[name]!)
-            }
-          }
-        },
-        shouldServe(filePath) {
-          return shouldServeFile(filePath, distDir)
-        },
-      })(...args)
+    const findFile = createFileFinder(distDir)
+    const viteAssetMiddleware: Connect.NextHandleFunction = (
+      req,
+      res,
+      next,
+    ) => {
+      const pathname = cleanUrl(req.url!)
+      const file = findFile(decodeURIIfPossible(pathname) ?? pathname)
+      if (file && shouldServeFile(file.path, distDir)) {
+        sendFile(req, res, next, file, config.preview.headers)
+      } else {
+        next()
+      }
+    }
 
     app.use(viteAssetMiddleware)
 

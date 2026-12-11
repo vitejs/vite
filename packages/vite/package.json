@@ -125,7 +125,6 @@
     "rollup-plugin-license": "^3.7.2",
     "sass": "^1.108.2",
     "sass-embedded": "^1.108.2",
-    "sirv": "^3.0.2",
     "std-env": "^4.3.0",
     "strip-literal": "^4.0.0",
     "terser": "^5.51.4",

@@ -1,5 +1,13 @@
 import { expect, test } from 'vitest'
-import { editFile, getColor, isBuild, page } from '~utils'
+import {
+  editFile,
+  getColor,
+  isBuild,
+  isBundledDev,
+  isServe,
+  page,
+  viteTestUrl,
+} from '~utils'
 
 test('fs', async () => {
   expect(await page.textContent('.fs')).toMatch('[success] alias to fs path')
@@ -56,4 +64,9 @@ test('custom resolver', async () => {
   expect(await page.textContent('.custom-resolver')).toMatch(
     '[success] alias to custom-resolver path',
   )
+})
+
+test.runIf(isServe && !isBundledDev)('static file', async () => {
+  const res = await fetch(new URL('/@/static.txt', viteTestUrl))
+  expect(await res.text()).toBe('aliased static file\n')
 })
