@@ -10,6 +10,7 @@ import type {
 } from 'parse5'
 import colors from 'picocolors'
 import type {
+  MinimalPluginContext,
   OutputAsset,
   OutputBundle,
   OutputChunk,
@@ -473,12 +474,12 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const toOutputPublicFilePath = (url: string, attribute = true) => {
           const filename = url.slice(1)
           const { file, postfix } = splitFileAndPostfix(filename)
-          const rendered = renderBuiltAssetUrl(
+          const rendered = renderHtmlAssetUrl(
             this,
             file,
             postfix,
-            { type: 'public', hostId: relativeUrlPath, hostType: 'html' },
-            relativeBuiltUrl,
+            'public',
+            relativeUrlPath,
           )
           if (rendered !== undefined) {
             return attribute ? escapeHtml(rendered) : rendered
@@ -996,12 +997,12 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const toOutputAssetFilePath = (filename: string) =>
           (isExternalUrl(filename)
             ? undefined
-            : renderBuiltAssetUrl(
+            : renderHtmlAssetUrl(
                 this,
                 filename,
                 '',
-                { type: 'asset', hostId: relativeUrlPath, hostType: 'html' },
-                relativeBuiltUrl,
+                'asset',
+                relativeUrlPath,
               )) ?? toOutputFilePath(filename, 'asset')
 
         const isAsync = isAsyncScriptMap.get(config)!.get(normalizedId)!
@@ -1127,25 +1128,20 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           }
           const postfix = getAssetUrlPostfix(this.environment, urlId)
           return (
-            renderBuiltAssetUrl(
-              this,
-              file,
-              postfix,
-              { type: 'asset', hostId: relativeUrlPath, hostType: 'html' },
-              relativeBuiltUrl,
-            ) ?? encodeURIPath(toOutputFilePath(file, 'asset')) + postfix
+            renderHtmlAssetUrl(this, file, postfix, 'asset', relativeUrlPath) ??
+            encodeURIPath(toOutputFilePath(file, 'asset')) + postfix
           )
         })
 
         result = result.replace(publicAssetUrlRE, (_, fileHash) => {
           const filename = getPublicAssetFilename(fileHash, config)!
           const { file, postfix } = splitFileAndPostfix(filename)
-          const rendered = renderBuiltAssetUrl(
+          const rendered = renderHtmlAssetUrl(
             this,
             file,
             postfix,
-            { type: 'public', hostId: relativeUrlPath, hostType: 'html' },
-            relativeBuiltUrl,
+            'public',
+            relativeUrlPath,
           )
           if (rendered !== undefined) return rendered
           const publicAssetPath = toOutputFilePath(filename, 'public')
@@ -1605,6 +1601,50 @@ function isEntirelyImport(code: string) {
     }
   }
   return true
+}
+
+function renderHtmlAssetUrl(
+  context: MinimalPluginContext,
+  filename: string,
+  postfix: string,
+  type: 'asset' | 'public',
+  hostId: string,
+): string | undefined {
+  return renderBuiltAssetUrl(
+    context,
+    filename,
+    postfix,
+    { type, hostId, hostType: 'html' },
+    relativeBuiltUrl,
+  )
+}
+
+/**
+ * Render the URL of an emitted file for an HTML tag created by a plugin.
+ * Pass the context and absolute HTML filename from `transformIndexHtml`.
+ * Returns undefined outside a build.
+ */
+export function renderBuiltUrlForHtml(
+  context: MinimalPluginContextWithoutEnvironment,
+  filename: string,
+  htmlFilename: string,
+): string | undefined {
+  const buildContext = context as MinimalPluginContext
+  const { environment } = buildContext
+  if (environment?.mode !== 'build') return
+  const config = environment.getTopLevelConfig()
+  const relativePath = normalizePath(path.relative(config.root, htmlFilename))
+  return (
+    renderHtmlAssetUrl(buildContext, filename, '', 'asset', relativePath) ??
+    toOutputFilePathInHtml(
+      filename,
+      'asset',
+      htmlFilename,
+      'html',
+      config,
+      (file) => getBaseInHTML(relativePath, config) + file,
+    )
+  )
 }
 
 function getBaseInHTML(urlRelativePath: string, config: ResolvedConfig) {
