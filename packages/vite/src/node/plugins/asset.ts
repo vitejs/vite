@@ -491,7 +491,7 @@ export async function fileToDevUrl(
     config.server.fs.strict === 'extended'
   ) {
     // Asset URLs are fetched by the browser even when emitted by SSR.
-    const { safeModulePaths } = config.environments.client
+    const { safeModulePaths } = config.environments.client!
     const requestId = id.split('#', 1)[0]
     safeModulePaths.addId(requestId)
     if (isCSSRequest(requestId) && !isDirectRequest(requestId)) {
