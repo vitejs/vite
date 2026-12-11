@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { OutputChunk, RenderedChunk } from 'rolldown'
 import { viteManifestPlugin as nativeManifestPlugin } from 'rolldown/experimental'
 import { type Environment, perEnvironmentPlugin } from '..'
+import { isWindows, slash } from '../../shared/utils'
 import type { BuildEnvironment } from '../build'
 import { perEnvironmentState } from '../environment'
 import type { Plugin } from '../plugin'
@@ -209,8 +210,14 @@ export function getChunkOriginalFileName(
   root: string,
   isLegacy: boolean,
 ): string | undefined {
-  if (chunk.facadeModuleId) {
-    let name = normalizePath(path.relative(root, chunk.facadeModuleId))
+  const id = chunk.facadeModuleId
+  if (id) {
+    // Relativizing a virtual id would resolve it against the process cwd.
+    let name = id.startsWith('\0')
+      ? isWindows
+        ? slash(id)
+        : id
+      : normalizePath(path.relative(root, id))
     if (isLegacy && !chunk.name.includes('-legacy')) {
       const ext = path.extname(name)
       const endPos = ext.length !== 0 ? -ext.length : undefined
