@@ -417,19 +417,30 @@ const devHtmlHook: IndexHtmlTransformHook = async (
 
   html = s.toString()
 
-  return {
-    html,
-    tags: [
-      {
-        tag: 'script',
-        attrs: {
-          type: 'module',
-          src: path.posix.join(base, CLIENT_PUBLIC_PATH),
-        },
-        injectTo: 'head-prepend',
-      },
-    ],
+  // Insert the client script after authored classic scripts but before the
+  // first module script or modulepreload link, so a classic script can
+  // insert an import map at runtime before any module load is triggered.
+  // Module scripts are deferred and execute in document order, so the
+  // client still runs before the entry module.
+  const clientScript = `<script type="module" src="${escapeHTML(
+    path.posix.join(base, CLIENT_PUBLIC_PATH),
+  )}"></script>`
+  const firstModuleRE =
+    /[ \t]*<script[^>]*type\s*=\s*(?:"module"|'module'|module)[^>]*>|[ \t]*<link[^>]*rel\s*=\s*(?:"modulepreload"|'modulepreload'|modulepreload)[\s\S]*?>/i
+  const firstModuleIndex = html.search(firstModuleRE)
+  if (firstModuleIndex >= 0) {
+    html =
+      html.slice(0, firstModuleIndex) +
+      clientScript +
+      '\n' +
+      html.slice(firstModuleIndex)
+  } else if (/<\/head>/i.test(html)) {
+    html = html.replace(/([ \t]*)<\/head>/i, `$1${clientScript}\n$&`)
+  } else {
+    html = clientScript + '\n' + html
   }
+
+  return { html, tags: [] }
 }
 
 export function indexHtmlMiddleware(

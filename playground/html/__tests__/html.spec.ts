@@ -399,6 +399,16 @@ describe('importmap', () => {
       'An import map is added after module script load was triggered.',
     )
   })
+
+  test('dynamically inserted importmap should work in dev', async () => {
+    await page.goto(viteTestUrl + '/dynamicImportmap.html')
+    expect(await page.textContent('#dynamic-importmap')).toBe(
+      'dynamic importmap ok',
+    )
+    expect(browserLogs).not.toContain(
+      'An import map is added after module script load was triggered.',
+    )
+  })
 })
 
 describe('side-effects', () => {
