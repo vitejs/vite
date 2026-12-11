@@ -5,6 +5,7 @@ import {
   isBuild,
   isBundledDev,
   isServe,
+  isWindows,
   page,
   viteTestUrl,
 } from '~utils'
@@ -66,7 +67,8 @@ test('custom resolver', async () => {
   )
 })
 
-test.runIf(isServe && !isBundledDev)('static file', async () => {
+// on Windows the alias replacement is a native path, which is not mapped into the root
+test.runIf(isServe && !isBundledDev && !isWindows)('static file', async () => {
   const res = await fetch(new URL('/@/static.txt', viteTestUrl))
   expect(await res.text()).toBe('aliased static file\n')
 })
