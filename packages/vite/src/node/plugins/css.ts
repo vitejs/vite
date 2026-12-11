@@ -2071,7 +2071,29 @@ export async function preprocessCSS(
     config,
   )
 
-  return await compileCSS(environment, filename, code, workerController)
+  // `postcss-import` inlines the imported files as-is, so their relative urls
+  // are still relative to the imported file. rebase them onto `filename`.
+  const rootDir = path.dirname(path.resolve(filename))
+  const rebase: CssUrlResolver = (url, importer) => {
+    const importerDir = importer
+      ? path.dirname(path.resolve(importer))
+      : rootDir
+    if (
+      importerDir === rootDir ||
+      url[0] === '/' ||
+      url[0] === '#' ||
+      isExternalUrl(url) ||
+      isDataUrl(url)
+    ) {
+      return [url, undefined]
+    }
+    return [
+      normalizePath(path.relative(rootDir, path.resolve(importerDir, url))),
+      undefined,
+    ]
+  }
+
+  return await compileCSS(environment, filename, code, workerController, rebase)
 }
 
 export async function formatPostcssSourceMap(
