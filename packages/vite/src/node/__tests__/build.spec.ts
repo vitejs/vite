@@ -22,6 +22,7 @@ import {
   vi,
 } from 'vitest'
 import { BuildEnvironment, normalizePath, resolveConfig } from '..'
+import type { UserConfig } from '..'
 import type { LibraryFormats, LibraryOptions } from '../build'
 import {
   ChunkMetadataMap,
@@ -467,6 +468,97 @@ describe('build', () => {
     expect(entry?.code).toContain('?dpl=id&marker=other')
     expect(css?.source.toString()).toContain('?dpl=id&marker=value')
     expect(css?.source.toString()).toContain('?dpl=id&marker=other')
+  })
+
+  describe('renderBuiltUrl for preloaded dynamic imports', () => {
+    async function buildLazyChunk(
+      renderBuiltUrl: NonNullable<UserConfig['experimental']>['renderBuiltUrl'],
+      importQuery = '',
+    ) {
+      const result = (await build({
+        root: resolve(dirname, 'packages/build-project'),
+        logLevel: 'silent',
+        build: { write: false, minify: false },
+        experimental: { renderBuiltUrl },
+        plugins: [
+          {
+            name: 'test',
+            resolveId(id) {
+              if (id === 'entry.js' || id === 'lazy.js' || id === 'lazy.css') {
+                return '\0' + id
+              }
+            },
+            load(id) {
+              if (id === '\0entry.js') {
+                return `import('lazy.js').then((m) => console.log(m.default))`
+              }
+              if (id === '\0lazy.js') {
+                return `import 'lazy.css'\nexport default 'lazy'`
+              }
+              if (id === '\0lazy.css') {
+                return `.lazy { color: red }`
+              }
+            },
+            renderChunk(code) {
+              return importQuery
+                ? code.replace(/(import\("[^"]+\.js)"/, `$1${importQuery}"`)
+                : null
+            },
+          },
+        ],
+      })) as RolldownOutput
+      const chunks = result.output.filter(
+        (output): output is OutputChunk => output.type === 'chunk',
+      )
+      const entry = chunks.find((chunk) => chunk.isEntry)
+      const lazy = chunks.find((chunk) => !chunk.isEntry)
+      assert(entry && lazy)
+      return { code: entry.code, lazyFile: lazy.fileName }
+    }
+
+    test('uses the runtime URL in the import() call', async () => {
+      const { code, lazyFile } = await buildLazyChunk(
+        (filename, { hostType }) =>
+          hostType === 'js'
+            ? { runtime: `window.__cdn + ${JSON.stringify('/' + filename)}` }
+            : undefined,
+      )
+      const runtimeUrl = `window.__cdn + ${JSON.stringify('/' + lazyFile)}`
+      expect(code).toContain(`import(${runtimeUrl})`)
+      expect(code).toContain(`[${runtimeUrl},`)
+    })
+
+    test('uses the string URL in the import() call', async () => {
+      const { code, lazyFile } = await buildLazyChunk(
+        (filename, { hostType }) =>
+          hostType === 'js' ? `https://cdn.example.com/${filename}` : undefined,
+      )
+      expect(code).toContain(
+        `import(${JSON.stringify(`https://cdn.example.com/${lazyFile}`)})`,
+      )
+    })
+
+    test('keeps the query of the import specifier', async () => {
+      const { code, lazyFile } = await buildLazyChunk(
+        (filename, { hostType }) =>
+          hostType === 'js'
+            ? { runtime: `window.__cdn + ${JSON.stringify('/' + filename)}` }
+            : undefined,
+        '?v=1',
+      )
+      expect(code).toContain(
+        `import((window.__cdn + ${JSON.stringify('/' + lazyFile)})+"?v=1")`,
+      )
+    })
+
+    test('keeps the relative specifier when renderBuiltUrl returns relative', async () => {
+      const { code, lazyFile } = await buildLazyChunk(() => ({
+        relative: true,
+      }))
+      expect(code).toContain(
+        `import(${JSON.stringify('./' + basename(lazyFile))})`,
+      )
+    })
   })
 
   test('top-level input is used as the default build entry', async () => {
