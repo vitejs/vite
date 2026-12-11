@@ -93,7 +93,7 @@ describe('build', () => {
             expect(
               runRenderBuiltUrlHooks(
                 this,
-                getRenderBuiltUrlPlugins(this),
+                getRenderBuiltUrlPlugins(this, 'asset'),
                 { type: 'raw', value: 'input' },
                 { type: 'asset', hostId: 'entry.js', hostType: 'js' },
               ),
@@ -538,6 +538,78 @@ describe('build', () => {
     expect(entry?.code).toContain('?dpl=id&marker=other')
     expect(css?.source.toString()).toContain('?dpl=id&marker=value')
     expect(css?.source.toString()).toContain('?dpl=id&marker=other')
+  })
+
+  test('experimental.renderBuiltUrl takes precedence over the plugin hook', async () => {
+    const hook = vi.fn()
+    const result = (await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: { write: false },
+      experimental: { renderBuiltUrl: (filename) => '/original/' + filename },
+      plugins: [
+        {
+          name: 'precedence',
+          renderBuiltUrl: hook,
+          resolveId(id) {
+            if (id === 'entry.js') return '\0entry.js'
+          },
+          load(id) {
+            if (id === '\0entry.js') return 'console.log("entry")'
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    expect(hook).not.toHaveBeenCalled()
+    const html = result.output.find((file) => file.fileName === 'index.html')
+    assert(html?.type === 'asset')
+    expect(html.source).toContain('/original/assets/')
+  })
+
+  test('renderBuiltUrl renders built and public asset URLs in HTML, CSS, and JS', async () => {
+    const root = resolve(dirname, 'fixtures/render-built-assets')
+
+    const result = (await build({
+      root,
+      base: './',
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+        assetsInlineLimit: 0,
+        rolldownOptions: {
+          output: { assetFileNames: 'assets/[name] # %[extname]' },
+        },
+      },
+      plugins: [
+        {
+          name: 'rewrite-assets',
+          renderBuiltUrl(specifier, { hostType }) {
+            if (specifier.type === 'url' && specifier.value.hash === '#icon') {
+              const { value } = specifier
+              assert('searchParams' in value && value.searchParams)
+              expect(value.searchParams.get('original')).toBe('1')
+              value.searchParams.set('host', hostType)
+            }
+            return specifier
+          },
+        },
+      ],
+    })) as RolldownOutput
+    const js = result.output.find((file) => file.type === 'chunk')?.code
+    const outputs = result.output.filter((file) => file.type === 'asset')
+    const css = outputs.find((file) => file.fileName.endsWith('.css'))?.source
+    const html = outputs.find((file) => file.fileName === 'index.html')?.source
+    expect(js).toContain('./asset%20%23%20%25.svg?original=1&host=js#icon')
+    expect(js).toContain('../public.svg?original=1&host=js#icon')
+    expect(js).toContain('import.meta.url')
+    expect(css).toContain('./asset%20%23%20%25.svg?original=1&host=css#icon')
+    expect(css).toContain('../public.svg?original=1&host=css#icon')
+    expect(html).toContain(
+      './assets/asset%20%23%20%25.svg?original=1&host=html#icon',
+    )
+    expect(html).toContain('./public.svg?original=1&amp;host=html#icon')
   })
 
   test('top-level input is used as the default build entry', async () => {

@@ -1,4 +1,6 @@
+import path from 'node:path'
 import type { MinimalPluginContext } from 'rolldown'
+import { joinUrlSegments, splitFileAndPostfix } from '../shared/utils'
 import type { BuildEnvironment } from './build'
 import type { PluginWithRequiredHook } from './plugin'
 import { getHookHandler, getSortedPluginsByHook } from './plugins'
@@ -55,9 +57,10 @@ const sortedPlugins = new WeakMap<
   PluginWithRequiredHook<'renderBuiltUrl'>[]
 >()
 
-export function getRenderBuiltUrlPlugins({
-  environment,
-}: MinimalPluginContext): readonly PluginWithRequiredHook<'renderBuiltUrl'>[] {
+export function getRenderBuiltUrlPlugins(
+  { environment }: MinimalPluginContext,
+  type: RenderBuiltUrlType,
+): readonly PluginWithRequiredHook<'renderBuiltUrl'>[] {
   if (
     environment.mode !== 'build' ||
     environment.config.experimental.renderBuiltUrl
@@ -69,7 +72,11 @@ export function getRenderBuiltUrlPlugins({
     plugins = getSortedPluginsByHook('renderBuiltUrl', environment.plugins)
     sortedPlugins.set(environment, plugins)
   }
-  return plugins
+  return plugins.filter(({ renderBuiltUrl }) => {
+    const types =
+      typeof renderBuiltUrl === 'object' && renderBuiltUrl.filter?.type
+    return !types || types.includes(type)
+  })
 }
 
 export function runRenderBuiltUrlHooks(
@@ -79,9 +86,6 @@ export function runRenderBuiltUrlHooks(
   info: RenderBuiltUrlInfo,
 ): BuiltAssetSpecifier {
   for (const { renderBuiltUrl } of plugins) {
-    const types =
-      typeof renderBuiltUrl === 'object' && renderBuiltUrl.filter?.type
-    if (types && !types.includes(info.type)) continue
     specifier = getHookHandler(renderBuiltUrl).call(
       context as ThisParameterType<RenderBuiltUrlHook>,
       specifier,
@@ -89,4 +93,131 @@ export function runRenderBuiltUrlHooks(
     )
   }
   return specifier
+}
+
+const authorityRE = /^([a-z][a-z\d+.-]*:)?\/\/([^/?#]*)/i
+const colonInFirstPathSegmentRE = /^[^/:]*:/
+const absoluteUrlRE = /^[a-z][a-z\d+.-]*:/i
+
+export function parseBuiltAssetSpecifier(url: string): BuiltAssetSpecifier {
+  const authority = authorityRE.exec(url)
+  const pathAndQuery = authority ? url.slice(authority[0].length) : url
+  const { file: pathname, postfix } = splitFileAndPostfix(pathAndQuery)
+  const hashIndex = postfix.indexOf('#')
+  const search = hashIndex < 0 ? postfix : postfix.slice(0, hashIndex)
+  const hash = hashIndex < 0 ? undefined : postfix.slice(hashIndex)
+  const searchParams = new URLSearchParams(search)
+
+  if (authority) {
+    const [, protocol, host] = authority
+    const urlWithScheme = `vite://${host}`
+    if (URL.canParse(urlWithScheme)) {
+      const parsed = new URL(urlWithScheme)
+      return {
+        type: 'url',
+        value: {
+          protocol,
+          hostname: parsed.hostname,
+          username: parsed.username || undefined,
+          password: parsed.password || undefined,
+          port: parsed.port ? Number(parsed.port) : undefined,
+          pathname,
+          searchParams,
+          hash,
+        },
+      }
+    }
+  } else if (!colonInFirstPathSegmentRE.test(pathname)) {
+    return { type: 'url', value: { pathname, searchParams, hash } }
+  }
+  return { type: 'raw', value: url }
+}
+
+export function stringifyBuiltAssetSpecifier(
+  specifier: BuiltAssetSpecifier,
+): string {
+  if (specifier.type === 'raw') return specifier.value
+  const {
+    protocol,
+    username,
+    password,
+    hostname,
+    port,
+    pathname,
+    searchParams,
+    hash,
+  }: UrlComponents = specifier.value
+  let authority = ''
+  if (hostname !== undefined) {
+    const scheme = protocol ? `${protocol.replace(/:$/, '')}:` : ''
+    const userinfo =
+      username || password
+        ? `${username ?? ''}${password ? `:${password}` : ''}@`
+        : ''
+    authority = `${scheme}//${userinfo}${hostname}${port === undefined ? '' : `:${port}`}`
+  }
+  const urlPath = pathname ?? ''
+  const search = searchParams?.toString()
+  return (
+    authority +
+    (authority && urlPath && !urlPath.startsWith('/') ? '/' : '') +
+    urlPath +
+    (search ? `?${search}` : '') +
+    (hash ? `#${hash.replace(/^#/, '')}` : '')
+  )
+}
+
+export function renderBuiltUrl(
+  context: MinimalPluginContext,
+  url: string,
+  info: RenderBuiltUrlInfo,
+  plugins: ReturnType<
+    typeof getRenderBuiltUrlPlugins
+  > = getRenderBuiltUrlPlugins(context, info.type),
+): string | undefined {
+  if (!plugins.length) return
+  const original = parseBuiltAssetSpecifier(url)
+  const serialized = stringifyBuiltAssetSpecifier(original)
+  const result = stringifyBuiltAssetSpecifier(
+    runRenderBuiltUrlHooks(context, plugins, original, info),
+  )
+  return result === serialized ? url : result
+}
+
+export function encodeBuiltUrlPath(filename: string): string {
+  return encodeURI(filename)
+    .replaceAll('#', '%23')
+    .replaceAll('?', '%3F')
+    .replace(/!~%7B([\w$]{1,17})%7D~/g, '!~{$1}~')
+}
+
+export function relativeBuiltUrl(filename: string, hostId: string): string {
+  const relative = path.posix.relative(path.posix.dirname(hostId), filename)
+  return relative.startsWith('../') ? relative : `./${relative}`
+}
+
+export function isRelativeBuiltUrl(url: string): boolean {
+  return !url.startsWith('/') && !absoluteUrlRE.test(url)
+}
+
+export function renderBuiltAssetUrl(
+  context: MinimalPluginContext,
+  filename: string,
+  postfix: string,
+  info: RenderBuiltUrlInfo,
+  toRelative: (filename: string, hostId: string) => string,
+): string | undefined {
+  const plugins = getRenderBuiltUrlPlugins(context, info.type)
+  if (!plugins.length) return
+  const { base, consumer } = context.environment.config
+  const relative = (base === '' || base === './') && consumer !== 'server'
+  const pathname = encodeBuiltUrlPath(
+    relative ? toRelative(filename, info.hostId) : filename,
+  )
+  return renderBuiltUrl(
+    context,
+    (relative ? pathname : joinUrlSegments(base, pathname)) + postfix,
+    info,
+    plugins,
+  )
 }

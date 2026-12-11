@@ -1,0 +1,7 @@
+.built {
+  background: url('./asset.svg?original=1#icon');
+}
+
+.public {
+  background: url('/public.svg?original=1#icon');
+}
