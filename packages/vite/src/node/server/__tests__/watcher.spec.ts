@@ -216,10 +216,14 @@ describe('watcher configuration', () => {
       })
 
       // Verify that serving app files inside root is allowed and does not return 403
-      expect(checkLoadingAccess(server.config, appFile)).toBe('allowed')
+      expect(checkLoadingAccess(server.environments.client, appFile)).toBe(
+        'allowed',
+      )
 
       // Verify that accessing sibling .git internals outside the root is denied
-      expect(checkLoadingAccess(server.config, gitInternalFile)).toBe('denied')
+      expect(
+        checkLoadingAccess(server.environments.client, gitInternalFile),
+      ).toBe('denied')
 
       // Verify that chokidar watcher can watch the root inside ancestor .git
       await new Promise((resolve) => server!.watcher.once('ready', resolve))
