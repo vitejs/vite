@@ -153,8 +153,36 @@ function err(e: string, pos: number) {
 function parseGlobOptions(
   rawOpts: string,
   optsStartIndex: number,
+  optionsNode: ESTree.ObjectExpression,
   logger?: Logger,
 ): ParsedGeneralImportGlobOptions {
+  const getOptionProperty = (object: ESTree.ObjectExpression, key: string) => {
+    for (let i = object.properties.length - 1; i >= 0; i--) {
+      const property = object.properties[i]
+      if (property.type !== 'Property') continue
+      const propertyKey =
+        property.key.type === 'Identifier'
+          ? property.key.name
+          : property.key.type === 'Literal' &&
+              typeof property.key.value === 'string'
+            ? property.key.value
+            : undefined
+      if (propertyKey === key) return property
+    }
+  }
+  const propertyPos = (
+    object: ESTree.ObjectExpression,
+    key: string,
+    target: 'key' | 'value' = 'value',
+  ) => {
+    const property = getOptionProperty(object, key)
+    if (!property) return optsStartIndex
+    const node = target === 'key' ? property.key : property.value
+    return optsStartIndex - optionsNode.start + node.start
+  }
+  const optionPos = (key: string, target: 'key' | 'value' = 'value') =>
+    propertyPos(optionsNode, key, target)
+
   let opts: GeneralImportGlobOptions = {}
   try {
     opts = evalValue(rawOpts)
@@ -171,7 +199,7 @@ function parseGlobOptions(
 
   for (const key in opts) {
     if (!(key in knownOptions)) {
-      throw err(`Unknown glob option "${key}"`, optsStartIndex)
+      throw err(`Unknown glob option "${key}"`, optionPos(key, 'key'))
     }
     const allowedTypes = knownOptions[key as keyof typeof knownOptions]
     const valueType = typeof opts[key as keyof GeneralImportGlobOptions]
@@ -180,14 +208,14 @@ function parseGlobOptions(
         `Expected glob option "${key}" to be of type ${allowedTypes.join(
           ' or ',
         )}, but got ${valueType}`,
-        optsStartIndex,
+        optionPos(key),
       )
     }
   }
 
   if (opts.base) {
     if (opts.base[0] === '!') {
-      throw err('Option "base" cannot start with "!"', optsStartIndex)
+      throw err('Option "base" cannot start with "!"', optionPos('base'))
     } else if (
       opts.base[0] !== '/' &&
       !opts.base.startsWith('./') &&
@@ -195,7 +223,7 @@ function parseGlobOptions(
     ) {
       throw err(
         `Option "base" must start with '/', './' or '../', but got "${opts.base}"`,
-        optsStartIndex,
+        optionPos('base'),
       )
     }
   }
@@ -204,9 +232,12 @@ function parseGlobOptions(
     for (const key in opts.query) {
       const value = opts.query[key]
       if (!['string', 'number', 'boolean'].includes(typeof value)) {
+        const queryNode = getOptionProperty(optionsNode, 'query')?.value
         throw err(
           `Expected glob option "query.${key}" to be of type string, number, or boolean, but got ${typeof value}`,
-          optsStartIndex,
+          queryNode?.type === 'ObjectExpression'
+            ? propertyPos(queryNode, key)
+            : optionPos('query'),
         )
       }
     }
@@ -230,7 +261,7 @@ function parseGlobOptions(
     if (opts.import && opts.import !== 'default' && opts.import !== '*')
       throw err(
         `Option "import" can only be "default" or "*" when "as" is "${opts.as}", but got "${opts.import}"`,
-        optsStartIndex,
+        optionPos('import'),
       )
     opts.import = opts.import || 'default'
   }
@@ -238,7 +269,7 @@ function parseGlobOptions(
   if (opts.as && opts.query)
     throw err(
       'Options "as" and "query" cannot be used together',
-      optsStartIndex,
+      optionPos('query', 'key'),
     )
 
   if (opts.as) opts.query = opts.as
@@ -302,6 +333,7 @@ export async function parseImportGlob(
     const arg2 = ast.arguments[1]
 
     const globs: string[] = []
+    const globsPos: number[] = []
 
     const validateLiteral = (
       element: ESTree.Expression | ESTree.SpreadElement | null,
@@ -314,6 +346,7 @@ export async function parseImportGlob(
             start + element.start,
           )
         globs.push(element.value)
+        globsPos.push(start + element.start)
       } else if (element.type === 'TemplateLiteral') {
         if (element.expressions.length !== 0) {
           throw err(
@@ -322,6 +355,7 @@ export async function parseImportGlob(
           )
         }
         globs.push(element.quasis[0].value.raw)
+        globsPos.push(start + element.start)
       } else {
         throw err('Could only use literals', start + element.start)
       }
@@ -347,13 +381,21 @@ export async function parseImportGlob(
       options = parseGlobOptions(
         code.slice(start + arg2.start, start + arg2.end),
         start + arg2.start,
+        arg2,
         logger,
       )
     }
 
     const globsResolved = await Promise.all(
-      globs.map((glob) =>
-        toAbsoluteGlob(glob, root, importer, resolveId, options.base),
+      globs.map((glob, i) =>
+        toAbsoluteGlob(glob, root, importer, resolveId, options.base).catch(
+          (e: unknown) => {
+            if (e instanceof Error) {
+              ;(e as RollupError).pos ??= globsPos[i]
+            }
+            throw e
+          },
+        ),
       ),
     )
     const isRelative = globs.every((i) => '.!'.includes(i[0]))
@@ -460,7 +502,11 @@ export async function transformGlobImport(
           onlyValues,
         }) => {
           if (!dir && !options.base && isRelative) {
-            throw new Error("In virtual modules, all globs must start with '/'")
+            const error = new Error(
+              "In virtual modules, all globs must start with '/'",
+            ) as RollupError
+            error.pos = start
+            throw error
           }
 
           const cwd = getCommonBase(globsResolved) ?? root

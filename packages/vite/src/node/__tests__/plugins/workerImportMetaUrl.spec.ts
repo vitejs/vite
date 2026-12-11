@@ -175,14 +175,21 @@ new Worker(
     ).rejects.toThrow('Expected worker options to be an object, got string')
   })
 
+  test('adjusts parse error positions for worker options', async () => {
+    const code =
+      'new Worker(new URL("./worker.js", import.meta.url), { type: })'
+    await expect(transform(code)).rejects.toMatchObject({
+      pos: code.indexOf('})'),
+    })
+  })
+
   test('throws an error when non-literal type field in worker options', async () => {
-    await expect(
-      transform(
-        'const type = "module"; new Worker(new URL("./worker.js", import.meta.url), { type })',
-      ),
-    ).rejects.toThrow(
-      'Expected worker options type property to be a literal value.',
-    )
+    const code =
+      'const type = "module"; new Worker(new URL("./worker.js", import.meta.url), { type })'
+    await expect(transform(code)).rejects.toMatchObject({
+      message: 'Expected worker options type property to be a literal value.',
+      pos: code.indexOf('type }'),
+    })
   })
 
   test('throws an error when spread operator used without the type field', async () => {
@@ -196,13 +203,13 @@ new Worker(
   })
 
   test('throws an error when spread operator used after definition of type field', async () => {
-    await expect(
-      transform(
-        'const options = { name: "worker1" }; new Worker(new URL("./worker.js", import.meta.url), { type: "module", ...options })',
-      ),
-    ).rejects.toThrow(
-      'Expected object spread to be used before the definition of the type property. Vite needs a static value for the type property to correctly infer it.',
-    )
+    const code =
+      'const options = { name: "worker1" }; new Worker(new URL("./worker.js", import.meta.url), { type: "module", ...options })'
+    await expect(transform(code)).rejects.toMatchObject({
+      message:
+        'Expected object spread to be used before the definition of the type property. Vite needs a static value for the type property to correctly infer it.',
+      pos: code.indexOf('...options'),
+    })
   })
 
   test('find closing parenthesis correctly', async () => {

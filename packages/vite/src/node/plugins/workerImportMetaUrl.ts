@@ -84,14 +84,14 @@ function extractWorkerTypeFromAst(
     throw err(
       'Expected object spread to be used before the definition of the type property. ' +
         'Vite needs a static value for the type property to correctly infer it.',
-      optsStartIndex,
+      optsStartIndex + expression.properties[lastSpreadElementIndex].start - 1,
     )
   }
 
-  if (typeProperty?.value.type !== 'Literal') {
+  if (!typeProperty || typeProperty.value.type !== 'Literal') {
     throw err(
       'Expected worker options type property to be a literal value.',
-      optsStartIndex,
+      optsStartIndex + (typeProperty?.value.start ?? expression.start) - 1,
     )
   }
 
@@ -107,10 +107,24 @@ async function parseWorkerOptions(
   try {
     opts = evalValue<WorkerOptions>(rawOpts)
   } catch {
-    const optsNode = (
-      (await parseAstAsync(`(${rawOpts})`))
-        .body[0] as ESTree.ExpressionStatement
-    ).expression
+    let optsNode: ESTree.Expression
+    try {
+      optsNode = (
+        (await parseAstAsync(`(${rawOpts})`))
+          .body[0] as ESTree.ExpressionStatement
+      ).expression
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error != null &&
+        'pos' in error &&
+        typeof error.pos === 'number'
+      ) {
+        const pos = error.pos
+        ;(error as RollupError).pos = pos + optsStartIndex - 1
+      }
+      throw error
+    }
 
     const type = extractWorkerTypeFromAst(optsNode, optsStartIndex)
     if (type) {

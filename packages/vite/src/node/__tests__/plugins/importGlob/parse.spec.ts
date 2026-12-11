@@ -388,19 +388,29 @@ describe('parse negatives', async () => {
   })
 
   it('options props', async () => {
-    expect(
-      await runError('import.meta.glob("hey", { hey: 1 })'),
-    ).toMatchInlineSnapshot('[Error: Unknown glob option "hey"]')
+    const unknownOptionCode = 'import.meta.glob("hey", { hey: 1 })'
+    const unknownOptionError = (await runError(unknownOptionCode)) as Error & {
+      pos: number
+    }
+    expect(unknownOptionError).toMatchInlineSnapshot(
+      '[Error: Unknown glob option "hey"]',
+    )
+    expect(unknownOptionError.pos).toBe(
+      unknownOptionCode.indexOf('hey', unknownOptionCode.indexOf('{')),
+    )
     expect(
       await runError('import.meta.glob("hey", { import: hey })'),
     ).toMatchInlineSnapshot(
       '[Error: Vite is unable to parse the glob options as the value is not static]',
     )
-    expect(
-      await runError('import.meta.glob("hey", { eager: 123 })'),
-    ).toMatchInlineSnapshot(
+    const invalidOptionCode = 'import.meta.glob("hey", { eager: 123 })'
+    const invalidOptionError = (await runError(invalidOptionCode)) as Error & {
+      pos: number
+    }
+    expect(invalidOptionError).toMatchInlineSnapshot(
       '[Error: Expected glob option "eager" to be of type boolean, but got number]',
     )
+    expect(invalidOptionError.pos).toBe(invalidOptionCode.indexOf('123'))
   })
 
   it('options query', async () => {
@@ -414,11 +424,15 @@ describe('parse negatives', async () => {
     ).toMatchInlineSnapshot(
       '[Error: Expected glob option "query" to be of type object or string, but got number]',
     )
-    expect(
-      await runError('import.meta.glob("./*.js", { query: { foo: {} } })'),
-    ).toMatchInlineSnapshot(
+    const invalidQueryCode =
+      'import.meta.glob("./*.js", { query: { foo: {} } })'
+    const invalidQueryError = (await runError(invalidQueryCode)) as Error & {
+      pos: number
+    }
+    expect(invalidQueryError).toMatchInlineSnapshot(
       '[Error: Expected glob option "query.foo" to be of type string, number, or boolean, but got object]',
     )
+    expect(invalidQueryError.pos).toBe(invalidQueryCode.indexOf('{}'))
     expect(
       await runError('import.meta.glob("./*.js", { query: { foo: hey } })'),
     ).toMatchInlineSnapshot(
@@ -447,5 +461,21 @@ describe('parse negatives', async () => {
     expect(
       await runError('import.meta.glob("./*.js", { base: "!/foo" })'),
     ).toMatchInlineSnapshot('[Error: Option "base" cannot start with "!"]')
+  })
+
+  it('invalid glob', async () => {
+    const code = 'import.meta.glob("foo")'
+    const error = (await runError(code)) as Error & { pos: number }
+    expect(error).toMatchInlineSnapshot(
+      `[Error: Invalid glob: "foo" (resolved: "foo"). It must start with '/' or './']`,
+    )
+    expect(error.pos).toBe(code.indexOf('"foo"'))
+
+    const arrayCode = 'import.meta.glob(["/a/*", "foo"])'
+    const arrayError = (await runError(arrayCode)) as Error & { pos: number }
+    expect(arrayError).toMatchInlineSnapshot(
+      `[Error: Invalid glob: "foo" (resolved: "foo"). It must start with '/' or './']`,
+    )
+    expect(arrayError.pos).toBe(arrayCode.indexOf('"foo"'))
   })
 })
