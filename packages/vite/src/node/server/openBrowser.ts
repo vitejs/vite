@@ -16,16 +16,38 @@ import type { Options } from 'open'
 import colors from 'picocolors'
 import { x } from 'tinyexec'
 import { VITE_PACKAGE_DIR } from '../constants'
+import type { CommonServerOptions, ServerOpenApp } from '../http'
 import type { Logger } from '../logger'
+
+/**
+ * Resolves the URL to open and the browser to open it with from the
+ * `server.open` / `preview.open` option.
+ */
+export function resolveOpenBrowserTarget(
+  open: CommonServerOptions['open'],
+  url: string,
+): { url: string; browser: ServerOpenApp | true } {
+  const options = typeof open === 'object' ? open : undefined
+  const path = typeof open === 'string' ? open : options?.path
+  return {
+    url: path ? new URL(path, url).href : url,
+    browser: options?.app ?? true,
+  }
+}
 
 /**
  * Reads the BROWSER environment variable and decides what to do with it.
  */
 export function openBrowser(
   url: string,
-  opt: string | true,
+  opt: string | true | ServerOpenApp,
   logger: Logger,
 ): void {
+  if (typeof opt === 'object') {
+    // An explicit app from the config takes precedence over BROWSER / BROWSER_ARGS
+    startBrowserProcess(opt.name, opt.arguments ?? [], url, logger)
+    return
+  }
   // The browser executable to open.
   // See https://github.com/sindresorhus/open#app for documentation.
   const browser = typeof opt === 'string' ? opt : process.env.BROWSER || ''
@@ -69,7 +91,7 @@ const supportedChromiumBrowsers = [
 ]
 
 async function startBrowserProcess(
-  browser: string | undefined,
+  browser: string | readonly string[] | undefined,
   browserArgs: string[],
   url: string,
   logger: Logger,
@@ -79,11 +101,16 @@ async function startBrowserProcess(
   // a Chromium browser with JXA. This lets us reuse an
   // existing tab when possible instead of creating a new one.
   const preferredOSXBrowser =
-    browser === 'google chrome' ? 'Google Chrome' : browser
+    browser === 'google chrome'
+      ? 'Google Chrome'
+      : typeof browser === 'string'
+        ? browser
+        : undefined
   const shouldTryOpenChromeWithJXA =
     process.platform === 'darwin' &&
-    (!preferredOSXBrowser ||
-      supportedChromiumBrowsers.includes(preferredOSXBrowser))
+    (preferredOSXBrowser
+      ? supportedChromiumBrowsers.includes(preferredOSXBrowser)
+      : !browser)
 
   if (shouldTryOpenChromeWithJXA) {
     try {

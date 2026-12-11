@@ -10,6 +10,30 @@ import type { Logger } from './logger'
 import type { HttpServer } from './server'
 import type { ProxyOptions } from './server/middlewares/proxy'
 
+export interface ServerOpenApp {
+  /**
+   * The browser app name, or a list of names to try in order (e.g. `open.apps.chrome`
+   * from the `open` package). Takes precedence over the `BROWSER` env variable.
+   */
+  name: string | readonly string[]
+  /**
+   * Arguments passed to the browser app. Takes precedence over the `BROWSER_ARGS` env variable.
+   */
+  arguments?: string[]
+}
+
+export interface ServerOpenOptions {
+  /**
+   * The URL's pathname to open, same as when `open` is a string.
+   */
+  path?: string
+  /**
+   * The browser app to open the URL with.
+   * See https://github.com/sindresorhus/open#app
+   */
+  app?: ServerOpenApp
+}
+
 export interface CommonServerOptions {
   /**
    * Specify server port. Note if the port is already being used, Vite will
@@ -44,9 +68,11 @@ export interface CommonServerOptions {
    */
   https?: HttpsServerOptions
   /**
-   * Open browser window on startup
+   * Open browser window on startup.
+   * A string is used as the URL's pathname. An object allows setting the
+   * pathname and the browser app (with arguments) to open it with.
    */
-  open?: boolean | string
+  open?: boolean | string | ServerOpenOptions
   /**
    * Configure custom proxy rules for the dev server. Expects an object
    * of `{ key: options }` pairs.

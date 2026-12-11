@@ -66,12 +66,14 @@ See [`server.https`](./server-options#server-https) for more details.
 
 ## preview.open
 
-- **Type:** `boolean | string`
+- **Type:** `boolean | string | { path?: string, app?: { name: string | readonly string[], arguments?: string[] } }`
 - **Default:** [`server.open`](./server-options#server-open)
 
 Automatically open the app in the browser on server start. When the value is a string, it will be used as the URL's pathname. If you want to open the server in a specific browser you like, you can set the env `process.env.BROWSER` (e.g. `firefox`). You can also set `process.env.BROWSER_ARGS` to pass additional arguments (e.g. `--incognito`).
 
 `BROWSER` and `BROWSER_ARGS` are also special environment variables you can set in the `.env` file to configure it. See [the `open` package](https://github.com/sindresorhus/open#app) for more details.
+
+An object can be passed to set the browser app from the config. See [`server.open`](./server-options#server-open) for details.
 
 ## preview.proxy
 
