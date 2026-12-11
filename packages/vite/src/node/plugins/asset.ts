@@ -344,33 +344,43 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
               : replacement.runtime
           },
 
-          renderChunk(code, chunk, opts) {
-            const importedFromFileUrl = importedAssetsFromFileUrl
-              .get(this.environment)
-              ?.get(chunk.fileName)
-            if (importedFromFileUrl) {
-              for (const file of importedFromFileUrl) {
-                chunk.viteMetadata!.importedAssets.add(file)
-              }
-            }
+          renderChunk: {
+            filter: { code: [assetUrlRE, publicAssetUrlRE] },
+            handler(code, chunk, opts) {
+              const s = renderAssetUrlInJS(this, chunk, opts, code)
 
-            const s = renderAssetUrlInJS(this, chunk, opts, code)
-
-            if (s) {
-              return {
-                code: s.toString(),
-                map: this.environment.config.build.sourcemap
-                  ? s.generateMap({ hires: 'boundary' })
-                  : null,
+              if (s) {
+                return {
+                  code: s.toString(),
+                  map: this.environment.config.build.sourcemap
+                    ? s.generateMap({ hires: 'boundary' })
+                    : null,
+                }
+              } else {
+                return null
               }
-            } else {
-              return null
-            }
+            },
           },
         }
       : {}),
 
     generateBundle(_, bundle) {
+      // The filtered renderChunk skips chunks without asset placeholders, so
+      // these are recorded here instead.
+      const importedByChunk = importedAssetsFromFileUrl.get(this.environment)
+      if (importedByChunk) {
+        for (const file in bundle) {
+          const chunk = bundle[file]
+          if (chunk.type !== 'chunk') continue
+          const files = importedByChunk.get(chunk.preliminaryFileName)
+          if (files) {
+            for (const f of files) {
+              chunk.viteMetadata!.importedAssets.add(f)
+            }
+          }
+        }
+      }
+
       // Remove empty entry point file
       let importedFiles: Set<string> | undefined
       for (const file in bundle) {
