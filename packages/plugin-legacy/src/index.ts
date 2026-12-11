@@ -808,10 +808,10 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
         tags.push({
           tag: 'script',
           attrs: { type: 'systemjs-importmap' },
-          children:
-            typeof importMap.source === 'string'
-              ? importMap.source
-              : decoder.decode(importMap.source),
+          children: (typeof importMap.source === 'string'
+            ? importMap.source
+            : decoder.decode(importMap.source)
+          ).replaceAll('<', '\\u003c'),
           injectTo: 'head',
         })
       }
