@@ -82,12 +82,7 @@ import {
   setupRollupOptionCompat,
   unique,
 } from './utils'
-import {
-  convertToWatcherOptions,
-  getResolvedOutDirs,
-  resolveChokidarOptions,
-  resolveEmptyOutDir,
-} from './watch'
+import { resolveBuildWatchOptions } from './watch'
 
 export interface BuildEnvironmentOptions {
   /**
@@ -845,7 +840,7 @@ async function buildEnvironment(
   environment: BuildEnvironment,
 ): Promise<RolldownOutput | RolldownOutput[] | RolldownWatcher> {
   const { logger, config } = environment
-  const { root, build: options } = config
+  const { build: options } = config
 
   logger.info(
     colors.cyan(
@@ -864,55 +859,39 @@ async function buildEnvironment(
       chunkMetadataMap,
     )
 
-    // watch file changes with rollup
+    // Watch for file changes with Rolldown
     if (options.watch) {
       logger.info(colors.cyan(`\nwatching for file changes...`))
-
-      const resolvedOutDirs = getResolvedOutDirs(
-        root,
-        options.outDir,
-        options.rolldownOptions.output,
-      )
-      const emptyOutDir = resolveEmptyOutDir(
-        options.emptyOutDir,
-        root,
-        resolvedOutDirs,
-        logger,
-      )
-      const resolvedChokidarOptions = resolveChokidarOptions(
-        {
-          // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
-          ...(rolldownOptions.watch || {}).chokidar,
-          // @ts-expect-error chokidar option does not exist in rolldown but used for backward compat
-          ...options.watch.chokidar,
-        },
-        resolvedOutDirs,
-        emptyOutDir,
-        environment.config.cacheDir,
-      )
 
       const { watch } = await import('rolldown')
       const watcher = watch({
         ...rolldownOptions,
-        watch: {
-          ...rolldownOptions.watch,
-          ...options.watch,
-          watcher: convertToWatcherOptions(resolvedChokidarOptions),
-        },
+        watch: resolveBuildWatchOptions(
+          rolldownOptions.watch || {},
+          options.watch,
+          logger,
+        ),
       })
 
-      watcher.on('event', (event) => {
+      watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_START') {
           logger.info(colors.cyan(`\nbuild started...`))
           chunkMetadataMap.clearResetChunks()
         } else if (event.code === 'BUNDLE_END') {
-          event.result.close()
           logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
           const e = event.error
           enhanceRollupError(e)
           clearLine()
           logger.error(e.message, { error: e })
+        }
+
+        if ('result' in event) {
+          try {
+            await event.result?.close()
+          } catch (error) {
+            logger.error(`Failed to close watch build: ${error}`)
+          }
         }
       })
 
