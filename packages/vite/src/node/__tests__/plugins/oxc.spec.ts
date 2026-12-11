@@ -20,10 +20,12 @@ describe('oxcPlugin', () => {
     const plugin = oxcPlugin(config)
     const environment = new PartialEnvironment('client', config)
     const transform = plugin.transform as any
+    const id = '/project/App.vue?vue&type=script&setup=true&lang.tsx'
     const result = await transform.call(
       { environment },
       'const value: string = "hello"',
-      '/project/App.vue?vue&type=script&setup=true&lang.tsx',
+      id,
+      { rawId: id, attributes: {}, moduleType: 'tsx' },
     )
 
     expect(result.code).toMatchInlineSnapshot(`
