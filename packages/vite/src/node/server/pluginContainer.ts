@@ -821,6 +821,7 @@ class PluginContext
       custom?: CustomPluginOptions
       isEntry?: boolean
       skipSelf?: boolean
+      scan?: boolean
     },
   ): Promise<ResolvedId | null> {
     let skipCalls: readonly SkipInformation[] | undefined
@@ -851,7 +852,7 @@ class PluginContext
       isEntry: !!options?.isEntry,
       skip: this._resolveSkips,
       skipCalls,
-      scan: this._scan,
+      scan: options?.scan ?? this._scan,
     })
     if (typeof out === 'string') out = { id: out }
     if (out) out.external ??= false

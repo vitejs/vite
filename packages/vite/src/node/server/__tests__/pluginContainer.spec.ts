@@ -485,6 +485,37 @@ describe('plugin container', () => {
       expect.assertions(4)
     })
 
+    it('passes scan through this.resolve() to resolveId hooks', async () => {
+      const seenScans: (boolean | undefined)[] = []
+      await using environment = await getDevEnvironment({
+        plugins: [
+          {
+            name: 'resolve-probe',
+            async resolveId(id, importer) {
+              if (id === 'probe') {
+                await this.resolve('virtual:target', importer, {
+                  scan: true,
+                })
+                await this.resolve('virtual:target', importer)
+              }
+            },
+          },
+          {
+            name: 'resolve-targets',
+            resolveId(id, _importer, options) {
+              if (id === 'virtual:target') {
+                seenScans.push(options.scan)
+                return '\0virtual:target'
+              }
+            },
+          },
+        ],
+      })
+
+      await environment.pluginContainer.resolveId('probe')
+      expect(seenScans).toStrictEqual([true, false])
+    })
+
     describe('skipSelf', () => {
       it('should skip the plugin itself when skipSelf is true', async () => {
         let calledCount = 0
