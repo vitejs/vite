@@ -1,8 +1,6 @@
-import type { OutgoingHttpHeaders, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import path from 'node:path'
 import escapeHtml from 'escape-html'
-import type { Options } from 'sirv'
-import sirv from 'sirv'
 import type { Alias } from '#dep-types/alias'
 import type { Connect } from '#dep-types/connect'
 import {
@@ -26,71 +24,57 @@ import {
   urlRE,
 } from '../../utils'
 import type { DevEnvironment } from '../environment'
+import { createFileFinder, sendFile } from '../sendFile'
+import type { StaticFile } from '../sendFile'
 
 const knownJavascriptExtensionRE = /\.(?:[tj]sx?|[cm][tj]s)$/
-const ERR_DENIED_FILE = 'ERR_DENIED_FILE'
 
-const sirvOptions = ({
-  environment,
-  getHeaders,
-  disableFsServeCheck,
-}: {
-  environment: DevEnvironment
-  getHeaders: () => OutgoingHttpHeaders | undefined
-  disableFsServeCheck?: boolean
-}): Options => {
-  return {
-    dev: true,
-    etag: true,
-    extensions: [],
-    setHeaders(res, pathname) {
-      // Matches js, jsx, ts, tsx, mts, mjs, cjs, cts, ctx, mtx
-      // The reason this is done, is that the .ts and .mts file extensions are
-      // reserved for the MIME type video/mp2t. In almost all cases, we can expect
-      // these files to be TypeScript files, and for Vite to serve them with
-      // this Content-Type.
-      if (knownJavascriptExtensionRE.test(pathname)) {
-        res.setHeader('Content-Type', 'text/javascript')
-      }
-      const headers = getHeaders()
-      if (headers) {
-        for (const name in headers) {
-          res.setHeader(name, headers[name]!)
-        }
-      }
-    },
-    shouldServe: disableFsServeCheck
-      ? undefined
-      : (filePath) => {
-          const servingAccessResult = checkLoadingAccess(environment, filePath)
-          if (servingAccessResult === 'denied') {
-            const error: any = new Error('denied access')
-            error.code = ERR_DENIED_FILE
-            error.path = filePath
-            throw error
-          }
-          if (servingAccessResult === 'fallback') {
-            return false
-          }
-          servingAccessResult satisfies 'allowed'
-          return true
-        },
+function sendStaticFile(
+  server: ViteDevServer,
+  req: Connect.IncomingMessage,
+  res: ServerResponse,
+  next: Connect.NextFunction,
+  file: StaticFile,
+): void {
+  const { headers } = server.config.server
+  sendFile(
+    req,
+    res,
+    next,
+    file,
+    // The .ts and .mts extensions are reserved for the MIME type video/mp2t.
+    // In almost all cases, we can expect these files to be TypeScript files,
+    // and for Vite to serve them with this Content-Type.
+    knownJavascriptExtensionRE.test(file.path)
+      ? { 'Content-Type': 'text/javascript', ...headers }
+      : headers,
+  )
+}
+
+function sendStaticFileIfAllowed(
+  server: ViteDevServer,
+  req: Connect.IncomingMessage,
+  res: ServerResponse,
+  next: Connect.NextFunction,
+  file: StaticFile | undefined,
+): void {
+  if (!file) return next()
+
+  const access = checkLoadingAccess(server.environments.client, file.path)
+  if (access === 'denied') {
+    return respondWithAccessDenied(file.path, server, res)
   }
+  if (access === 'fallback') return next()
+  access satisfies 'allowed'
+
+  sendStaticFile(server, req, res, next, file)
 }
 
 export function servePublicMiddleware(
   server: ViteDevServer,
   publicFiles?: Set<string>,
 ): Connect.NextHandleFunction {
-  const dir = server.config.publicDir
-  const serve = sirv(
-    dir,
-    sirvOptions({
-      environment: server.environments.client,
-      getHeaders: () => server.config.server.headers,
-      disableFsServeCheck: true,
-    }),
-  )
+  const findFile = createFileFinder(server.config.publicDir)
 
   const toFilePath = (url: string) => {
     let filePath = cleanUrl(url)
@@ -109,8 +93,9 @@ export function servePublicMiddleware(
     // To avoid the performance impact of `existsSync` on every request, we check against an
     // in-memory set of known public files. This set is updated on restarts.
     // also skip import request and internal requests `/@fs/ /@vite-client` etc...
+    const filePath = toFilePath(req.url!)
     if (
-      (publicFiles && !publicFiles.has(toFilePath(req.url!))) ||
+      (publicFiles && !publicFiles.has(filePath)) ||
       isImportRequest(req.url!) ||
       isInternalRequest(req.url!) ||
       // for `/public-file.js?url` to be transformed
@@ -118,21 +103,16 @@ export function servePublicMiddleware(
     ) {
       return next()
     }
-    serve(req, res, next)
+    const file = findFile(filePath)
+    if (!file) return next()
+    sendStaticFile(server, req, res, next, file)
   }
 }
 
 export function serveStaticMiddleware(
   server: ViteDevServer,
 ): Connect.NextHandleFunction {
-  const dir = server.config.root
-  const serve = sirv(
-    dir,
-    sirvOptions({
-      environment: server.environments.client,
-      getHeaders: () => server.config.server.headers,
-    }),
-  )
+  const findFile = createFileFinder(server.config.root)
 
   // Keep the named function. The name is visible in debug logs via `DEBUG=connect:dispatcher ...`
   return function viteServeStaticMiddleware(req, res, next) {
@@ -165,15 +145,17 @@ export function serveStaticMiddleware(
       req.url = url.href.slice(url.origin.length)
     }
 
-    try {
-      serve(req, res, next)
-    } catch (e) {
-      if (e && 'code' in e && e.code === ERR_DENIED_FILE) {
-        respondWithAccessDenied(e.path, server, res)
-        return
-      }
-      throw e
-    }
+    sendStaticFileIfAllowed(
+      server,
+      req,
+      res,
+      next,
+      // `new URL()` replaced `\` with `/` in `pathname`, which makes it name
+      // a different file than the request does
+      findFile(
+        redirectedPathname ?? decodeURIIfPossible(cleanedUrl) ?? cleanedUrl,
+      ),
+    )
   }
 }
 
@@ -208,13 +190,7 @@ export function applyStaticAlias(
 export function serveRawFsMiddleware(
   server: ViteDevServer,
 ): Connect.NextHandleFunction {
-  const serveFromRoot = sirv(
-    '/',
-    sirvOptions({
-      environment: server.environments.client,
-      getHeaders: () => server.config.server.headers,
-    }),
-  )
+  const findFile = createFileFinder('/')
 
   // Keep the named function. The name is visible in debug logs via `DEBUG=connect:dispatcher ...`
   return function viteServeRawFsMiddleware(req, res, next) {
@@ -234,15 +210,7 @@ export function serveRawFsMiddleware(
       url.pathname = encodeURI(newPathname)
       req.url = url.href.slice(url.origin.length)
 
-      try {
-        serveFromRoot(req, res, next)
-      } catch (e) {
-        if (e && 'code' in e && e.code === ERR_DENIED_FILE) {
-          respondWithAccessDenied(e.path, server, res)
-          return
-        }
-        throw e
-      }
+      sendStaticFileIfAllowed(server, req, res, next, findFile(newPathname))
     } else {
       next()
     }

@@ -615,7 +615,7 @@ define: {
 
 Whether your application is a Single Page Application (SPA), a [Multi Page Application (MPA)](../guide/build#multi-page-app), or Custom Application (SSR and frameworks with custom HTML handling):
 
-- `'spa'`: include HTML middlewares and use SPA fallback. Configure [sirv](https://github.com/lukeed/sirv) with `single: true` in preview
+- `'spa'`: include HTML middlewares and use SPA fallback
 - `'mpa'`: include HTML middlewares
 - `'custom'`: don't include HTML middlewares
 
