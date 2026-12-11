@@ -1,8 +1,20 @@
 diff --git a/index.js b/index.js
-index 8752893ca4986cf05103a46c438223b7ee4e1907..9185d79f6ee5194bf259dd252b8105d9846cda6c 100644
+index 8752893ca4986cf05103a46c438223b7ee4e1907..20de988a8b0cf756bfe335bb136136abb84828f8 100644
 --- a/index.js
 +++ b/index.js
-@@ -915,6 +915,8 @@ _closePath(path) {
+@@ -612,7 +612,10 @@ async _emit(event, path, val1, val2, val3) {
+     return this;
+   }
+ 
+-  if (event === EV_CHANGE) {
++  // PATCH: with polling, each change event comes from a poll that saw a new
++  // mtime, so it is never a duplicate. Throttling it drops a real change when
++  // two polls of the file land within 50ms (e.g. a delayed stat callback).
++  if (event === EV_CHANGE && !opts.usePolling) {
+     const isThrottled = !this._throttle(EV_CHANGE, path, 50);
+     if (isThrottled) return this;
+   }
+@@ -915,6 +918,8 @@ _closePath(path) {
   * @param {Path} path
   */
  _closeFile(path) {
@@ -11,7 +23,7 @@ index 8752893ca4986cf05103a46c438223b7ee4e1907..9185d79f6ee5194bf259dd252b8105d9
    const closers = this._closers.get(path);
    if (!closers) return;
    closers.forEach(closer => closer());
-@@ -928,6 +930,8 @@ _closeFile(path) {
+@@ -928,6 +933,8 @@ _closeFile(path) {
   */
  _addPathCloser(path, closer) {
    if (!closer) return;
