@@ -3,6 +3,7 @@ import type { PartialResolvedId } from 'rolldown'
 import type { PartialEnvironment } from './baseEnvironment'
 import type { ResolvedConfig } from './config'
 import type { Environment } from './environment'
+import { aliasPostfixPlugin } from './plugins/preAlias'
 import { oxcResolvePlugin } from './plugins/resolve'
 import type { InternalResolveOptions } from './plugins/resolve'
 import type { EnvironmentPluginContainer } from './server/pluginContainer'
@@ -59,6 +60,7 @@ export function createIdResolver(
       pluginContainer = await createEnvironmentPluginContainer(
         environment as Environment,
         [
+          aliasPostfixPlugin(environment.config.resolve.alias),
           // @ts-expect-error  the aliasPlugin uses rollup types
           aliasPlugin({ entries: environment.config.resolve.alias }),
           ...oxcResolvePlugin(
@@ -98,8 +100,11 @@ export function createIdResolver(
     if (!pluginContainer) {
       pluginContainer = await createEnvironmentPluginContainer(
         environment as Environment,
-        // @ts-expect-error  the aliasPlugin uses rollup types
-        [aliasPlugin({ entries: environment.config.resolve.alias })],
+        [
+          aliasPostfixPlugin(environment.config.resolve.alias),
+          // @ts-expect-error  the aliasPlugin uses rollup types
+          aliasPlugin({ entries: environment.config.resolve.alias }),
+        ],
         undefined,
         false,
       )

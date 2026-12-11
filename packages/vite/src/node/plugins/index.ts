@@ -36,7 +36,7 @@ import {
   createFilterForTransform,
   createIdFilter,
 } from './pluginFilter'
-import { preAliasPlugin } from './preAlias'
+import { aliasPostfixPlugin, preAliasPlugin } from './preAlias'
 import { oxcResolvePlugin } from './resolve'
 import { wasmHelperPlugin } from './wasm'
 import { webWorkerPlugin } from './worker'
@@ -61,6 +61,7 @@ export async function resolvePlugins(
     optimizedDepsPlugin(),
     !isWorker ? watchPackageDataPlugin(config.packageCache) : null,
     preAliasPlugin(config),
+    aliasPostfixPlugin(config.resolve.alias, true),
     {
       ...aliasPlugin({
         // @ts-expect-error aliasPlugin receives rollup types
