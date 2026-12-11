@@ -7,9 +7,23 @@ import {
   type UserConfigFn,
   type UserConfigFnObject,
   type UserConfigFnPromise,
+  type ResolvedConfig,
+  type ResolvedEnvironmentOptions,
   defineConfig,
 } from '../config'
+import { isFileLoadingAllowed } from '../server/middlewares/static'
 import { mergeConfig } from '../utils'
+
+const resolvedConfig = {} as ResolvedConfig & ResolvedEnvironmentOptions
+isFileLoadingAllowed(
+  {
+    fsDenyGlob: resolvedConfig.fsDenyGlob,
+    safeModulePaths: resolvedConfig.safeModulePaths,
+    consumer: resolvedConfig.consumer,
+    server: { fs: resolvedConfig.server.fs },
+  },
+  '/path/to/file',
+)
 
 const configObjectDefined = defineConfig({})
 const configObjectPromiseDefined = defineConfig(Promise.resolve({}))
