@@ -464,6 +464,7 @@ function rolldownScanPlugin(
     const isHtml = id.endsWith('.html')
     let js = ''
     let scriptId = 0
+    scriptRE.lastIndex = 0
     const matches = raw.matchAll(scriptRE)
     for (const [, openTag, content] of matches) {
       const typeMatch = typeRE.exec(openTag)

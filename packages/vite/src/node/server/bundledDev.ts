@@ -284,18 +284,28 @@ export class BundledDev {
         debug?.('INITIAL: run error', e)
       },
     )
-    this.waitForInitialBuildFinish().then(() => {
-      if (this._closed) return
-      debug?.('INITIAL: build done')
-      this.initialBuildCompleted = true
-      if (!this.lastBuildError) {
-        this.environment.hot.send({
-          type: 'full-reload',
-          path: '*',
-          ifFallback: true,
-        })
-      }
-    })
+    this.waitForInitialBuildFinish().then(
+      () => {
+        if (this._closed) return
+        debug?.('INITIAL: build done')
+        this.initialBuildCompleted = true
+        if (!this.lastBuildError) {
+          this.environment.hot.send({
+            type: 'full-reload',
+            path: '*',
+            ifFallback: true,
+          })
+        }
+      },
+      (e) => {
+        // the dev engine rejects calls that are pending when it is closed
+        if (this._closed) return
+        this.environment.logger.error(
+          colors.red(`✘ Failed to wait for the initial build: ${e.message}`),
+          { error: e },
+        )
+      },
+    )
   }
 
   /**
@@ -328,6 +338,14 @@ export class BundledDev {
     }
   }
 
+  private ensureOutputAndFullReload(): void {
+    // build errors are reported through `onOutput`
+    this.devEngine.ensureLatestBuildOutput().then(
+      () => this.debouncedFullReload(),
+      () => {},
+    )
+  }
+
   private ensureOutputAndFlushReloadNeeded(): void {
     this.devEngine.ensureLatestBuildOutput().then(
       () => this.debouncedReloadNeededFlush(),
@@ -348,9 +366,7 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      this.devEngine.ensureLatestBuildOutput().then(() => {
-        this.debouncedFullReload()
-      })
+      this.ensureOutputAndFullReload()
       return true
     }
 
@@ -359,9 +375,7 @@ export class BundledDev {
       !bundleState.lastBuildErrored &&
       this.initialBuildCompleted
     if (shouldTrigger) {
-      this.devEngine.ensureLatestBuildOutput().then(() => {
-        this.debouncedFullReload()
-      })
+      this.ensureOutputAndFullReload()
       debug?.(`TRIGGER: access to stale bundle, triggered bundle re-generation`)
     }
     return shouldTrigger
