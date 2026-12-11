@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { MinimalPluginContext } from 'rolldown'
 import { joinUrlSegments, splitFileAndPostfix } from '../shared/utils'
 import type { BuildEnvironment } from './build'
+import type { Environment } from './environment'
 import type { PluginWithRequiredHook } from './plugin'
 import { getHookHandler, getSortedPluginsByHook } from './plugins'
 
@@ -58,7 +59,7 @@ const sortedPlugins = new WeakMap<
 >()
 
 export function getRenderBuiltUrlPlugins(
-  { environment }: MinimalPluginContext,
+  environment: Environment,
   type: RenderBuiltUrlType,
 ): readonly PluginWithRequiredHook<'renderBuiltUrl'>[] {
   if (
@@ -173,7 +174,7 @@ export function renderBuiltUrl(
   info: RenderBuiltUrlInfo,
   plugins: ReturnType<
     typeof getRenderBuiltUrlPlugins
-  > = getRenderBuiltUrlPlugins(context, info.type),
+  > = getRenderBuiltUrlPlugins(context.environment, info.type),
 ): string | undefined {
   if (!plugins.length) return
   const original = parseBuiltAssetSpecifier(url)
@@ -200,6 +201,21 @@ export function isRelativeBuiltUrl(url: string): boolean {
   return !url.startsWith('/') && !absoluteUrlRE.test(url)
 }
 
+export function toBuiltAssetUrl(
+  environment: Environment,
+  filename: string,
+  postfix: string,
+  hostId: string,
+  toRelative: (filename: string, hostId: string) => string,
+): string {
+  const { base, consumer } = environment.config
+  const relative = (base === '' || base === './') && consumer !== 'server'
+  const pathname = encodeBuiltUrlPath(
+    relative ? toRelative(filename, hostId) : filename,
+  )
+  return (relative ? pathname : joinUrlSegments(base, pathname)) + postfix
+}
+
 export function renderBuiltAssetUrl(
   context: MinimalPluginContext,
   filename: string,
@@ -207,16 +223,17 @@ export function renderBuiltAssetUrl(
   info: RenderBuiltUrlInfo,
   toRelative: (filename: string, hostId: string) => string,
 ): string | undefined {
-  const plugins = getRenderBuiltUrlPlugins(context, info.type)
+  const plugins = getRenderBuiltUrlPlugins(context.environment, info.type)
   if (!plugins.length) return
-  const { base, consumer } = context.environment.config
-  const relative = (base === '' || base === './') && consumer !== 'server'
-  const pathname = encodeBuiltUrlPath(
-    relative ? toRelative(filename, info.hostId) : filename,
-  )
   return renderBuiltUrl(
     context,
-    (relative ? pathname : joinUrlSegments(base, pathname)) + postfix,
+    toBuiltAssetUrl(
+      context.environment,
+      filename,
+      postfix,
+      info.hostId,
+      toRelative,
+    ),
     info,
     plugins,
   )

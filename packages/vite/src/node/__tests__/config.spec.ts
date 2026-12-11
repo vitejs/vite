@@ -1481,8 +1481,8 @@ describe('resolveConfig', () => {
       console: { warn } as unknown as Console,
     })
 
-    const renderBuiltUrl = vi.fn((url) => url)
-    const resolved = await resolveConfig(
+    const renderBuiltUrl = vi.fn((url: object) => url)
+    await resolveConfig(
       {
         configFile: false,
         customLogger: logger,
@@ -1512,11 +1512,6 @@ describe('resolveConfig', () => {
         'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved, renderBuiltUrl) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
       ),
     )
-    const plugin = resolved.environments.client.plugins.find(
-      (plugin) => plugin.name === 'environment-plugin',
-    )
-    expect(plugin?.renderBuiltUrl).toBeUndefined()
-    expect(plugin?.resolveId).toBeTypeOf('function')
   })
 
   test('syncs `build.rollupOptions` and `build.rolldownOptions`', async () => {

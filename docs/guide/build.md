@@ -343,6 +343,8 @@ const publicCdn: Plugin = {
 
 Each matching hook receives the result of the preceding hook. The hook context exposes the current build environment as `this.environment`. URL pathnames and fragments use their URL-encoded form. Use `searchParams` to read and update query parameters.
 
+Use `static-import` to filter for imports and re-exports between emitted chunks, and `dynamic-import` for literal dynamic imports between emitted chunks. Vite carries the rewritten specifiers through to module preloads and the generated chunk import map. In JavaScript, `hostId` is the output chunk's filename and may still contain hash placeholders.
+
 Vite also supports the `experimental.renderBuiltUrl` config option. When configured, it takes precedence over the plugin hook.
 
 ```ts twoslash

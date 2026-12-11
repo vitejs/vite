@@ -66,6 +66,7 @@ import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
 import { type LicenseOptions, licensePlugin } from './plugins/license'
 import { type Manifest, manifestPlugin } from './plugins/manifest'
 import { prepareOutDirPlugin } from './plugins/prepareOutDir'
+import { renderBuiltImportsPlugin } from './plugins/renderBuiltImports'
 import { buildReporterPlugin } from './plugins/reporter'
 import { type TerserOptions, terserPlugin } from './plugins/terser'
 import { webWorkerPostPlugin } from './plugins/worker'
@@ -540,6 +541,7 @@ export function resolveBuildPlugins(config: ResolvedConfig): {
   return {
     pre: [
       ...(isBuild && !config.isWorker ? [prepareOutDirPlugin()] : []),
+      ...(isBuild ? [renderBuiltImportsPlugin()] : []),
       perEnvironmentPlugin(
         'vite:rollup-options-plugins',
         async (environment) => {
