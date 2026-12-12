@@ -800,6 +800,21 @@ describe('build', () => {
     ])
   })
 
+  test('css ?url import keeps the project path out of the source map', async () => {
+    const root = resolve(dirname, 'fixtures/css-url-sourcemap')
+    const result = (await build({
+      root,
+      logLevel: 'silent',
+      build: { write: false, ssr: 'entry.js', sourcemap: true },
+    })) as RolldownOutput
+
+    const entry = result.output.find(
+      (output): output is OutputChunk =>
+        output.type === 'chunk' && output.isEntry,
+    )!
+    expect(entry.map!.sources).toStrictEqual(['../entry.js'])
+  })
+
   test('css entries with the same basename should not cross-link manifest assets', async () => {
     const root = resolve(dirname, 'fixtures/css-entry-same-basename')
     const result = (await build({
