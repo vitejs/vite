@@ -142,7 +142,21 @@ export class EnvironmentModuleGraph {
     return this.fileToModulesMap.get(file)
   }
 
+  // First loads have no module node until the load hook succeeds.
+  // Track them only while in flight, including aliases and query variants.
+  /** @internal */
+  _pendingLoads = new Map<string, Set<() => void>>()
+
+  private abortPendingLoads(file: string): void {
+    const pending = this._pendingLoads.get(file)
+    if (pending) {
+      this._pendingLoads.delete(file)
+      for (const abort of pending) abort()
+    }
+  }
+
   onFileChange(file: string): void {
+    this.abortPendingLoads(file)
     const mods = this.getModulesByFile(file)
     if (mods) {
       const seen = new Set<EnvironmentModuleNode>()
@@ -153,6 +167,7 @@ export class EnvironmentModuleGraph {
   }
 
   onFileDelete(file: string): void {
+    this.abortPendingLoads(file)
     const mods = this.getModulesByFile(file)
     if (mods) {
       mods.forEach((mod) => {
