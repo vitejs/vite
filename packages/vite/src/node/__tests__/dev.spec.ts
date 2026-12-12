@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import type { ResolvedServerUrls } from 'vite'
 import { describe, expect, test, vi } from 'vitest'
@@ -216,6 +217,65 @@ describe('the dev server', () => {
         environment.name,
       ).toBe(false)
     }
+  })
+
+  test('falls back to the SPA for directories with server.fs.strict set to "extended"', async () => {
+    const root = path.join(
+      import.meta.dirname,
+      'fixtures',
+      'public-dir-write-false',
+    )
+    const outsideDir = path.join(
+      import.meta.dirname,
+      'fixtures',
+      'input-option',
+    )
+    const outsideFile = path.join(outsideDir, 'entry.js')
+    const [, rootDirName] = normalizePath(path.resolve(root)).split('/')
+    const route = `/${rootDirName}`
+    expect(fs.statSync(route).isDirectory()).toBe(true)
+
+    const load = vi.fn()
+    const server = await createTestServer({
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      server: {
+        fs: { strict: 'extended', allow: [root] },
+        host: '127.0.0.1',
+        port: 0,
+        ws: false,
+      },
+      plugins: [{ name: 'track-load', load }],
+    })
+
+    await server.listen()
+    const baseUrl = server.resolvedUrls!.local[0]
+    const outsideDirUrl = path.posix.join('/@fs/', normalizePath(outsideDir))
+    const outsideFileUrl = path.posix.join('/@fs/', normalizePath(outsideFile))
+    for (const [url, dest] of [
+      [route],
+      [route, 'document'],
+      [outsideDirUrl],
+    ] as const) {
+      const headers = new Headers({ Accept: 'text/html' })
+      if (dest) headers.set('Sec-Fetch-Dest', dest)
+      const response = await fetch(new URL(url, baseUrl), { headers })
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      expect(await response.text()).toContain('/@vite/client')
+    }
+
+    load.mockClear()
+    for (const url of [route, outsideDirUrl]) {
+      const response = await fetch(new URL(url, baseUrl), {
+        headers: { Accept: 'application/javascript' },
+      })
+      expect(response.status).toBe(404)
+    }
+    expect(load).not.toHaveBeenCalled()
+    expect((await fetch(new URL(outsideFileUrl, baseUrl))).status).toBe(403)
   })
 
   test('registers a safe module in the current environment when a transform adds its reference', async () => {
