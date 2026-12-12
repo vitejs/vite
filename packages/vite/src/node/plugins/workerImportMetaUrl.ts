@@ -17,7 +17,6 @@ import { tryFsResolve } from './resolve'
 import type { WorkerType } from './worker'
 import {
   emitWorkerAssetsForBundledDev,
-  recordWorkerReference,
   generateWorkerEntryUrlExpr,
   workerFileToDevUrl,
   workerFileToUrl,
@@ -275,15 +274,9 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           } else {
             let builtUrlExpr: string
             if (isBundled) {
-              recordWorkerReference(
-                config,
-                config.bundleChain.at(-1),
-                cleanUrl(file),
-                id,
-              )
-              const result = await workerFileToUrl(config, file)
+              const result = await workerFileToUrl(this.environment, file, id)
               if (this.environment.config.command === 'serve') {
-                emitWorkerAssetsForBundledDev(this, config)
+                emitWorkerAssetsForBundledDev(this)
                 builtUrlExpr = JSON.stringify(
                   toOutputFilePathInJSForBundledDev(
                     this.environment,
@@ -291,7 +284,7 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
                   ),
                 )
               } else {
-                builtUrlExpr = generateWorkerEntryUrlExpr(this, config, result)
+                builtUrlExpr = generateWorkerEntryUrlExpr(this, result)
               }
               for (const file of result.watchedFiles) {
                 this.addWatchFile(file)
