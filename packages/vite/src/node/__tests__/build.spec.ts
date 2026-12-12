@@ -2208,6 +2208,84 @@ test('resolving lib entry from the top-level input does not mutate the user conf
   expect(userLib.entry).toBeUndefined()
 })
 
+test('css ?url import does not leak the absolute project path into source maps (fix #24401)', async () => {
+  const buildProject = async (prefix: string) => {
+    const root = await fsp.realpath(await fsp.mkdtemp(join(tmpdir(), prefix)))
+    onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+    await fsp.writeFile(join(root, 'a.css'), 'p { color: red; }\n')
+    await fsp.writeFile(
+      join(root, 'entry.js'),
+      "import url from './a.css?url';\nexport default url;\n",
+    )
+
+    return {
+      root,
+      output: (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          ssr: 'entry.js',
+          manifest: true,
+          sourcemap: true,
+          write: false,
+        },
+      })) as RolldownOutput,
+    }
+  }
+
+  const getEntryMap = (output: RolldownOutput) => {
+    const entry = output.output.find(
+      (chunk): chunk is OutputChunk => chunk.type === 'chunk' && chunk.isEntry,
+    )
+    expect(entry).toBeDefined()
+    const map = entry!.map
+    expect(map).toBeDefined()
+    return typeof map === 'string' ? JSON.parse(map) : map
+  }
+
+  // the two folders have different path lengths, like building the same
+  // project from two different checkouts
+  const [first, second] = await Promise.all([
+    buildProject('vite-css-url-'),
+    buildProject('vite-css-url-longer-'),
+  ])
+
+  const firstMap = getEntryMap(first.output)
+  const secondMap = getEntryMap(second.output)
+
+  // the generated css ?url module must not embed the project folder
+  for (const { root, map } of [
+    { root: first.root, map: firstMap },
+    { root: second.root, map: secondMap },
+  ]) {
+    const sourcesContent = (map.sourcesContent as (string | null)[]) ?? []
+    expect(sourcesContent).not.toHaveLength(0)
+    for (const content of sourcesContent) {
+      expect(content ?? '').not.toContain(root)
+    }
+  }
+
+  // with the absolute path out of the module, the mappings no longer
+  // follow the folder name length
+  expect(firstMap.mappings).toBe(secondMap.mappings)
+
+  // the css still comes out fine: the entry keeps a url to the built css
+  // file, and the manifest lists it. (An ssr build with write: false does
+  // not put the css file itself in the output, so check the url instead.)
+  const firstEntry = first.output.output.find(
+    (chunk): chunk is OutputChunk => chunk.type === 'chunk' && chunk.isEntry,
+  )
+  expect(firstEntry!.code).toMatch(/\/assets\/a-[^"']+\.css/)
+  const manifest = first.output.output.find(
+    (item): item is OutputAsset =>
+      item.type === 'asset' && item.fileName === '.vite/manifest.json',
+  )
+  expect(manifest).toBeDefined()
+  expect(String(manifest!.source)).toContain('.css')
+})
+
 describe('onRollupLog', () => {
   const pluginName = 'rollup-plugin-test'
   const msgInfo = 'This is the INFO message.'

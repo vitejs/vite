@@ -416,11 +416,22 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
             if (isBuild) {
+              // Use paths relative to the project root in the generated
+              // module so the absolute project path does not leak into the
+              // build's source maps (fix #24401). The import is relative to
+              // the stylesheet itself, so it still resolves to the same
+              // module. The id in the placeholder is resolved back to an
+              // absolute path in renderChunk.
+              const file = cleanUrl(id)
+              const query = id.slice(file.length)
+              const importId = `./${path.basename(file)}${query}`
+              const relativeId =
+                normalizePath(path.relative(config.root, file)) + query
               return (
-                `import ${JSON.stringify(id)};` +
-                `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                  'hex',
-                )}__"`
+                `import ${JSON.stringify(importId)};` +
+                `export default "__VITE_CSS_URL__${Buffer.from(
+                  relativeId,
+                ).toString('hex')}__"`
               )
             }
             return `export { default } from ${JSON.stringify(id)}`
@@ -886,7 +897,15 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               cssUrlAssetRE.lastIndex = 0
               while ((match = cssUrlAssetRE.exec(code))) {
                 const [full, idHex] = match
-                const id = Buffer.from(idHex, 'hex').toString()
+                // the id in the placeholder is relative to the project root
+                // (see load), resolve it back to the absolute id the
+                // transform hook used
+                const id = normalizePath(
+                  path.resolve(
+                    config.root,
+                    Buffer.from(idHex, 'hex').toString(),
+                  ),
+                )
                 const originalFileName = cleanUrl(id)
                 const cssAssetName = ensureFileExt(
                   path.basename(originalFileName),
