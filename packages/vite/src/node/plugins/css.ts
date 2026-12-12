@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -349,6 +350,17 @@ function encodePublicUrlsInCSS(config: ResolvedConfig) {
   return config.command === 'build'
 }
 
+/**
+ * Maps the hash embedded in `__VITE_CSS_URL__<hash>__` placeholders to the
+ * absolute module id it stands for. The placeholder must not encode the
+ * absolute path itself, or the generated module (and with it the build's
+ * source maps) would embed the build folder's absolute path and builds
+ * would not be reproducible across directories. The hash is taken from
+ * the root-relative id, so identical project layouts hash identically
+ * on any machine.
+ */
+const cssUrlIds = new Map<string, string>()
+
 const cssUrlAssetRE = /__VITE_CSS_URL__([\da-f]+)__/g
 const cssLocalFragmentRE = /(['"]?)__VITE_CSS_LOCAL_FRAGMENT__([\da-f]+)__\1/g
 
@@ -416,11 +428,23 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
             if (isBuild) {
+              const fileId = cleanUrl(id)
+              const queryId = id.slice(fileId.length)
+              const hash = createHash('sha256')
+                .update(
+                  normalizePath(path.relative(config.root, fileId)) + queryId,
+                )
+                .digest('hex')
+                .slice(0, 32)
+              cssUrlIds.set(hash, id)
+              // Import the stylesheet by a path relative to this module
+              // (which lives in the stylesheet's own directory) instead of
+              // its absolute path, so the generated code contains no
+              // folder-specific paths. See cssUrlIds above.
+              const relativeId = `./${path.basename(fileId)}${queryId}`
               return (
-                `import ${JSON.stringify(id)};` +
-                `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                  'hex',
-                )}__"`
+                `import ${JSON.stringify(relativeId)};` +
+                `export default "__VITE_CSS_URL__${hash}__"`
               )
             }
             return `export { default } from ${JSON.stringify(id)}`
@@ -886,7 +910,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               cssUrlAssetRE.lastIndex = 0
               while ((match = cssUrlAssetRE.exec(code))) {
                 const [full, idHex] = match
-                const id = Buffer.from(idHex, 'hex').toString()
+                const id = cssUrlIds.get(idHex)
+                if (!id) {
+                  throw new Error(
+                    `css content for ${JSON.stringify(idHex)} was not found`,
+                  )
+                }
                 const originalFileName = cleanUrl(id)
                 const cssAssetName = ensureFileExt(
                   path.basename(originalFileName),
