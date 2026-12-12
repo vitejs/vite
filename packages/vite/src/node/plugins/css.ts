@@ -942,7 +942,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 const referenceId = this.emitFile({
                   type: 'asset',
                   name: cssAssetName,
-                  originalFileName,
+                  // Use a root-relative name so manifest keys do not embed
+                  // the build folder's absolute path (see #24401), matching
+                  // how other assets are emitted.
+                  originalFileName: normalizePath(
+                    path.relative(config.root, originalFileName),
+                  ),
                   source: content,
                 })
 
