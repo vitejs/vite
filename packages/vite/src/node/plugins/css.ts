@@ -340,6 +340,27 @@ export const removedPureCssFilesCache: WeakMap<
 // Used only if the config doesn't code-split CSS (builds a single CSS file)
 export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
 
+const cssUrlIdsCache = new WeakMap<ResolvedConfig, Map<string, string>>()
+
+function getCssUrlId(config: ResolvedConfig, id: string): string {
+  let map = cssUrlIdsCache.get(config)
+  if (!map) {
+    map = new Map()
+    cssUrlIdsCache.set(config, map)
+  }
+  const file = cleanUrl(id)
+  const key =
+    !file.startsWith('\0') && path.isAbsolute(file)
+      ? `${normalizePath(path.relative(config.root, file))}${id.slice(file.length)}`
+      : id
+  let hash = getHash(key)
+  while (map.has(hash) && map.get(hash) !== id) {
+    hash = getHash(hash + key)
+  }
+  map.set(hash, id)
+  return hash
+}
+
 const postcssConfigCache = new WeakMap<
   ResolvedConfig,
   PostCSSConfigResult | null | Promise<PostCSSConfigResult | null>
@@ -416,11 +437,14 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
             if (isBuild) {
+              const file = cleanUrl(id)
+              const importId =
+                !file.startsWith('\0') && path.isAbsolute(file)
+                  ? `./${path.basename(file)}${id.slice(file.length)}`
+                  : id
               return (
-                `import ${JSON.stringify(id)};` +
-                `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                  'hex',
-                )}__"`
+                `import ${JSON.stringify(importId)};` +
+                `export default "__VITE_CSS_URL__${getCssUrlId(config, id)}__"`
               )
             }
             return `export { default } from ${JSON.stringify(id)}`
@@ -885,9 +909,18 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               let match: RegExpExecArray | null
               cssUrlAssetRE.lastIndex = 0
               while ((match = cssUrlAssetRE.exec(code))) {
-                const [full, idHex] = match
-                const id = Buffer.from(idHex, 'hex').toString()
-                const originalFileName = cleanUrl(id)
+                const [full, idHash] = match
+                const id = cssUrlIdsCache.get(config)?.get(idHash)
+                if (id === undefined) {
+                  throw new Error(
+                    `css content for ${JSON.stringify(idHash)} was not found`,
+                  )
+                }
+                const file = cleanUrl(id)
+                const originalFileName =
+                  !file.startsWith('\0') && path.isAbsolute(file)
+                    ? normalizePath(path.relative(config.root, file))
+                    : file
                 const cssAssetName = ensureFileExt(
                   path.basename(originalFileName),
                   '.css',

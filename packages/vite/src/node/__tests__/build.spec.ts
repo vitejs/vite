@@ -2536,6 +2536,82 @@ test('copies public directory after building same environment with write false f
   ).resolves.toBe('<svg></svg>')
 })
 
+test('CSS ?url import produces identical sourcemaps and root-relative manifest keys across directories', async (ctx) => {
+  const tempRoot = await fsp.mkdtemp(join(tmpdir(), 'vite-css-url-'))
+  ctx.onTestFinished(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const buildInDir = async (dirName: string, ssr: boolean) => {
+    const dir = join(tempRoot, dirName)
+    await fsp.mkdir(join(dir, 'nested'), { recursive: true })
+    await fsp.writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ type: 'module' }),
+    )
+    await fsp.writeFile(join(dir, 'nested/a.css'), 'p { color: red; }\n')
+    await fsp.writeFile(
+      join(dir, 'entry.js'),
+      ssr
+        ? "import url from './nested/a.css?url';\nexport default url;\n"
+        : "import url from './nested/a.css?url';\nconsole.log(url);\n",
+    )
+
+    const result = (await build({
+      root: dir,
+      configFile: false,
+      logLevel: 'silent',
+      build: ssr
+        ? { write: false, ssr: 'entry.js', manifest: true, sourcemap: true }
+        : {
+            write: false,
+            manifest: true,
+            sourcemap: true,
+            rolldownOptions: { input: 'entry.js' },
+          },
+    })) as RolldownOutput
+
+    const chunk = result.output.find(
+      (o): o is OutputChunk => o.type === 'chunk',
+    )!
+    const mapAsset = result.output.find(
+      (o): o is OutputAsset =>
+        o.type === 'asset' && o.fileName.endsWith('.js.map'),
+    )
+    const mapSource = mapAsset
+      ? String(mapAsset.source)
+      : JSON.stringify(chunk.map)
+    const manifestAsset = result.output.find(
+      (o): o is OutputAsset =>
+        o.type === 'asset' && o.fileName === '.vite/manifest.json',
+    )
+    return {
+      dir: normalizePath(dir),
+      code: chunk.code,
+      mapSource,
+      manifest: manifestAsset ? String(manifestAsset.source) : undefined,
+      cssAssets: result.output.filter(
+        (o): o is OutputAsset =>
+          o.type === 'asset' && o.fileName.endsWith('.css'),
+      ),
+    }
+  }
+
+  for (const ssr of [true, false]) {
+    const a = await buildInDir(`short-${ssr}`, ssr)
+    const b = await buildInDir(`much-longer-directory-name-${ssr}`, ssr)
+
+    expect(a.mapSource).toBe(b.mapSource)
+    expect(a.mapSource).not.toContain(a.dir)
+    expect(b.mapSource).not.toContain(b.dir)
+    expect(a.manifest).toBe(b.manifest)
+    if (!ssr) {
+      expect(a.cssAssets).toHaveLength(1)
+      expect(a.code).toContain(a.cssAssets[0].fileName)
+      const manifest = JSON.parse(a.manifest!)
+      expect(manifest['nested/a.css']).toBeDefined()
+    }
+  }
+})
+
 async function buildProjectWithRenderBuiltUrl(
   renderBuiltUrl: (filename: string) => string,
   includePostfixes = false,
