@@ -243,6 +243,8 @@ export function preloadOnce(
 declare const scriptRel: string
 declare const seen: PreloadSeen
 declare const failedCssLinks: Record<string, HTMLLinkElement | undefined>
+declare const resolvedDeps: Record<string, [string, boolean] | undefined>
+declare let cspNonce: string | null | undefined
 function preload(
   baseModule: () => Promise<unknown>,
   deps?: string[],
@@ -253,13 +255,9 @@ function preload(
   // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
   if (__VITE_IS_MODERN__ && deps && deps.length > 0) {
     let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
-    const cspNonceMeta = document.querySelector<HTMLMetaElement>(
-      'meta[property=csp-nonce]',
-    )
-    // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
-    // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
-    // in that case fallback to getAttribute
-    const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
+    // The csp-nonce meta is queried lazily (and cached) inside the preload
+    // callback below: querying it on every call walks the whole document
+    // when no nonce meta exists, even if every dep is already preloaded.
 
     // Promise.allSettled is not supported by Chrome 64-75, Firefox 67-70, Safari 11.1-12.1
     function allSettled<T>(
@@ -288,10 +286,19 @@ function preload(
     promise = allSettled(
       deps
         .map((depString) => {
-          // @ts-expect-error assetsURL is declared before preload.toString()
-          depString = assetsURL(depString, importerUrl)
-          const dep = importMetaResolve(depString)
-          const isCss = isCssPreloadUrl(dep)
+          // Cache the resolved href per dep so repeat import() calls with
+          // already-preloaded deps skip assetsURL/importMetaResolve (two
+          // URL parses per dep) entirely.
+          const cacheKey = importerUrl ? depString + '|' + importerUrl : depString
+          let resolved = resolvedDeps[cacheKey]
+          if (!resolved) {
+            // @ts-expect-error assetsURL is declared before preload.toString()
+            const dep = importMetaResolve(assetsURL(depString, importerUrl))
+            resolved = [dep.href, isCssPreloadUrl(dep)]
+            resolvedDeps[cacheKey] = resolved
+          }
+          const dep = { href: resolved[0] }
+          const isCss = resolved[1]
 
           return preloadOnce(seen, dep.href, () => {
             if (preloadedHrefs === undefined) {
@@ -325,6 +332,16 @@ function preload(
             }
             link.crossOrigin = ''
             link.href = dep.href
+            if (cspNonce === undefined) {
+              const cspNonceMeta = document.querySelector<HTMLMetaElement>(
+                'meta[property=csp-nonce]',
+              )
+              // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
+              // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
+              // in that case fallback to getAttribute
+              cspNonce =
+                cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce') || null
+            }
             if (cspNonce) {
               link.setAttribute('nonce', cspNonce)
             }
@@ -343,7 +360,7 @@ function preload(
                   link.removeEventListener('error', handleSettle)
                   if (e.type === 'error') {
                     failedCssLinks[dep.href] = link
-                    rej(new Error(`Unable to preload CSS for ${dep}`))
+                    rej(new Error(`Unable to preload CSS for ${dep.href}`))
                   } else {
                     res(e)
                   }
@@ -409,7 +426,7 @@ function getPreloadCode(
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
+  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const resolvedDeps = {};let cspNonce;const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
   return preloadCode
 }
 
