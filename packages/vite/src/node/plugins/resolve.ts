@@ -277,7 +277,15 @@ export function oxcResolvePlugin(
             tryIndex: options.tryIndex ?? true,
             tryPrefix: options.tryPrefix,
             preserveSymlinks: options.preserveSymlinks,
-            tsconfigPaths: options.tsconfigPaths,
+            // During builds, Rolldown's own resolver would also apply the
+            // discovered tsconfig paths, and it does not normalize the ids it
+            // produces: on Windows a tsconfig alias resolves to a
+            // backslash id while the same file reached by a relative import
+            // gets a forward-slash id, so Rolldown bundles the module twice
+            // (vitejs/vite#22506). Resolving the paths here first keeps a
+            // single normalized id; Rolldown's native paths handling then
+            // never sees these imports.
+            tsconfigPaths: options.tsconfigPaths || options.isBuild,
           },
           environmentConsumer: partialEnv.config.consumer,
           environmentName: partialEnv.name,

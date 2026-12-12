@@ -800,6 +800,53 @@ describe('build', () => {
     ])
   })
 
+  test('a tsconfig paths alias and a relative import resolve to one module', async () => {
+    const root = resolve(dirname, 'fixtures/tsconfig-alias-duplication')
+    const result = (await build({
+      root,
+      // Pin the tsconfig so the test does not depend on the vitest process
+      // cwd (both rolldown and vite's resolver discover it from cwd when the
+      // `tsconfig` option is not set).
+      tsconfig: resolve(root, 'tsconfig.json'),
+      logLevel: 'silent',
+      build: {
+        write: false,
+        ssr: true,
+        rolldownOptions: {
+          input: resolve(root, 'src/main.js'),
+        },
+      },
+    })) as RolldownOutput
+
+    const chunk = result.output.find(
+      (output): output is OutputChunk => output.type === 'chunk',
+    )!
+    // minification may swap quote styles, so match the literal only
+    expect(chunk.code.match(/shared-singleton/g)).toHaveLength(1)
+  })
+
+  test('a tsconfig paths alias resolves to one module with resolve.tsconfigPaths', async () => {
+    const root = resolve(dirname, 'fixtures/tsconfig-alias-duplication')
+    const result = (await build({
+      root,
+      tsconfig: resolve(root, 'tsconfig.json'),
+      logLevel: 'silent',
+      resolve: { tsconfigPaths: true },
+      build: {
+        write: false,
+        ssr: true,
+        rolldownOptions: {
+          input: resolve(root, 'src/main.js'),
+        },
+      },
+    })) as RolldownOutput
+
+    const chunk = result.output.find(
+      (output): output is OutputChunk => output.type === 'chunk',
+    )!
+    expect(chunk.code.match(/shared-singleton/g)).toHaveLength(1)
+  })
+
   test('css entries with the same basename should not cross-link manifest assets', async () => {
     const root = resolve(dirname, 'fixtures/css-entry-same-basename')
     const result = (await build({
