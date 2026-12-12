@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
@@ -419,6 +421,40 @@ async function createCssPluginTransform(inlineConfig: InlineConfig = {}) {
     },
   }
 }
+
+describe('css ?url module generation', () => {
+  async function loadCssUrl(root: string) {
+    const config = await resolveConfig({ root }, 'build')
+    const { load } = cssPlugin(config)
+    const id = `${config.root}/src/a.css?url`
+    const context = { environment: { config: { isBundled: true } } }
+    // @ts-expect-error load handler context
+    return await load.handler.call(context, id)
+  }
+
+  test('does not embed absolute paths and is folder-independent', async () => {
+    const roots = ['a-', 'b-'].map((prefix) =>
+      fs.mkdtempSync(path.join(os.tmpdir(), `vite-css-url-${prefix}`)),
+    )
+    onTestFinished(() => {
+      for (const root of roots) {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    const results = []
+    for (const root of roots) {
+      results.push(await loadCssUrl(root))
+    }
+
+    expect(results[0]).toBe(results[1])
+    expect(results[0]).toMatch(
+      /^import "\.\/a\.css\?transform-only";export default "__VITE_CSS_URL__[\da-f]+__"$/,
+    )
+    expect(results[0]).not.toContain(roots[0])
+    expect(results[0]).not.toContain(roots[1])
+  })
+})
 
 describe('convertTargets', () => {
   test('basic cases', () => {
