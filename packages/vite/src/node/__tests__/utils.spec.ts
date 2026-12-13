@@ -456,6 +456,20 @@ foo()
     ).toBe(generateCodeFrame(longSource, longSource.indexOf('// 3')))
   })
 
+  for (const [name, eol] of Object.entries({ LF: '\n', CRLF: '\r\n' })) {
+    test(`excludes ${name} from a multiline underline`, () => {
+      const src = ['abc', 'defgh'].join(eol)
+      const start = { line: 1, column: 1 }
+      const end = { line: 2, column: 2 }
+      expect(generateCodeFrame(src, start, end)).toBe(
+        '1  |  abc\n   |   ^^\n2  |  defgh\n   |  ^^',
+      )
+      expect(generateCodeFrame(src, start, src.indexOf('d'))).toBe(
+        '1  |  abc\n   |   ^^\n2  |  defgh',
+      )
+    })
+  }
+
   test('works with CRLF given a range', () => {
     const longSourceCrLf = longSource.replaceAll('\n', '\r\n')
     expectSnapshot(
@@ -493,6 +507,24 @@ foo()
 
   test('supports more than 1000 lines', () => {
     expectSnapshot(generateCodeFrame(veryLongSource, { line: 1200, column: 0 }))
+  })
+
+  test('keeps multiline markers inside the visible source', () => {
+    const src = 'a'.repeat(300) + '\n' + 'b'.repeat(300)
+    const [first, firstMark, last, lastMark] = generateCodeFrame(
+      src,
+      130,
+      src.length,
+    ).split('\n')
+    expect(firstMark.indexOf('^')).toBe(first.indexOf('a'))
+    expect(firstMark).toHaveLength(first.lastIndexOf('a') + 1)
+    expect(lastMark).toHaveLength(last.lastIndexOf('b') + 1)
+  })
+
+  test('accounts for the leading ellipsis when truncating a line', () => {
+    const src = 'a'.repeat(297) + 'xyz'
+    const [line] = generateCodeFrame(src, 235, 245).split('\n')
+    expect(line).toMatch(/(?:xyz|\.\.\.)$/)
   })
 
   test('long line (start)', () => {

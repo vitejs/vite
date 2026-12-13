@@ -570,6 +570,7 @@ export function generateCodeFrame(
         )
 
         let displayLine = lines[j]
+        let visibleEnd = lineLength
         let underlinePad = pad
         if (lineLength > MAX_DISPLAY_LEN) {
           let startIdx = 0
@@ -584,10 +585,12 @@ export function generateCodeFrame(
               Math.max(0, pad - startIdx) + (startIdx > 0 ? ELLIPSIS.length : 0)
           }
           const prefix = startIdx > 0 ? ELLIPSIS : ''
-          const suffix = lineLength - startIdx > MAX_DISPLAY_LEN ? ELLIPSIS : ''
-          const sliceLen = MAX_DISPLAY_LEN - prefix.length - suffix.length
+          const available = MAX_DISPLAY_LEN - prefix.length
+          const suffix = lineLength - startIdx > available ? ELLIPSIS : ''
+          const sliceLen = available - suffix.length
           displayLine =
             prefix + displayLine.slice(startIdx, startIdx + sliceLen) + suffix
+          visibleEnd = displayLine.length - suffix.length
         }
         res.push(
           `${line}${' '.repeat(lineNumberWidth - String(line).length)}|  ${displayLine}`,
@@ -595,7 +598,7 @@ export function generateCodeFrame(
         if (j === i) {
           // push underline
           const underline = '^'.repeat(
-            Math.min(underlineLength, MAX_DISPLAY_LEN),
+            Math.max(1, Math.min(underlineLength, visibleEnd - underlinePad)),
           )
           res.push(
             `${' '.repeat(lineNumberWidth)}|  ` +
@@ -603,12 +606,13 @@ export function generateCodeFrame(
               underline,
           )
         } else if (j > i) {
+          count += lineTerminatorLengthAt(source, count)
           if (end > count) {
-            const length = Math.max(Math.min(end - count, lineLength), 1)
-            const underline = '^'.repeat(Math.min(length, MAX_DISPLAY_LEN))
+            const length = Math.max(Math.min(end - count, visibleEnd), 1)
+            const underline = '^'.repeat(length)
             res.push(`${' '.repeat(lineNumberWidth)}|  ` + underline)
           }
-          count += lineTerminatorLengthAt(source, count) + lineLength
+          count += lineLength
         }
       }
       break
