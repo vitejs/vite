@@ -214,6 +214,69 @@ function detectScriptRel() {
 
 type PreloadSeen = Record<string, Promise<unknown> | undefined>
 
+export function arePreloadsAlreadyResolved(
+  seen: PreloadSeen,
+  hrefs: readonly string[],
+): boolean {
+  return hrefs.length > 0 && hrefs.every((href) => href in seen && seen[href] === undefined)
+}
+
+export function resolvePreloadDependency(
+  cache: Map<string, URL>,
+  specifier: string,
+  shouldCache: boolean,
+  resolve: (specifier: string) => URL,
+): URL {
+  if (!shouldCache) return resolve(specifier)
+
+  let resolved = cache.get(specifier)
+  if (!resolved) {
+    resolved = resolve(specifier)
+    cache.set(specifier, resolved)
+  }
+  return resolved
+}
+
+function allSettled<T>(
+  promises: Array<T | PromiseLike<T>>,
+): Promise<PromiseSettledResult<T>[]> {
+  return Promise.all(
+    promises.map((p) =>
+      Promise.resolve(p).then(
+        (value: T) => ({ status: 'fulfilled' as const, value }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
+      ),
+    ),
+  )
+}
+
+function importMetaResolve(specifier: string): URL {
+  // @ts-expect-error import.meta.resolve is not supported by all browsers we support
+  // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
+  // and that option requires `import.meta.resolve` support.
+  if (import.meta.resolve) {
+    return new URL(import.meta.resolve(specifier))
+  }
+  return new URL(specifier, /** #__KEEP__ */ import.meta.url)
+}
+
+let cachedCspNonce: string | undefined
+let hasCachedCspNonce = false
+function getCspNonce() {
+  if (!hasCachedCspNonce) {
+    const cspNonceMeta = document.querySelector<HTMLMetaElement>(
+      'meta[property=csp-nonce]',
+    )
+    // `.nonce` should be used to get along with nonce hiding
+    // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
+    // in that case fallback to getAttribute
+    cachedCspNonce =
+      cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
+    hasCachedCspNonce = true
+  }
+  return cachedCspNonce
+}
+
 export function preloadOnce(
   seen: PreloadSeen,
   href: string,
@@ -253,46 +316,30 @@ function preload(
   // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
   if (__VITE_IS_MODERN__ && deps && deps.length > 0) {
     let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
-    const cspNonceMeta = document.querySelector<HTMLMetaElement>(
-      'meta[property=csp-nonce]',
-    )
-    // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
-    // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
-    // in that case fallback to getAttribute
-    const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
-
-    // Promise.allSettled is not supported by Chrome 64-75, Firefox 67-70, Safari 11.1-12.1
-    function allSettled<T>(
-      promises: Array<T | PromiseLike<T>>,
-    ): Promise<PromiseSettledResult<T>[]> {
-      return Promise.all(
-        promises.map((p) =>
-          Promise.resolve(p).then(
-            (value: T) => ({ status: 'fulfilled' as const, value }),
-            (reason: unknown) => ({ status: 'rejected' as const, reason }),
-          ),
-        ),
+    const resolvedDeps = deps.map((depString) => {
+      // @ts-expect-error assetsURL is declared before preload.toString()
+      depString = assetsURL(depString, importerUrl)
+      const dep = resolvePreloadDependency(
+        resolvedDepsCache,
+        depString,
+        importerUrl === undefined,
+        importMetaResolve,
       )
-    }
+      return { dep, isCss: isCssPreloadUrl(dep) }
+    })
 
-    function importMetaResolve(specifier: string): URL {
-      // @ts-expect-error import.meta.resolve is not supported by all browsers we support
-      // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
-      // and that option requires `import.meta.resolve` support.
-      if (import.meta.resolve) {
-        return new URL(import.meta.resolve(specifier))
-      }
-      return new URL(specifier, /** #__KEEP__ */ import.meta.url)
+    if (
+      arePreloadsAlreadyResolved(
+        seen,
+        resolvedDeps.map(({ dep }) => dep.href),
+      )
+    ) {
+      return baseModule().catch(handlePreloadError)
     }
 
     promise = allSettled(
-      deps
-        .map((depString) => {
-          // @ts-expect-error assetsURL is declared before preload.toString()
-          depString = assetsURL(depString, importerUrl)
-          const dep = importMetaResolve(depString)
-          const isCss = isCssPreloadUrl(dep)
-
+      resolvedDeps
+        .map(({ dep, isCss }) => {
           return preloadOnce(seen, dep.href, () => {
             if (preloadedHrefs === undefined) {
               preloadedHrefs = { all: new Set(), styles: new Set() }
@@ -325,6 +372,7 @@ function preload(
             }
             link.crossOrigin = ''
             link.href = dep.href
+            const cspNonce = getCspNonce()
             if (cspNonce) {
               link.setAttribute('nonce', cspNonce)
             }
@@ -409,7 +457,7 @@ function getPreloadCode(
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
+  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const resolvedDepsCache = new Map();let cachedCspNonce;let hasCachedCspNonce = false;const getCspNonce = ${getCspNonce.toString()};const allSettled = ${allSettled.toString()};const importMetaResolve = ${importMetaResolve.toString()};const resolvePreloadDependency = ${resolvePreloadDependency.toString()};const arePreloadsAlreadyResolved = ${arePreloadsAlreadyResolved.toString()};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
   return preloadCode
 }
 

@@ -11,6 +11,8 @@ import {
   matchImportsToPreloadMarkers,
   preloadMarker,
   preloadOnce,
+  arePreloadsAlreadyResolved,
+  resolvePreloadDependency,
 } from '../../plugins/importAnalysisBuild'
 
 beforeAll(async () => {
@@ -289,5 +291,51 @@ describe('preloadOnce', () => {
       preloadOnce(seen, 'style.css', preload),
     ).resolves.toBeUndefined()
     expect(preloadCount).toBe(2)
+  })
+})
+
+describe('preload dependency caching', () => {
+  test('caches resolved dependency URLs when the importer URL is not needed', () => {
+    const cache = new Map<string, URL>()
+    let resolveCount = 0
+    const resolve = (specifier: string) => {
+      resolveCount++
+      return new URL(specifier, 'https://example.com/')
+    }
+
+    const first = resolvePreloadDependency(cache, 'assets/a.js', true, resolve)
+    const second = resolvePreloadDependency(cache, 'assets/a.js', true, resolve)
+
+    expect(second).toBe(first)
+    expect(resolveCount).toBe(1)
+  })
+
+  test('does not cache URLs that depend on an importer URL', () => {
+    const cache = new Map<string, URL>()
+    let resolveCount = 0
+    const resolve = (specifier: string) => {
+      resolveCount++
+      return new URL(specifier, 'https://example.com/')
+    }
+
+    resolvePreloadDependency(cache, './assets/a.js', false, resolve)
+    resolvePreloadDependency(cache, './assets/a.js', false, resolve)
+
+    expect(resolveCount).toBe(2)
+    expect(cache.size).toBe(0)
+  })
+})
+
+describe('arePreloadsAlreadyResolved', () => {
+  test('skips work only when every dependency has settled successfully', () => {
+    expect(
+      arePreloadsAlreadyResolved(
+        { 'a.js': undefined, 'b.css': undefined },
+        ['a.js', 'b.css'],
+      ),
+    ).toBe(true)
+    expect(arePreloadsAlreadyResolved({ 'a.js': undefined }, ['a.js', 'b.css'])).toBe(false)
+    expect(arePreloadsAlreadyResolved({ 'a.js': Promise.resolve() }, ['a.js'])).toBe(false)
+    expect(arePreloadsAlreadyResolved({}, [])).toBe(false)
   })
 })
