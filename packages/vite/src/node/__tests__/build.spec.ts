@@ -34,6 +34,7 @@ import {
 } from '../build'
 import type { Logger } from '../logger'
 import { createLogger } from '../logger'
+import type { Plugin } from '../plugin'
 import { injectQuery } from '../utils'
 
 const dirname = import.meta.dirname
@@ -2608,6 +2609,79 @@ test('CSS ?url import produces identical sourcemaps and root-relative manifest k
       expect(a.code).toContain(a.cssAssets[0].fileName)
       const manifest = JSON.parse(a.manifest!)
       expect(manifest['nested/a.css']).toBeDefined()
+    }
+  }
+})
+
+test('CSS ?url import preserves path-like virtual stylesheet IDs', async (ctx) => {
+  const tempRoot = await fsp.mkdtemp(join(tmpdir(), 'vite-virtual-css-url-'))
+  ctx.onTestFinished(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  await fsp.writeFile(
+    join(tempRoot, 'package.json'),
+    JSON.stringify({ type: 'module' }),
+  )
+
+  const virtualCssPlugin: Plugin = {
+    name: 'virtual-css-path-like-id',
+    resolveId(source) {
+      if (
+        source === '/virtual/x.css?url' ||
+        source === '/virtual/x.css?transform-only'
+      ) {
+        return source
+      }
+    },
+    load(id) {
+      if (id === '/virtual/x.css?transform-only') {
+        return 'body { color: green; }\n'
+      }
+    },
+  }
+
+  for (const ssr of [false, true]) {
+    const entryName = ssr ? 'entry-ssr.js' : 'entry-client.js'
+    await fsp.writeFile(
+      join(tempRoot, entryName),
+      ssr
+        ? "import url from '/virtual/x.css?url';\nexport default url;\n"
+        : "import url from '/virtual/x.css?url';\nconsole.log(url);\n",
+    )
+
+    const result = (await build({
+      root: tempRoot,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [virtualCssPlugin],
+      build: ssr
+        ? { write: false, ssr: entryName }
+        : {
+            write: false,
+            manifest: true,
+            rolldownOptions: { input: entryName },
+          },
+    })) as RolldownOutput
+
+    const chunk = result.output.find(
+      (o): o is OutputChunk => o.type === 'chunk',
+    )!
+    if (!ssr) {
+      const cssAssets = result.output.filter(
+        (o): o is OutputAsset =>
+          o.type === 'asset' && o.fileName.endsWith('.css'),
+      )
+      const manifestAsset = result.output.find(
+        (o): o is OutputAsset =>
+          o.type === 'asset' && o.fileName === '.vite/manifest.json',
+      )
+      expect(cssAssets).toHaveLength(1)
+      expect(String(cssAssets[0].source)).toContain('color:green')
+      expect(chunk.code).toContain(cssAssets[0].fileName)
+      const manifest = JSON.parse(String(manifestAsset!.source))
+      expect(manifest['/virtual/x.css']).toBeDefined()
+    } else {
+      expect(chunk.code).toMatch(/x-[\w-]+\.css/)
+      expect(chunk.code).not.toContain('transform-only')
     }
   }
 })
