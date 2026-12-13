@@ -64,6 +64,17 @@ function writeExistingLock(
   return lockPath
 }
 
+function mockEpermForPid(targetPid: number) {
+  const originalKill = process.kill.bind(process)
+  const spy = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    if (pid === targetPid && signal === 0) {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+    }
+    return originalKill(pid, signal)
+  })
+  onTestFinished(() => spy.mockRestore())
+}
+
 describe('command lock', () => {
   test('writes a content-addressed record and releases it', async ({
     config,
@@ -158,6 +169,44 @@ describe('command lock', () => {
       )
     })
   }
+
+  for (const actualStartTime of ['recorded-start', 'reused-start', undefined]) {
+    test(`validates an EPERM PID with actual start time ${actualStartTime}`, async ({
+      config,
+    }) => {
+      mockEpermForPid(process.ppid)
+      vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+        async (pid) =>
+          pid === process.pid ? 'current-start' : actualStartTime,
+      )
+      const lockPath = writeExistingLock(config, 'recorded-start')
+      const result = createCommandLock(config, 'build', null)
+      if (actualStartTime === 'recorded-start') {
+        await expect(result).rejects.toThrow('Found another Vite build process')
+        expect(fs.existsSync(lockPath)).toBe(true)
+      } else {
+        const lock = await result
+        onTestFinished(() => lock.release())
+        expect(fs.existsSync(lockPath)).toBe(false)
+      }
+      expect(processStartTime.getProcessStartTime).toHaveBeenCalledWith(
+        process.ppid,
+      )
+    })
+  }
+
+  test('clears an EPERM PID without a recorded start time', async ({
+    config,
+  }) => {
+    mockEpermForPid(process.ppid)
+    const lockPath = writeExistingLock(config)
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+    expect(fs.existsSync(lockPath)).toBe(false)
+    expect(
+      processStartTime.getProcessStartTime,
+    ).toHaveBeenCalledExactlyOnceWith(process.pid)
+  })
 
   test('checks a live PID without a recorded start time using liveness alone', async ({
     config,

@@ -73,13 +73,17 @@ function isSameCommand(
   )
 }
 
-function isProcessAlive(pid: number): boolean {
+type ProcessLiveness = 'alive' | 'dead' | 'eperm'
+
+function getProcessLiveness(pid: number): ProcessLiveness {
   try {
     process.kill(pid, 0)
-    return true
+    return 'alive'
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    return code !== 'ESRCH'
+    if (code === 'ESRCH') return 'dead'
+    if (code === 'EPERM') return 'eperm'
+    return 'alive'
   }
 }
 
@@ -114,23 +118,30 @@ async function scanCommandLocks(
       continue
     }
 
-    if (!isProcessAlive(record.pid)) {
+    const liveness = getProcessLiveness(record.pid)
+    if (liveness === 'dead') {
       removeFile(lockPath)
       continue
     }
     if (!isSameCommand(record, currentRecord)) continue
 
     // A live PID may belong to another process after a crash or reboot.
-    // Only discard the lock when both start times confirm that the PID was reused.
-    if (record.startTime) {
-      const actualStartTime =
-        record.pid === process.pid
-          ? currentRecord.startTime
-          : await getProcessStartTime(record.pid)
-      if (actualStartTime && actualStartTime !== record.startTime) {
-        removeFile(lockPath)
-        continue
-      }
+    // For same-user processes, only discard the lock when both start times
+    // confirm that the PID was reused. When signaling fails with EPERM, the PID
+    // belongs to another user or privileged process (such as svchost.exe on
+    // Windows), so only keep the lock when start times confirm a match.
+    const actualStartTime = record.startTime
+      ? record.pid === process.pid
+        ? currentRecord.startTime
+        : await getProcessStartTime(record.pid)
+      : undefined
+    const isStalePid =
+      record.startTime && actualStartTime
+        ? actualStartTime !== record.startTime
+        : liveness === 'eperm'
+    if (isStalePid) {
+      removeFile(lockPath)
+      continue
     }
     if (record.pid === process.pid) continue
 
