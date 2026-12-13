@@ -1,0 +1,6 @@
+{
+  "name": "tsconfig-paths-imports-fixture",
+  "imports": {
+    "#x/*": "./shared/*"
+  }
+}

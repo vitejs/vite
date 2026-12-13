@@ -391,3 +391,27 @@ describe('alias replacement with $ patterns', () => {
     )
   })
 })
+
+test('tsconfig paths take precedence over package.json imports (#24426)', async () => {
+  const root = join(import.meta.dirname, 'fixtures/tsconfig-paths-imports')
+  const server = await createServer({
+    configFile: false,
+    root,
+    logLevel: 'error',
+    resolve: { tsconfigPaths: true },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true, watch: null },
+  })
+  onTestFinished(() => server.close())
+  const importer = join(root, 'src/index.js')
+  const resolvedA = await server.environments.ssr.pluginContainer.resolveId(
+    '#x/a',
+    importer,
+  )
+  expect(normalizePath(resolvedA?.id ?? '')).toContain('/override/a')
+  const resolvedB = await server.environments.ssr.pluginContainer.resolveId(
+    '#x/b',
+    importer,
+  )
+  expect(normalizePath(resolvedB?.id ?? '')).toContain('/shared/b')
+})

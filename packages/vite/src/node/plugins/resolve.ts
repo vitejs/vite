@@ -356,6 +356,20 @@ export function oxcResolvePlugin(
                 return newResolvedId === resolvedId ? undefined : newResolvedId
               },
           resolveSubpathImports(id, importer, isRequire) {
+            // TypeScript resolves tsconfig `paths` before package.json
+            // `imports`, so with `tsconfigPaths` enabled, try paths
+            // first and only fall through to subpath imports when no
+            // tsconfig path resolves this specifier (#24426).
+            if (options.tsconfigPaths && importer) {
+              const tsconfigResolved = resolveTsconfigPathsForSubpathImport(
+                id,
+                importer,
+                options,
+              )
+              if (tsconfigResolved) {
+                return tsconfigResolved
+              }
+            }
             return resolveSubpathImports(id, importer, {
               ...options,
               isRequire: resolveOptions.isRequire ?? isRequire,
@@ -552,6 +566,198 @@ export function resolveSubpathImports(
 
   if (importsPath == null) return
   return importsPath + postfix
+}
+
+// Minimal tsconfig `paths` lookup so that, with `tsconfigPaths` enabled,
+// `#` specifiers resolve through tsconfig paths before package.json
+// `imports`, matching TypeScript's resolution order (#24426). Only
+// relative `extends` chains are followed.
+interface TsconfigPathsConfig {
+  baseDir: string
+  paths: Record<string, string[]>
+}
+
+const tsconfigPathsCache = new Map<
+  string,
+  { mtimeMs: number; config: TsconfigPathsConfig | undefined }
+>()
+
+function parseTsconfigJson(content: string): Record<string, unknown> {
+  let result = ''
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i]
+    if (inString) {
+      result += ch
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      result += ch
+      continue
+    }
+    if (ch === '/' && content[i + 1] === '/') {
+      while (i < content.length && content[i] !== '\n') {
+        i++
+      }
+      continue
+    }
+    if (ch === '/' && content[i + 1] === '*') {
+      i += 2
+      while (
+        i < content.length &&
+        !(content[i] === '*' && content[i + 1] === '/')
+      ) {
+        i++
+      }
+      i++
+      continue
+    }
+    result += ch
+  }
+  result = result.replace(/,\s*([}\]])/g, '$1')
+  return JSON.parse(result) as Record<string, unknown>
+}
+
+function loadTsconfigPaths(
+  file: string,
+  seen: Set<string>,
+): TsconfigPathsConfig | undefined {
+  if (seen.has(file)) {
+    return undefined
+  }
+  seen.add(file)
+  let parsed: Record<string, unknown>
+  try {
+    parsed = parseTsconfigJson(fs.readFileSync(file, 'utf-8'))
+  } catch {
+    return undefined
+  }
+  const dir = path.dirname(file)
+  let paths: Record<string, string[]> | undefined
+  let baseDir = dir
+  const rawExtends = parsed.extends
+  const extendsList =
+    typeof rawExtends === 'string'
+      ? [rawExtends]
+      : Array.isArray(rawExtends)
+        ? rawExtends.filter((e): e is string => typeof e === 'string')
+        : []
+  for (const ext of extendsList) {
+    if (!ext.startsWith('.')) {
+      continue
+    }
+    let extFile = path.resolve(dir, ext)
+    if (!extFile.endsWith('.json')) {
+      extFile += '.json'
+    }
+    const parent = loadTsconfigPaths(extFile, seen)
+    if (parent) {
+      paths = parent.paths
+      baseDir = parent.baseDir
+    }
+  }
+  const compilerOptions = (parsed.compilerOptions ?? {}) as Record<
+    string,
+    unknown
+  >
+  if (compilerOptions.paths && typeof compilerOptions.paths === 'object') {
+    paths = compilerOptions.paths as Record<string, string[]>
+  }
+  if (typeof compilerOptions.baseUrl === 'string') {
+    baseDir = path.resolve(dir, compilerOptions.baseUrl)
+  }
+  if (!paths) {
+    return undefined
+  }
+  return { baseDir, paths }
+}
+
+function findTsconfigPaths(
+  startDir: string,
+  root: string | undefined,
+): TsconfigPathsConfig | undefined {
+  let dir = startDir
+  for (;;) {
+    const file = path.join(dir, 'tsconfig.json')
+    if (fs.existsSync(file)) {
+      let mtimeMs = 0
+      try {
+        mtimeMs = fs.statSync(file).mtimeMs
+      } catch {}
+      const cached = tsconfigPathsCache.get(file)
+      if (cached && cached.mtimeMs === mtimeMs) {
+        return cached.config
+      }
+      const config = loadTsconfigPaths(file, new Set())
+      tsconfigPathsCache.set(file, { mtimeMs, config })
+      return config
+    }
+    if ((root && dir === path.resolve(root)) || path.dirname(dir) === dir) {
+      return undefined
+    }
+    dir = path.dirname(dir)
+  }
+}
+
+function resolveTsconfigPathsForSubpathImport(
+  id: string,
+  importer: string,
+  options: InternalResolveOptions,
+): string | undefined {
+  const config = findTsconfigPaths(path.dirname(importer), options.root)
+  if (!config) {
+    return undefined
+  }
+  const patterns = Object.keys(config.paths).sort((a, b) => {
+    const aStar = a.indexOf('*')
+    const bStar = b.indexOf('*')
+    const aPrefix = aStar === -1 ? a.length : aStar
+    const bPrefix = bStar === -1 ? b.length : bStar
+    return bPrefix - aPrefix
+  })
+  for (const pattern of patterns) {
+    const star = pattern.indexOf('*')
+    let matched: string | undefined
+    if (star === -1) {
+      if (id === pattern) {
+        matched = ''
+      }
+    } else {
+      const prefix = pattern.slice(0, star)
+      const suffix = pattern.slice(star + 1)
+      if (
+        id.startsWith(prefix) &&
+        id.endsWith(suffix) &&
+        id.length >= prefix.length + suffix.length
+      ) {
+        matched = id.slice(prefix.length, id.length - suffix.length)
+      }
+    }
+    if (matched === undefined) {
+      continue
+    }
+    for (const candidate of config.paths[pattern]) {
+      const substitution =
+        star === -1 ? candidate : candidate.replace('*', matched)
+      const resolved = tryFsResolve(
+        path.join(config.baseDir, substitution),
+        options,
+      )
+      if (resolved) {
+        return resolved
+      }
+    }
+  }
+  return undefined
 }
 
 function ensureVersionQuery(
