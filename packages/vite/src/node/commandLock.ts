@@ -73,13 +73,19 @@ function isSameCommand(
   )
 }
 
-function isProcessAlive(pid: number): boolean {
+type ProcessLiveness = 'alive' | 'dead' | 'eperm'
+
+function getProcessLiveness(pid: number): ProcessLiveness {
   try {
     process.kill(pid, 0)
-    return true
+    return 'alive'
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    return code !== 'ESRCH'
+    if (code === 'ESRCH') return 'dead'
+    // The process exists but belongs to another security context, e.g. a
+    // privileged Windows process such as svchost.exe that reused the PID.
+    if (code === 'EPERM') return 'eperm'
+    return 'alive'
   }
 }
 
@@ -114,7 +120,8 @@ async function scanCommandLocks(
       continue
     }
 
-    if (!isProcessAlive(record.pid)) {
+    const liveness = getProcessLiveness(record.pid)
+    if (liveness === 'dead') {
       removeFile(lockPath)
       continue
     }
@@ -122,12 +129,25 @@ async function scanCommandLocks(
 
     // A live PID may belong to another process after a crash or reboot.
     // Only discard the lock when both start times confirm that the PID was reused.
-    if (record.startTime) {
+    if (record.startTime || liveness === 'eperm') {
       const actualStartTime =
         record.pid === process.pid
           ? currentRecord.startTime
           : await getProcessStartTime(record.pid)
-      if (actualStartTime && actualStartTime !== record.startTime) {
+      if (
+        actualStartTime &&
+        record.startTime &&
+        actualStartTime !== record.startTime
+      ) {
+        removeFile(lockPath)
+        continue
+      }
+      // A process in another security context whose start time cannot be
+      // read (e.g. a privileged Windows process that reused the PID) can
+      // never be verified, so the stale lock would block every later run.
+      // Where the start time is readable (e.g. Linux /proc), the comparison
+      // above still decides.
+      if (liveness === 'eperm' && !actualStartTime) {
         removeFile(lockPath)
         continue
       }

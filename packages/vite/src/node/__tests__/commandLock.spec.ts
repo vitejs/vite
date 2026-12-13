@@ -159,6 +159,30 @@ describe('command lock', () => {
     })
   }
 
+  test('clears a stale lock whose PID was reused by a privileged process', async ({
+    config,
+  }) => {
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(((
+      pid: number,
+      signal?: string | number,
+    ) => {
+      if (pid === process.ppid && signal === 0) {
+        const error = new Error('kill EPERM') as NodeJS.ErrnoException
+        error.code = 'EPERM'
+        throw error
+      }
+      return true
+    }) as typeof process.kill)
+    onTestFinished(() => killSpy.mockRestore())
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => (pid === process.pid ? 'current-start' : undefined),
+    )
+    const lockPath = writeExistingLock(config, 'recorded-start')
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+    expect(fs.existsSync(lockPath)).toBe(false)
+  })
+
   test('checks a live PID without a recorded start time using liveness alone', async ({
     config,
   }) => {
