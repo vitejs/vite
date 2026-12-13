@@ -1525,6 +1525,7 @@ export async function resolveConfig(
   }
 
   let { configFile } = config
+  let loadedConfigObject: UserConfig | undefined
   if (configFile !== false) {
     const loadResult = await loadConfigFromFile(
       configEnv,
@@ -1535,6 +1536,7 @@ export async function resolveConfig(
       config.configLoader,
     )
     if (loadResult) {
+      loadedConfigObject = loadResult.config
       config = mergeConfig(loadResult.config, config)
       configFile = loadResult.path
       configFileDependencies = loadResult.dependencies
@@ -2348,7 +2350,38 @@ assetFileNames isn't equal for every build.rolldownOptions.output. A single patt
     )
   }
 
+  if (loadedConfigObject) {
+    loadedConfigObjects.set(resolved, loadedConfigObject)
+  }
+
   return resolved
+}
+
+const loadedConfigObjects = new WeakMap<ResolvedConfig, UserConfig>()
+
+/**
+ * Release references from the raw loaded config object (which Node's ESM
+ * loader retains in `ModuleLoader.loadCache`) once the associated server closes.
+ *
+ * @internal
+ */
+export function disposeResolvedConfig(config: ResolvedConfig): void {
+  const loadedConfig = loadedConfigObjects.get(config)
+  if (!loadedConfig) return
+  loadedConfigObjects.delete(config)
+  for (const key of Reflect.ownKeys(loadedConfig)) {
+    const desc = Object.getOwnPropertyDescriptor(loadedConfig, key)
+    if (!desc) continue
+    try {
+      if (desc.configurable) {
+        Reflect.deleteProperty(loadedConfig, key)
+      } else if (desc.writable) {
+        ;(loadedConfig as Record<PropertyKey, unknown>)[key] = undefined
+      }
+    } catch {
+      // Ignore frozen or proxy properties on user-exported config objects
+    }
+  }
 }
 
 /**

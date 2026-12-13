@@ -23,7 +23,11 @@ import type {
   ResolvedForwardConsoleOptions,
 } from '../../shared/forwardConsole'
 import type { InlineConfig, ResolvedConfig } from '../config'
-import { isResolvedConfig, resolveConfig } from '../config'
+import {
+  disposeResolvedConfig,
+  isResolvedConfig,
+  resolveConfig,
+} from '../config'
 import {
   CLIENT_DIR,
   DEFAULT_DEV_PORT,
@@ -653,6 +657,8 @@ export async function _createServer(
         .getSortedPluginHooks('closeServer')
         .map((hook) => hook.call(closeServerContext, { reason })),
     )
+
+    disposeResolvedConfig(config)
   }
 
   let hot = ws

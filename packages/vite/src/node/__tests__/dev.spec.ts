@@ -1,7 +1,11 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import type { ResolvedServerUrls } from 'vite'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+import type { ResolvedServerUrls, ViteDevServer } from 'vite'
 import { describe, expect, test, vi } from 'vitest'
-import { createServer, resolveConfig } from '..'
+import { createServer, loadConfigFromFile, resolveConfig } from '..'
 import { promiseWithResolvers } from '../../shared/utils'
 import { createLogger } from '../logger'
 import { _createServer } from '../server'
@@ -854,5 +858,115 @@ describe('the dev server', () => {
     expect(forced).toStrictEqual([false, false, true])
     // The user-facing server retains the config from the forced follow-up.
     expect(server.config.environments.client.optimizeDeps.force).toBe(true)
+  })
+
+  for (const configLoader of ['bundle', 'native'] as const) {
+    test(`releases previous dev servers captured by config plugins across restarts (${configLoader} loader)`, async () => {
+      v8.setFlagsFromString('--expose-gc')
+      const gc = vm.runInNewContext('gc') as () => void
+
+      const tempDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), `vite-config-leak-${configLoader}-`),
+      )
+      const configPath = path.join(tempDir, 'vite.config.mjs')
+      fs.writeFileSync(
+        configPath,
+        [
+          'function keepsItsServer() {',
+          '  let server',
+          '  return {',
+          "    name: 'keeps-its-server',",
+          '    configureServer(s) {',
+          '      server = s',
+          '      globalThis.__viteConfigLeakRefs.push(new WeakRef(s))',
+          '    },',
+          '    handleHotUpdate() {',
+          "      server.ws.send({ type: 'full-reload' })",
+          '    },',
+          '  }',
+          '}',
+          'export default {',
+          "  logLevel: 'silent',",
+          '  plugins: [keepsItsServer()],',
+          '}',
+        ].join('\n'),
+      )
+
+      const refs: WeakRef<ViteDevServer>[] = []
+      ;(
+        globalThis as { __viteConfigLeakRefs?: WeakRef<ViteDevServer>[] }
+      ).__viteConfigLeakRefs = refs
+
+      const settleAndCountAlive = async () => {
+        for (let i = 0; i < 4; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          gc()
+        }
+        return refs.filter((ref) => ref.deref() !== undefined).length
+      }
+
+      try {
+        const run = async () => {
+          const server = await createServer({
+            root: tempDir,
+            configFile: configPath,
+            configLoader,
+            optimizeDeps: { noDiscovery: true },
+            server: { middlewareMode: true, ws: false },
+          })
+          try {
+            for (let i = 0; i < 3; i++) {
+              await server.restart()
+            }
+            expect(refs).toHaveLength(4)
+            expect(await settleAndCountAlive()).toBeLessThanOrEqual(2)
+          } finally {
+            await server.close()
+          }
+        }
+
+        await run()
+        expect(await settleAndCountAlive()).toBe(0)
+      } finally {
+        delete (
+          globalThis as { __viteConfigLeakRefs?: WeakRef<ViteDevServer>[] }
+        ).__viteConfigLeakRefs
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  test('closes cleanly when loaded config export is frozen and leaves loadConfigFromFile intact', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-frozen-cfg-'))
+    const configPath = path.join(tempDir, 'vite.config.mjs')
+    fs.writeFileSync(
+      configPath,
+      [
+        'export default Object.freeze({',
+        "  logLevel: 'silent',",
+        '  plugins: [{ name: "frozen-plugin" }],',
+        '})',
+      ].join('\n'),
+    )
+
+    try {
+      const loaded = await loadConfigFromFile(
+        { command: 'serve', mode: 'development' },
+        configPath,
+        tempDir,
+        'silent',
+      )
+      expect(loaded?.config.plugins).toHaveLength(1)
+
+      const server = await createServer({
+        root: tempDir,
+        configFile: configPath,
+        optimizeDeps: { noDiscovery: true },
+        server: { middlewareMode: true, ws: false },
+      })
+      await expect(server.close()).resolves.toBeUndefined()
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })
