@@ -237,11 +237,6 @@ function createCommandLockController(
     const lockPath = path.resolve(lockDir, `${getHash(serialized, 16)}.json`)
     if (lockPath === currentPath) return
 
-    if (checkDuplicates) {
-      await scanCommandLocks(lockDir, record)
-      checkDuplicates = false
-    }
-
     const tempPath = `${lockPath}.${process.pid}.${Math.random()
       .toString(16)
       .slice(2)}.tmp`
@@ -267,6 +262,22 @@ function createCommandLockController(
     if (previousPath && previousPath !== lockPath) {
       removeFile(previousPath)
       ownedPaths.delete(previousPath)
+    }
+
+    // Scan for duplicates only after publishing our own lock file. Scanning
+    // before publishing allowed two processes started at the same time to
+    // both pass the check before either had published a lock.
+    if (checkDuplicates) {
+      checkDuplicates = false
+      try {
+        await scanCommandLocks(lockDir, record)
+      } catch (e) {
+        // don't leave our lock file behind when the check fails
+        removeFile(lockPath)
+        ownedPaths.delete(lockPath)
+        if (currentPath === lockPath) currentPath = undefined
+        throw e
+      }
     }
   }
 

@@ -196,4 +196,44 @@ describe('command lock', () => {
       'Found another Vite build process',
     )
   })
+
+  test('scans for duplicates only after publishing the own lock file', async ({
+    config,
+    lockDir,
+  }) => {
+    writeExistingLock(config, 'recorded-start')
+    const serialized = `${JSON.stringify(
+      {
+        command: 'build',
+        root: config.root,
+        configFile: null,
+        mode: config.mode,
+        pid: process.pid,
+        startTime: 'current-start',
+        urls: null,
+      },
+      null,
+      2,
+    )}\n`
+    const ownLockPath = path.join(lockDir, `${getHash(serialized, 16)}.json`)
+
+    let ownLockWasPublished = false
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => {
+        if (pid === process.pid) return 'current-start'
+        // the duplicate scan is checking another live PID: our own lock file
+        // must already be published at this point, otherwise two processes
+        // started at the same time could both pass the check
+        ownLockWasPublished = fs.existsSync(ownLockPath)
+        return 'recorded-start'
+      },
+    )
+
+    await expect(createCommandLock(config, 'build', null)).rejects.toThrow(
+      'Found another Vite build process',
+    )
+    expect(ownLockWasPublished).toBe(true)
+    // the failed attempt must not leave its own lock file behind
+    expect(fs.existsSync(ownLockPath)).toBe(false)
+  })
 })
