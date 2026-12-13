@@ -1,4 +1,11 @@
-import { beforeAll, describe, expect, test } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
 import {
   initEsModuleLexer,
@@ -7,6 +14,7 @@ import {
 import {
   findPreloadMarker,
   getChunkImportMapKeySignatures,
+  getPreloadCode,
   isCssPreloadUrl,
   matchImportsToPreloadMarkers,
   preloadMarker,
@@ -289,5 +297,253 @@ describe('preloadOnce', () => {
       preloadOnce(seen, 'style.css', preload),
     ).resolves.toBeUndefined()
     expect(preloadCount).toBe(2)
+  })
+})
+
+describe('preload helper', () => {
+  class FakeLink {
+    rel = ''
+    as = ''
+    crossOrigin = ''
+    href = ''
+    isConnected = false
+    nonce: string | null = null
+    onReplace: ((replacement: FakeLink) => void) | null = null
+    private listeners = new Map<string, Set<(e: { type: string }) => void>>()
+
+    get relList(): { supports: (rel: string) => boolean } {
+      return { supports: () => false }
+    }
+
+    setAttribute(name: string, value: string): void {
+      if (name === 'nonce') this.nonce = value
+    }
+
+    addEventListener(type: string, fn: (e: { type: string }) => void): void {
+      let listeners = this.listeners.get(type)
+      if (!listeners) {
+        listeners = new Set()
+        this.listeners.set(type, listeners)
+      }
+      listeners.add(fn)
+    }
+
+    removeEventListener(type: string, fn: (e: { type: string }) => void): void {
+      this.listeners.get(type)?.delete(fn)
+    }
+
+    replaceWith(...nodes: FakeLink[]): void {
+      // a failed CSS link is swapped for the retry link; the replacement
+      // joins the document just like an appended link
+      const replacement = nodes[0]
+      if (replacement) this.onReplace?.(replacement)
+    }
+
+    fire(type: string): void {
+      for (const fn of this.listeners.get(type) ?? []) {
+        fn({ type })
+      }
+    }
+  }
+
+  let urlConstructions = 0
+  const RealURL = URL
+  class CountingURL extends URL {
+    constructor(input: string, base?: string) {
+      super(input, base)
+      urlConstructions++
+    }
+  }
+
+  beforeEach(() => {
+    urlConstructions = 0
+    globalThis.URL = CountingURL as typeof URL
+  })
+
+  afterEach(() => {
+    globalThis.URL = RealURL
+  })
+
+  function createHarness(options: {
+    nonce?: string
+    preloaded?: { href: string; rel: string }[]
+    relativeBase?: boolean
+  }) {
+    const appended: FakeLink[] = []
+    let queryCount = 0
+    const meta = options.nonce
+      ? {
+          nonce: options.nonce,
+          getAttribute: () => options.nonce ?? null,
+        }
+      : null
+    const documentStub = {
+      querySelector: () => {
+        queryCount++
+        return meta
+      },
+      createElement: () => {
+        const link = new FakeLink()
+        link.onReplace = (replacement) => {
+          link.isConnected = false
+          replacement.isConnected = true
+          appended.push(replacement)
+        }
+        return link
+      },
+      getElementsByTagName: () =>
+        (options.preloaded ?? []).map((link) => ({ ...link })),
+      head: {
+        appendChild: (link: FakeLink) => {
+          link.isConnected = true
+          appended.push(link)
+        },
+      },
+    }
+    const windowStub = {
+      dispatchEvent: () => true,
+    }
+
+    const environment = {
+      config: {
+        build: { modulePreload: { polyfill: false } },
+        base: '/',
+      },
+    }
+    const code = getPreloadCode(
+      environment as unknown as Parameters<typeof getPreloadCode>[0],
+      false,
+      options.relativeBase ?? false,
+    )
+      .replace('export const __vitePreload =', 'const __vitePreload =')
+      .replaceAll('__VITE_IS_MODERN__', 'true')
+      // vitest rewrites `import.meta` to `__vite_ssr_import_meta__` when it
+      // transforms this module; cover both spellings so the helper can run
+      // outside a real module. `import.meta.resolve` stays undefined so the
+      // helper falls back to `new URL(specifier, import.meta.url)`.
+      .replaceAll('__vite_ssr_import_meta__.resolve', 'undefined')
+      .replaceAll('__vite_ssr_import_meta__.url', "'http://localhost/'")
+      .replaceAll('import.meta.resolve', 'undefined')
+      .replaceAll('import.meta.url', "'http://localhost/'")
+    const factory = new Function(
+      'document',
+      'window',
+      `${code}\nreturn __vitePreload`,
+    )
+    const preload = factory(documentStub, windowStub) as (
+      baseModule: () => Promise<unknown>,
+      deps?: string[],
+      importerUrl?: string,
+    ) => Promise<unknown>
+
+    return {
+      preload,
+      appended,
+      get queryCount() {
+        return queryCount
+      },
+      get urlConstructions() {
+        return urlConstructions
+      },
+      resetUrlConstructions() {
+        urlConstructions = 0
+      },
+    }
+  }
+
+  const baseModule = () => Promise.resolve('module')
+
+  test('does not repeat the nonce lookup or dep resolution once every dep is settled', async () => {
+    const harness = createHarness({ nonce: 'abc' })
+
+    await harness.preload(baseModule, ['assets/lazy.js'])
+    expect(harness.appended).toHaveLength(1)
+    expect(harness.appended[0].nonce).toBe('abc')
+    expect(harness.queryCount).toBe(1)
+    expect(harness.urlConstructions).toBeGreaterThan(0)
+
+    harness.resetUrlConstructions()
+    await harness.preload(baseModule, ['assets/lazy.js'])
+    expect(harness.appended).toHaveLength(1)
+    expect(harness.queryCount).toBe(1)
+    expect(harness.urlConstructions).toBe(0)
+  })
+
+  test('reads the nonce lazily and caches the result, including when there is none', async () => {
+    const harness = createHarness({})
+
+    await harness.preload(baseModule, ['assets/a.js', 'assets/b.js'])
+    expect(harness.appended).toHaveLength(2)
+    expect(harness.queryCount).toBe(1)
+    expect(harness.appended[0].nonce).toBeNull()
+    expect(harness.appended[1].nonce).toBeNull()
+
+    await harness.preload(baseModule, ['assets/c.js'])
+    expect(harness.appended).toHaveLength(3)
+    expect(harness.queryCount).toBe(1)
+  })
+
+  test('creates no link and never queries the nonce meta for deps already preloaded by SSR markup', async () => {
+    const harness = createHarness({
+      preloaded: [{ href: 'http://localhost/assets/lazy.js', rel: 'preload' }],
+    })
+
+    await harness.preload(baseModule, ['assets/lazy.js'])
+    expect(harness.appended).toHaveLength(0)
+    expect(harness.queryCount).toBe(0)
+  })
+
+  test('still waits for a pending preload and retries a failed CSS preload', async () => {
+    const harness = createHarness({ nonce: 'abc' })
+
+    const first = harness.preload(baseModule, ['assets/style.css'])
+    expect(harness.appended).toHaveLength(1)
+    const second = harness.preload(baseModule, ['assets/style.css'])
+    expect(harness.appended).toHaveLength(1)
+    harness.appended[0].fire('load')
+    await expect(first).resolves.toBe('module')
+    await expect(second).resolves.toBe('module')
+
+    const third = harness.preload(baseModule, ['assets/other.css'])
+    expect(harness.appended).toHaveLength(2)
+    harness.appended[1].fire('error')
+    await expect(third).rejects.toThrow(
+      'Unable to preload CSS for http://localhost/assets/other.css',
+    )
+
+    const fourth = harness.preload(baseModule, ['assets/other.css'])
+    expect(harness.appended).toHaveLength(3)
+    harness.appended[2].fire('load')
+    await expect(fourth).resolves.toBe('module')
+  })
+
+  test('caches resolved deps per importerUrl when a relative base is used', async () => {
+    const harness = createHarness({ nonce: 'abc', relativeBase: true })
+
+    await harness.preload(
+      baseModule,
+      ['lazy.js'],
+      'http://localhost/chunks/a.js',
+    )
+    expect(harness.appended).toHaveLength(1)
+    expect(harness.appended[0].href).toBe('http://localhost/chunks/lazy.js')
+    expect(harness.urlConstructions).toBeGreaterThan(0)
+
+    await harness.preload(
+      baseModule,
+      ['lazy.js'],
+      'http://localhost/other/b.js',
+    )
+    expect(harness.appended).toHaveLength(2)
+    expect(harness.appended[1].href).toBe('http://localhost/other/lazy.js')
+
+    harness.resetUrlConstructions()
+    await harness.preload(
+      baseModule,
+      ['lazy.js'],
+      'http://localhost/chunks/a.js',
+    )
+    expect(harness.appended).toHaveLength(2)
+    expect(harness.urlConstructions).toBe(0)
   })
 })
