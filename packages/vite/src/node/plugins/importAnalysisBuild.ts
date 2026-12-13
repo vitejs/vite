@@ -218,7 +218,10 @@ export function arePreloadsAlreadyResolved(
   seen: PreloadSeen,
   hrefs: readonly string[],
 ): boolean {
-  return hrefs.length > 0 && hrefs.every((href) => href in seen && seen[href] === undefined)
+  return (
+    hrefs.length > 0 &&
+    hrefs.every((href) => href in seen && seen[href] === undefined)
+  )
 }
 
 export function resolvePreloadDependency(
@@ -268,6 +271,7 @@ function getCspNonce() {
       'meta[property=csp-nonce]',
     )
     // `.nonce` should be used to get along with nonce hiding
+    // (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
     // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
     // in that case fallback to getAttribute
     cachedCspNonce =

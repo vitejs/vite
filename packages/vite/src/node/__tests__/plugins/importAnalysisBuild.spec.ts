@@ -5,13 +5,13 @@ import {
   parseWithEsModuleLexer,
 } from '../../es-module-lexer'
 import {
+  arePreloadsAlreadyResolved,
   findPreloadMarker,
   getChunkImportMapKeySignatures,
   isCssPreloadUrl,
   matchImportsToPreloadMarkers,
   preloadMarker,
   preloadOnce,
-  arePreloadsAlreadyResolved,
   resolvePreloadDependency,
 } from '../../plugins/importAnalysisBuild'
 
@@ -334,8 +334,12 @@ describe('arePreloadsAlreadyResolved', () => {
         ['a.js', 'b.css'],
       ),
     ).toBe(true)
-    expect(arePreloadsAlreadyResolved({ 'a.js': undefined }, ['a.js', 'b.css'])).toBe(false)
-    expect(arePreloadsAlreadyResolved({ 'a.js': Promise.resolve() }, ['a.js'])).toBe(false)
+    expect(
+      arePreloadsAlreadyResolved({ 'a.js': undefined }, ['a.js', 'b.css']),
+    ).toBe(false)
+    expect(
+      arePreloadsAlreadyResolved({ 'a.js': Promise.resolve() }, ['a.js']),
+    ).toBe(false)
     expect(arePreloadsAlreadyResolved({}, [])).toBe(false)
   })
 })
