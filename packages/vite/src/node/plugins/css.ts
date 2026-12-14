@@ -64,6 +64,7 @@ import { findNearestMainPackageData } from '../packages'
 import type { Plugin } from '../plugin'
 import { checkPublicFile } from '../publicDir'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import { isModuleTypeOverride } from '../server/moduleType'
 import type { TransformPluginContext } from '../server/pluginContainer'
 import { searchForWorkspaceRoot } from '../server/searchRoot'
 import { getCodeWithSourcemap, injectSourcesContent } from '../server/sourcemap'
@@ -441,7 +442,8 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      async handler(raw, id) {
+      async handler(raw, id, { attributes }) {
+        if (isModuleTypeOverride(attributes.type)) return
         const { environment } = this
 
         const urlResolver: CssUrlResolver = async (url, importer) => {
@@ -1382,7 +1384,8 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      handler(_, id) {
+      handler(_, id, { attributes }) {
+        if (isModuleTypeOverride(attributes.type)) return
         const { moduleGraph } = this.environment as DevEnvironment
         const thisModule = moduleGraph.getModuleById(id)
 

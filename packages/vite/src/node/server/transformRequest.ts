@@ -24,6 +24,7 @@ import { getEtag } from './etag'
 import { isFileLoadingAllowed } from './middlewares/static'
 import { isServerAccessDeniedForTransform } from './middlewares/transform'
 import type { EnvironmentModuleNode, ResolvedModuleUrl } from './moduleGraph'
+import { getModuleTypeFromId, isModuleTypeOverride } from './moduleType'
 import { throwClosedServerError } from './pluginContainer'
 import {
   applySourcemapIgnoreList,
@@ -238,7 +239,7 @@ async function loadAndTransform(
   if (
     !options.skipFsCheck &&
     rawId[0] !== '\0' &&
-    isServerAccessDeniedForTransform(environment, rawId)
+    isServerAccessDeniedForTransform(environment, rawId, attributes)
   ) {
     const err: any = new Error(`Denied ID ${rawId}`)
     err.code = ERR_DENIED_ID
@@ -257,6 +258,7 @@ async function loadAndTransform(
     attributes,
     withMetadata: true,
   })
+  const importAttributes = config.experimental.importAttributes
 
   if (loadResult.code == null) {
     const file = cleanUrl(rawId)
@@ -283,7 +285,7 @@ async function loadAndTransform(
         )
       }
     }
-    if (code) {
+    if (code && !(importAttributes && isModuleTypeOverride(attributes.type))) {
       try {
         const extracted = extractSourcemapFromFile(code, file, logger)
         if (extracted) {
@@ -324,7 +326,10 @@ async function loadAndTransform(
     throw err
   }
   if (moduleType === undefined) {
-    const guessedModuleType = getModuleTypeFromId(rawId)
+    const guessedModuleType = getModuleTypeFromId(
+      rawId,
+      importAttributes ? attributes : undefined,
+    )
     if (guessedModuleType && guessedModuleType !== 'js') {
       moduleType = guessedModuleType
     }
@@ -527,31 +532,4 @@ async function handleModuleSoftInvalidation(
     environment.moduleGraph.updateModuleTransformResult(mod, result)
 
   return result
-}
-
-// https://github.com/rolldown/rolldown/blob/cc66f4b7189dfb3a248608d02f5962edb09b11f8/crates/rolldown/src/utils/normalize_options.rs#L95-L111
-const defaultModuleTypes: Record<string, ModuleType | undefined> = {
-  js: 'js',
-  mjs: 'js',
-  cjs: 'js',
-  jsx: 'jsx',
-  ts: 'ts',
-  mts: 'ts',
-  cts: 'ts',
-  tsx: 'tsx',
-  json: 'json',
-  txt: 'text',
-  css: 'css',
-}
-
-// https://github.com/rolldown/rolldown/blob/bf53a100edf1780d5a5aa41f0bc0459c5696543e/crates/rolldown/src/utils/load_source.rs#L53-L89
-export function getModuleTypeFromId(id: string): ModuleType | undefined {
-  let pos = -1
-  while ((pos = id.indexOf('.', pos + 1)) >= 0) {
-    const ext = id.slice(pos + 1)
-    const moduleType = defaultModuleTypes[ext]
-    if (moduleType) {
-      return moduleType
-    }
-  }
 }

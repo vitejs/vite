@@ -37,6 +37,8 @@ const testIds = [
   'unsafe-dotenv-inline',
   'unsafe-dotenv-query-dot-svg-wasm-init',
   'unsafe-dotenv-import-raw',
+  'unsafe-dotenv-import-text',
+  'unsafe-dotenv-import-bytes',
   'unsafe-dotenv-vite-wasm-instance',
   'unsafe-dotenv-ntfs-ads',
   'unsafe-dotenv-83-short-name',
