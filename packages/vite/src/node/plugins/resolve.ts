@@ -3,7 +3,8 @@ import path from 'node:path'
 import colors from 'picocolors'
 import { exports, imports } from 'resolve.exports'
 import type { PartialResolvedId } from 'rolldown'
-import { viteResolvePlugin } from 'rolldown/experimental'
+import { resolveTsconfig, viteResolvePlugin } from 'rolldown/experimental'
+import { TsconfigCache } from 'rolldown/utils'
 import type { Environment } from '..'
 import {
   cleanUrl,
@@ -358,6 +359,7 @@ export function oxcResolvePlugin(
           resolveSubpathImports(id, importer, isRequire) {
             return resolveSubpathImports(id, importer, {
               ...options,
+              tsconfig: partialEnv.config.tsconfig,
               isRequire: resolveOptions.isRequire ?? isRequire,
             })
           },
@@ -490,6 +492,83 @@ function optimizerResolvePlugin(
   }
 }
 
+const tsconfigCacheMap = new Map<string, TsconfigCache>()
+
+function getTsconfigCache(tsconfig?: string): TsconfigCache {
+  const key = tsconfig ?? ''
+  let cache = tsconfigCacheMap.get(key)
+  if (!cache) {
+    cache = new TsconfigCache(tsconfig)
+    tsconfigCacheMap.set(key, cache)
+  }
+  return cache
+}
+
+/**
+ * TypeScript tries `paths` before package.json `imports`, so a `#` specifier
+ * matching both must resolve through tsconfig paths first (#24426).
+ * Returns the matched file, or undefined to fall through to `imports`.
+ */
+function resolveTsconfigPathsSpecifier(
+  id: string,
+  importer: string,
+  options: { tsconfig?: string; extensions?: string[] },
+): string | undefined {
+  const result = resolveTsconfig(importer, getTsconfigCache(options.tsconfig))
+  const paths = result?.tsconfig.compilerOptions?.paths as
+    | Record<string, string[]>
+    | undefined
+  if (!paths) return
+
+  // `cleanUrl` would strip the leading `#`, so split the query manually.
+  const queryIndex = id.indexOf('?')
+  const file = queryIndex === -1 ? id : id.slice(0, queryIndex)
+  const postfix = queryIndex === -1 ? '' : id.slice(queryIndex)
+  // Longest matching prefix wins, as in TypeScript.
+  const patterns = Object.keys(paths).sort(
+    (a, b) => b.indexOf('*') - a.indexOf('*'),
+  )
+  for (const pattern of patterns) {
+    const starIndex = pattern.indexOf('*')
+    let matched: string | undefined
+    if (starIndex === -1) {
+      if (pattern === file) matched = ''
+    } else {
+      const prefix = pattern.slice(0, starIndex)
+      const suffix = pattern.slice(starIndex + 1)
+      if (
+        file.startsWith(prefix) &&
+        file.endsWith(suffix) &&
+        file.length >= prefix.length + suffix.length
+      ) {
+        matched = file.slice(prefix.length, file.length - suffix.length)
+      }
+    }
+    if (matched === undefined) continue
+
+    for (const substitution of paths[pattern]) {
+      const candidate = substitution.replace('*', matched)
+      const extensions = options.extensions ?? []
+      const candidates = [
+        candidate,
+        ...extensions.map((ext) => candidate + ext),
+        ...extensions.map((ext) => path.join(candidate, `index${ext}`)),
+      ]
+      for (const filePath of candidates) {
+        if (tryStatSync(filePath)?.isFile()) {
+          let relative = path.relative(path.dirname(importer), filePath)
+          if (!relativePrefixRE.test(relative)) {
+            relative = `./${relative}`
+          }
+          return relative + postfix
+        }
+      }
+    }
+    // Only the longest-prefix pattern is tried, then `imports` is next.
+    return
+  }
+}
+
 export function resolveSubpathImports(
   id: string,
   importer: string | undefined,
@@ -500,9 +579,19 @@ export function resolveSubpathImports(
     | 'externalConditions'
     | 'isProduction'
     | 'isRequire'
-  >,
+    | 'tsconfigPaths'
+    | 'extensions'
+  > & { tsconfig?: string },
 ): string | undefined {
   if (!importer || !id.startsWith(subpathImportsPrefix)) return
+  if (options.tsconfigPaths) {
+    const tsconfigResolved = resolveTsconfigPathsSpecifier(
+      id,
+      importer,
+      options,
+    )
+    if (tsconfigResolved) return tsconfigResolved
+  }
   const basedir = path.dirname(importer)
   const pkgData = findNearestPackageData(basedir, options.packageCache)
   if (!pkgData) return
