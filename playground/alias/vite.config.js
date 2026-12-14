@@ -35,6 +35,11 @@ export default defineConfig({
       },
     ],
   },
+  server: {
+    fs: {
+      allow: [path.resolve(import.meta.dirname, 'dir')],
+    },
+  },
   build: {
     minify: false,
   },

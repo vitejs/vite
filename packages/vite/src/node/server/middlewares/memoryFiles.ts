@@ -2,6 +2,7 @@ import * as mrmime from 'mrmime'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '..'
 import { cleanUrl } from '../../../shared/utils'
+import { sendBytes } from '../sendFile'
 
 export function memoryFilesMiddleware(
   server: ViteDevServer,
@@ -29,27 +30,15 @@ export function memoryFilesMiddleware(
     const filePath = pathname.slice(1) // remove first /
 
     const file = memoryFiles.get(filePath)
-    if (file) {
-      if (file.etag) {
-        if (req.headers['if-none-match'] === file.etag) {
-          res.statusCode = 304
-          res.end()
-          return
-        }
-        res.setHeader('Etag', file.etag)
-      }
+    if (!file) return next()
 
-      const mime = file.contentType ?? mrmime.lookup(filePath)
-      if (mime) {
-        res.setHeader('Content-Type', mime)
-      }
-
-      for (const name in headers) {
-        res.setHeader(name, headers[name]!)
-      }
-
-      return res.end(file.source)
-    }
-    next()
+    sendBytes(
+      req,
+      res,
+      file.source,
+      file.etag,
+      file.contentType ?? mrmime.lookup(filePath),
+      headers,
+    )
   }
 }

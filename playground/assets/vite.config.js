@@ -16,6 +16,12 @@ export default defineConfig({
     },
   },
   assetsInclude: ['**/*.unknown', './nested/*.custom'],
+  server: {
+    headers: { 'X-Configured': 'server' },
+  },
+  preview: {
+    headers: { 'X-Configured': 'preview' },
+  },
   plugins: [
     {
       name: 'emitted-worker-url',

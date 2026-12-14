@@ -61,11 +61,27 @@ test('should get a 404 when using incorrect case', async () => {
   expect(iconPngResult.headers.get('Content-Type')).toBe('text/html')
   expect(iconPngResult.status).toBe(200)
 
-  expect((await fetchPath('bar')).headers.get('Content-Type')).toBe('')
+  expect((await fetchPath('bar')).headers.get('Content-Type')).toBeNull()
   // fallback to index.html
   const barResult = await fetchPath('BAR')
   expect(barResult.headers.get('Content-Type')).toContain('text/html')
   expect(barResult.status).toBe(200)
+})
+
+test('should serve a public file with the configured headers', async () => {
+  const res = await fetchPath('foo.txt?query')
+  expect(res.headers.get('Content-Type')).toBe('text/plain')
+  expect(res.headers.get('X-Configured')).toBe(isBuild ? 'preview' : 'server')
+})
+
+test('should serve a range of an imported asset', async () => {
+  const url = await page.textContent('.asset-import-relative')
+  const res = await fetch(new URL(url, viteTestUrl), {
+    headers: { Range: 'bytes=0-7' },
+  })
+  expect(res.status).toBe(206)
+  expect(res.headers.get('Content-Range')).toMatch(/^bytes 0-7\//)
+  expect((await res.arrayBuffer()).byteLength).toBe(8)
 })
 
 test('should fallback to index.html when accessing non-existent html file', async () => {
