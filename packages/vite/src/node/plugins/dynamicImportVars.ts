@@ -181,6 +181,7 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
   ) => {
     const subpathImports = resolveSubpathImports(id, importer, {
       ...environment.config.resolve,
+      tsconfig: config.tsconfig,
       packageCache: config.packageCache,
       isProduction: config.isProduction,
       isRequire: false,
