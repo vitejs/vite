@@ -447,6 +447,8 @@ function setupOnCrawlEnd(): CrawlEndFinder {
   let cancelled = false
   function cancel() {
     cancelled = true
+    clearTimeout(timeoutHandle)
+    onCrawlEndPromiseWithResolvers.resolve()
   }
 
   function registerRequestProcessing(
