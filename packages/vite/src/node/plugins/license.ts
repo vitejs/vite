@@ -79,8 +79,16 @@ export function licensePlugin(): Plugin {
 
           // If not, create a new license entry
           const entry: LicenseEntry = { name, version }
-          if (license) {
-            entry.identifier = license.trim()
+          const licenseIdentifier =
+            typeof license === 'string'
+              ? license.trim()
+              : license &&
+                  typeof license === 'object' &&
+                  typeof license.type === 'string'
+                ? license.type.trim()
+                : undefined
+          if (licenseIdentifier) {
+            entry.identifier = licenseIdentifier
           }
           const licenseFile = findLicenseFile(pkgData.dir)
           if (licenseFile) {
