@@ -16,7 +16,7 @@
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/tsconfig": "^0.9.1",
     "typescript": "~6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.3",
     "vue-tsc": "^3.4.1"
   }
 }
