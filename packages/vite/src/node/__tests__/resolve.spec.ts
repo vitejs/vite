@@ -24,6 +24,40 @@ for (const id of ['#hash#blocked', '#hash?blocked']) {
   })
 }
 
+test('tsconfig paths take precedence over package.json imports', () => {
+  const importer = join(
+    import.meta.dirname,
+    'fixtures/resolve-tsconfig-paths-precedence/src/main.ts',
+  )
+  const options = {
+    conditions: [],
+    externalConditions: [],
+    isProduction: false,
+    isRequire: false,
+    tsconfigPaths: true,
+    extensions: ['.ts'],
+  }
+  // matches both tsconfig paths and imports: tsconfig paths win
+  expect(resolveSubpathImports('#x/a.ts', importer, options)).toBe(
+    '../override/a.ts',
+  )
+  // only reachable through the second tsconfig paths substitution
+  expect(resolveSubpathImports('#x/b.ts', importer, options)).toBe(
+    '../shared/b.ts',
+  )
+  // only exists via tsconfig paths, not via imports
+  expect(resolveSubpathImports('#x/c.ts', importer, options)).toBe(
+    '../override/c.ts',
+  )
+  // without tsconfigPaths, package.json imports are used as before
+  expect(
+    resolveSubpathImports('#x/a.ts', importer, {
+      ...options,
+      tsconfigPaths: false,
+    }),
+  ).toBe('../shared/a.ts')
+})
+
 describe('import and resolveId', () => {
   async function createTestServer() {
     const server = await createServer({
