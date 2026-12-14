@@ -7,8 +7,8 @@ import { cleanUrl } from '../../../shared/utils'
 import { createTestServer } from '../../__tests__/testUtils'
 import type { Plugin } from '../../plugin'
 import { normalizePath } from '../../utils'
+import { getModuleTypeFromId } from '../moduleType'
 import { withModuleUrlAttributes } from '../moduleUrl'
-import { getModuleTypeFromId } from '../transformRequest'
 
 test('caches attribute variants separately and invalidates them by file', async () => {
   const root = path.join(import.meta.dirname, 'fixtures/watcher/config-deps')
@@ -189,6 +189,7 @@ describe('getModuleTypeFromId', () => {
     { id: 'foo.js', expected: 'js' },
     { id: 'foo.ts', expected: 'ts' },
     { id: 'foo.a.js', expected: 'js' },
+    { id: 'foo.constructor', expected: undefined },
     { id: '', expected: undefined },
   ]
 

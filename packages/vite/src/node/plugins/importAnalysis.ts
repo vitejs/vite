@@ -42,6 +42,7 @@ import {
   lexAcceptedHmrExports,
 } from '../server/hmr'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import { isModuleTypeOverride } from '../server/moduleType'
 import {
   browserUrlToModuleUrl,
   resolvedIdToModuleUrl,
@@ -867,10 +868,14 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       }
 
       // update the module graph for HMR analysis.
-      // node CSS imports does its own graph update in the css-analysis plugin so we
-      // only handle js graph updates here.
-      // note that we want to handle .css?raw and .css?url here
-      if (!isCSSRequest(rawImporter) || SPECIAL_QUERY_RE.test(rawImporter)) {
+      // The CSS analysis plugin updates the graph for stylesheets.
+      // Handle CSS imports with ?raw, ?url, or a built-in import attribute
+      // loader here because they produce JavaScript modules.
+      if (
+        !isCSSRequest(rawImporter) ||
+        SPECIAL_QUERY_RE.test(rawImporter) ||
+        isModuleTypeOverride(importerAttributes.type)
+      ) {
         // attached by pluginContainer.addWatchFile
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
