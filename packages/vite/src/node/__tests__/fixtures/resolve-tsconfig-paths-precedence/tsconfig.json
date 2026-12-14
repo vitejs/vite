@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "#x/*": ["./override/*", "./shared/*"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}
