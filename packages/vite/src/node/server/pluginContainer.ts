@@ -409,6 +409,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         attributes: options?.attributes ?? {},
         importerRawId: importer,
         importerAttributes: {},
+        importerPhase: 'evaluation' as const,
         custom: options?.custom,
         isEntry: !!options?.isEntry,
         ssr,
@@ -492,7 +493,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   ): Promise<LoadResultWithMetadata | LoadResult | null> {
     let ssr = this.environment.config.consumer === 'server'
     const topLevelConfig = this.environment.getTopLevelConfig()
-    const options = { ssr, rawId: id, attributes: {} }
+    const options = {
+      ssr,
+      rawId: id,
+      attributes: {},
+      phase: 'evaluation' as const,
+    }
     const ctx = new LoadPluginContext(this, id)
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
@@ -567,6 +573,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       moduleType: options?.moduleType ?? 'js',
       rawId: id,
       attributes: {},
+      phase: 'evaluation' as const,
       ssr,
     }
     const inMap = options?.inMap
