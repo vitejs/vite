@@ -84,6 +84,7 @@ export function getWorkerManifest(
 }
 
 class WorkerOutputCache {
+  readonly emittedAssets = new Set<string>()
   /**
    * worker bundle information for each input id
    * used to bundle the same worker file only once
@@ -391,17 +392,16 @@ export async function workerFileToDevUrl(
   return injectQuery(assetUrl + postfix, query)
 }
 
-const workerOutputCaches = new WeakMap<ResolvedConfig, WorkerOutputCache>()
+// Plugins can be shared across builds, but each environment has its own output.
+const workerOutputCaches = new WeakMap<Environment, WorkerOutputCache>()
 
-export function recordWorkerReference(
-  config: ResolvedConfig,
-  parentInputId: string | undefined,
-  childBundleId: WorkerBundleId,
-  referencingModuleId: string,
-): void {
-  workerOutputCaches
-    .get(config.mainConfig || config)!
-    .recordReference(parentInputId, childBundleId, referencingModuleId)
+function getWorkerOutput(environment: Environment): WorkerOutputCache {
+  let cache = workerOutputCaches.get(environment)
+  if (!cache) {
+    cache = new WorkerOutputCache()
+    workerOutputCaches.set(environment, cache)
+  }
+  return cache
 }
 
 /**
@@ -411,21 +411,28 @@ export function recordWorkerReference(
  */
 export function generateWorkerEntryUrlExpr(
   pluginContext: PluginContext,
-  config: ResolvedConfig,
   bundle: WorkerBundle,
 ): string {
-  return workerOutputCaches
-    .get(config.mainConfig || config)!
-    .generateEntryUrlExpr(pluginContext, bundle)
+  return getWorkerOutput(pluginContext.environment).generateEntryUrlExpr(
+    pluginContext,
+    bundle,
+  )
 }
 
 async function bundleWorkerEntry(
-  config: ResolvedConfig,
+  environment: Environment,
   id: string,
+  referencingModuleId: string,
 ): Promise<WorkerBundle> {
+  const config = environment.getTopLevelConfig()
   const input = cleanUrl(id)
 
-  const workerOutput = workerOutputCaches.get(config.mainConfig || config)!
+  const workerOutput = getWorkerOutput(environment)
+  workerOutput.recordReference(
+    config.bundleChain.at(-1),
+    input,
+    referencingModuleId,
+  )
   workerOutput.removeBundleIfInvalidated(input)
 
   const bundleInfo = workerOutput.getWorkerBundle(input)
@@ -446,6 +453,8 @@ async function bundleWorkerEntry(
   const { plugins, rolldownOptions, format } = config.worker
   const workerConfig = await plugins(newBundleChain)
   const workerEnvironment = new BuildEnvironment('client', workerConfig) // TODO: should this be 'worker'?
+  // Nested workers must still contribute to the enclosing build's bundle graph.
+  workerOutputCaches.set(workerEnvironment, workerOutput)
   await workerEnvironment.init()
 
   const chunkMetadataMap = new ChunkMetadataMap()
@@ -577,27 +586,25 @@ async function bundleWorkerEntry(
     })
   }
 
-  const newBundleInfo = workerOutputCaches
-    .get(config.mainConfig || config)!
-    .saveWorkerBundle(
-      input,
-      watchedFiles,
-      outputChunk.fileName,
-      outputChunk.code,
-      chunkManifests,
-      assets,
-      moduleIds,
-      config.logger,
-    )
-  return newBundleInfo
+  return workerOutput.saveWorkerBundle(
+    input,
+    watchedFiles,
+    outputChunk.fileName,
+    outputChunk.code,
+    chunkManifests,
+    assets,
+    moduleIds,
+    config.logger,
+  )
 }
 
 export async function workerFileToUrl(
-  config: ResolvedConfig,
+  environment: Environment,
   id: string,
+  referencingModuleId: string,
 ): Promise<WorkerBundle> {
-  const workerOutput = workerOutputCaches.get(config.mainConfig || config)!
-  const bundle = await bundleWorkerEntry(config, id)
+  const workerOutput = getWorkerOutput(environment)
+  const bundle = await bundleWorkerEntry(environment, id, referencingModuleId)
   workerOutput.saveAsset(
     {
       fileName: bundle.entryFilename,
@@ -605,7 +612,7 @@ export async function workerFileToUrl(
       originalFileNames: [],
       source: bundle.entryCode,
     },
-    config.logger,
+    environment.logger,
   )
   return bundle
 }
@@ -618,12 +625,11 @@ export async function workerFileToUrl(
  * emitted.
  */
 export function emitWorkerAssetsForBundledDev(
-  pluginContext: { emitFile: PluginContext['emitFile'] },
-  config: ResolvedConfig,
+  pluginContext: PluginContext,
 ): void {
-  if (config.isWorker) return
+  if (pluginContext.environment.config.isWorker) return
 
-  const workerOutput = workerOutputCaches.get(config.mainConfig || config)!
+  const workerOutput = getWorkerOutput(pluginContext.environment)
   for (const asset of workerOutput.getAssets()) {
     pluginContext.emitFile({
       type: 'asset',
@@ -700,17 +706,15 @@ export function webWorkerPostPlugin(_config: ResolvedConfig): Plugin {
 export function webWorkerPlugin(config: ResolvedConfig): Plugin {
   const isWorker = config.isWorker
 
-  workerOutputCaches.set(config, new WorkerOutputCache())
-  const emittedAssets = new Set<string>()
-
   return {
     name: 'vite:worker',
 
     buildStart() {
       if (isWorker) return
-      emittedAssets.clear()
+      const cache = getWorkerOutput(this.environment)
+      cache.emittedAssets.clear()
       workerManifests.delete(this.environment)
-      workerOutputCaches.get(config)!.clearEntryReferenceIds(this.environment)
+      cache.clearEntryReferenceIds(this.environment)
     },
 
     load: {
@@ -738,13 +742,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
           if (isWorker && config.bundleChain.at(-1) === cleanUrl(id)) {
             urlCode = 'self.location.href'
           } else if (inlineRE.test(id)) {
-            recordWorkerReference(
-              config,
-              config.bundleChain.at(-1),
-              cleanUrl(id),
-              id,
-            )
-            const result = await bundleWorkerEntry(config, id)
+            const result = await bundleWorkerEntry(this.environment, id, id)
             for (const file of result.watchedFiles) {
               this.addWatchFile(file)
             }
@@ -752,7 +750,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
             // still need to be emitted during `load` since an HMR patch
             // skips the generate phase.
             if (this.environment.config.command === 'serve') {
-              emitWorkerAssetsForBundledDev(this, config)
+              emitWorkerAssetsForBundledDev(this)
             }
 
             const jsContent = `const jsContent = ${JSON.stringify(result.entryCode)};`
@@ -800,18 +798,12 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
               map: { mappings: '' },
             }
           } else {
-            recordWorkerReference(
-              config,
-              config.bundleChain.at(-1),
-              cleanUrl(id),
-              id,
-            )
-            const result = await workerFileToUrl(config, id)
+            const result = await workerFileToUrl(this.environment, id, id)
             if (
               this.environment.config.command === 'serve' &&
               this.environment.config.isBundled
             ) {
-              emitWorkerAssetsForBundledDev(this, config)
+              emitWorkerAssetsForBundledDev(this)
               urlCode = JSON.stringify(
                 toOutputFilePathInJSForBundledDev(
                   this.environment,
@@ -819,7 +811,7 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
                 ),
               )
             } else {
-              urlCode = generateWorkerEntryUrlExpr(this, config, result)
+              urlCode = generateWorkerEntryUrlExpr(this, result)
             }
             for (const file of result.watchedFiles) {
               this.addWatchFile(file)
@@ -899,7 +891,8 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
       if (this.environment.config.isOutputOptionsForLegacyChunks?.(opts)) {
         return
       }
-      const cache = workerOutputCaches.get(config.mainConfig || config)!
+      const cache = getWorkerOutput(this.environment)
+      const { emittedAssets } = cache
       const liveModuleIds = collectIncludedModuleIds(Object.values(bundle))
       // Reference tracking relies on hooks running for every module, which is
       // not guaranteed when an incremental build reuses cached modules.
@@ -966,9 +959,9 @@ export function webWorkerPlugin(config: ResolvedConfig): Plugin {
 
     watchChange(file) {
       if (isWorker) return
-      workerOutputCaches
-        .get(config)!
-        .invalidateAffectedBundles(normalizePath(file))
+      getWorkerOutput(this.environment).invalidateAffectedBundles(
+        normalizePath(file),
+      )
     },
   }
 }
