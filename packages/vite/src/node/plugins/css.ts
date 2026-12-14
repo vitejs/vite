@@ -416,14 +416,19 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
             if (isBuild) {
-              return (
-                `import ${JSON.stringify(id)};` +
-                `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                  'hex',
-                )}__"`
-              )
+              return {
+                code:
+                  `import ${JSON.stringify(id)};` +
+                  `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                    'hex',
+                  )}__"`,
+                map: { mappings: '' },
+              }
             }
-            return `export { default } from ${JSON.stringify(id)}`
+            return {
+              code: `export { default } from ${JSON.stringify(id)}`,
+              map: { mappings: '' },
+            }
           }
         }
       },
