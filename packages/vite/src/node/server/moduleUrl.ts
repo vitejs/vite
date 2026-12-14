@@ -1,10 +1,58 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { stringifyModuleId } from 'rolldown/utils'
 import { cleanUrl, unwrapId, withTrailingSlash } from '../../shared/utils'
 import { FS_PREFIX } from '../constants'
-import { fsPathFromId, normalizePath, stripBase } from '../utils'
+import { fsPathFromId, injectQuery, normalizePath, stripBase } from '../utils'
 import type { DevEnvironment } from './environment'
+
+const attributesQueryPrefix = 'attributes='
+const attributesQueryRE = new RegExp(
+  `^([^#]*?)([?&])${attributesQueryPrefix}([\\w-]+)(&|(?=#|$))`,
+)
+
+export function withModuleUrlAttributes(
+  url: string,
+  attributes: Record<string, string> | undefined,
+): string {
+  if (!attributes) return url
+  const keys = Object.keys(attributes)
+    .filter((key) => key !== '__proto__')
+    .sort()
+  if (!keys.length) return url
+  const encoded = Buffer.from(JSON.stringify(attributes, keys)).toString(
+    'base64url',
+  )
+  return injectQuery(url, attributesQueryPrefix + encoded)
+}
+
+export function parseModuleUrl(url: string): {
+  url: string
+  attributes?: Record<string, string>
+} {
+  const match = attributesQueryRE.exec(url)
+  if (match) {
+    try {
+      const attributes = JSON.parse(
+        Buffer.from(match[3], 'base64url').toString(),
+      )
+      if (
+        attributes &&
+        typeof attributes === 'object' &&
+        !Array.isArray(attributes) &&
+        Object.values(attributes).every((value) => typeof value === 'string')
+      ) {
+        const [, before, separator, , next] = match
+        return {
+          url: before + (next ? separator : '') + url.slice(match[0].length),
+          attributes,
+        }
+      }
+    } catch {
+      // An invalid attribute parameter is left in the URL.
+    }
+  }
+  return { url }
+}
 
 /** Map a normalized filesystem path to a ModuleURL. */
 export function fileToModuleUrl(file: string, root: string): string {
@@ -55,7 +103,7 @@ export function resolvedIdToModuleUrl(
     // a regular file exists but is out of root
     url = fileToModuleUrl(rawId, root)
   }
-  return stringifyModuleId(url, attributes)
+  return withModuleUrlAttributes(url, attributes)
 }
 
 /**

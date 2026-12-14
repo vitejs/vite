@@ -106,6 +106,7 @@ import type {
   EnvironmentModuleGraph,
   EnvironmentModuleNode,
 } from './moduleGraph'
+import { withModuleUrlAttributes } from './moduleUrl'
 
 // same default value of "moduleInfo.meta" as in Rollup
 const EMPTY_OBJECT = Object.freeze({})
@@ -939,7 +940,15 @@ class PluginContext
     const id = getModuleId(importAttributes, options.id)
 
     // We may not have added this to our module graph yet, so ensure it exists
-    await this._container.moduleGraph?.ensureEntryFromUrl(unwrapId(id))
+    if (this._container.moduleGraph) {
+      const { rawId, attributes } = getParsedModuleId(
+        importAttributes,
+        options.id,
+      )
+      await this._container.moduleGraph.ensureEntryFromUrl(
+        withModuleUrlAttributes(unwrapId(rawId), attributes),
+      )
+    }
     // Not all options passed to this function make sense in the context of loading individual files,
     // but we can at least update the module info properties we support
     this._updateModuleInfo(id, options)

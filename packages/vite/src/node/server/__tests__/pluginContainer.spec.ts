@@ -10,6 +10,7 @@ import { createLogger } from '../../logger'
 import type { Plugin } from '../../plugin'
 import { normalizePath } from '../../utils'
 import { DevEnvironment } from '../environment'
+import { withModuleUrlAttributes } from '../moduleUrl'
 
 describe('plugin container', () => {
   describe('getModuleInfo', () => {
@@ -654,10 +655,14 @@ describe('plugin container', () => {
         ],
       })
       try {
-        await environment.moduleGraph._ensureEntryFromUrl(importerId, true, {
-          id: importerRawId,
-          attributes: importerAttributes,
-        })
+        await environment.moduleGraph._ensureEntryFromUrl(
+          withModuleUrlAttributes(importerRawId, importerAttributes),
+          true,
+          {
+            id: importerRawId,
+            attributes: importerAttributes,
+          },
+        )
         await environment.pluginContainer.transform('export {}', importerId)
         expect(resolveLoadedModule).toHaveBeenNthCalledWith(
           1,
@@ -666,9 +671,11 @@ describe('plugin container', () => {
         expect(resolveLoadedModule).toHaveBeenNthCalledWith(2, {})
         const variant = environment.moduleGraph.getModuleById(variantId)
         expect(variant?.rawId).toBe(rawId)
-        expect(environment.moduleGraph.urlToModuleMap.get(variantId)).toBe(
-          variant,
-        )
+        expect(
+          environment.moduleGraph.urlToModuleMap.get(
+            withModuleUrlAttributes(rawId, requestAttributes),
+          ),
+        ).toBe(variant)
       } finally {
         await environment.close()
       }
