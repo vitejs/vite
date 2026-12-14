@@ -3,7 +3,11 @@ import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
-import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
+import {
+  buildHtmlPlugin,
+  getCssFilesForChunk,
+  htmlEnvHook,
+} from '../plugins/html'
 import { normalizePath } from '../utils'
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
@@ -294,5 +298,27 @@ describe('getCssFilesForChunk', () => {
       'b.css',
       'a.css',
     ])
+  })
+})
+
+describe('htmlEnvHook', () => {
+  test('does not replace Object.prototype property names', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        define: {
+          'import.meta.env.VITE_APP_TITLE': JSON.stringify('My App'),
+        },
+      },
+      'serve',
+    )
+    const hook = htmlEnvHook(config)
+    const html =
+      '<title>%VITE_APP_TITLE%</title><p>%constructor% %toString% %valueOf% %hasOwnProperty% %__proto__%</p>'
+    // @ts-expect-error minimal context for test
+    const result = hook(html, { filename: `${config.root}/index.html` })
+    expect(result).toBe(
+      '<title>My App</title><p>%constructor% %toString% %valueOf% %hasOwnProperty% %__proto__%</p>',
+    )
   })
 })

@@ -1363,7 +1363,7 @@ export function htmlEnvHook(config: ResolvedConfig): IndexHtmlTransformHook {
   }
   return (html, ctx) => {
     return html.replace(pattern, (text, key) => {
-      if (key in env) {
+      if (Object.hasOwn(env, key)) {
         return env[key]
       } else {
         if (envPrefix.some((prefix) => key.startsWith(prefix))) {
