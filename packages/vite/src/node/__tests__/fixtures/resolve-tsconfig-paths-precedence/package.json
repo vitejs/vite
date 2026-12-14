@@ -1,0 +1,7 @@
+{
+  "name": "resolve-tsconfig-paths-precedence",
+  "private": true,
+  "imports": {
+    "#x/*": "./shared/*"
+  }
+}
