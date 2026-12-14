@@ -241,7 +241,7 @@ export function oxcResolvePlugin(
             ? options.noExternal
             : [options.noExternal]
 
-        const plugin = viteResolvePlugin({
+        const plugin: Plugin = viteResolvePlugin({
           tsconfig: partialEnv.config.tsconfig,
           resolveOptions: {
             isBuild: options.isBuild,
@@ -367,7 +367,7 @@ export function oxcResolvePlugin(
               }
             : {}),
         })
-        ;(plugin as Plugin).perEnvironmentWatchChangeDuringDev = true
+        plugin.perEnvironmentWatchChangeDuringDev = true
         return plugin
       },
     ),
@@ -459,6 +459,7 @@ function optimizerResolvePlugin(
             if (
               asSrc &&
               !options.scan &&
+              !Object.keys(resolveOpts.attributes).length &&
               (res = await tryOptimizedResolve(
                 depsOptimizer,
                 id,

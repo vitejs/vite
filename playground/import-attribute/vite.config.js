@@ -2,10 +2,15 @@ import { resolve } from 'node:path'
 import { defineConfig, normalizePath } from 'vite'
 
 const variantFile = normalizePath(resolve(import.meta.dirname, 'variant.js'))
+const variantQuery = '?plugin=a%26b?value'
 const selfImportFile = normalizePath(
   resolve(import.meta.dirname, 'self-import.js'),
 )
 const selfImporterId = selfImportFile + '?v=entry'
+const virtualVariantId =
+  '\0virtual:attribute-variant.js?plugin=a%26b&attributes=ordinary'
+const attributeDep = '@vitejs/test-import-attribute-dep'
+const attributeDepAlias = 'attribute-dep-alias'
 
 export default defineConfig(({ command }) => ({
   input:
@@ -23,6 +28,8 @@ export default defineConfig(({ command }) => ({
       config(config) {
         if (!config.experimental?.bundledDev) {
           return {
+            resolve: { alias: { [attributeDepAlias]: attributeDep } },
+            optimizeDeps: { include: [attributeDep, attributeDepAlias] },
             input: [
               resolve(import.meta.dirname, 'index.html'),
               resolve(import.meta.dirname, 'attribute-variants.html'),
@@ -31,17 +38,19 @@ export default defineConfig(({ command }) => ({
           }
         }
       },
-      resolveId(source) {
+      resolveId(source, importer, options) {
+        if (source === 'virtual:attribute-variant') return virtualVariantId
+        if (source === 'virtual:forward-attribute-dep') {
+          return this.resolve(attributeDepAlias, importer, options)
+        }
         if (
-          source === 'virtual:variant-first' ||
-          source === 'virtual:variant-second'
+          (source === './variant.js' ||
+            source === './variant.js' + variantQuery) &&
+          options.attributes.kind === 'requested'
         ) {
           return {
-            id: variantFile,
-            attributes: {
-              kind: source === 'virtual:variant-first' ? 'first' : 'second',
-              lang: 'a&b?#=% 日本語',
-            },
+            id: variantFile + source.slice('./variant.js'.length),
+            attributes: { ...options.attributes, kind: 'first' },
           }
         }
         if (source === '/self-import.js') {
@@ -63,7 +72,16 @@ export default defineConfig(({ command }) => ({
           }
         }
       },
-      load(_id, { rawId }) {
+      load(_id, { rawId, attributes }) {
+        if (rawId === virtualVariantId) {
+          return `export default ${JSON.stringify(`${attributes.kind} ${attributes.lang}`)}`
+        }
+        if (
+          attributes.kind &&
+          rawId.includes(`/node_modules/${attributeDep}/index.js`)
+        ) {
+          return `export const moduleValue = ${JSON.stringify(`source ${attributes.kind}`)}`
+        }
         if (
           rawId.startsWith(selfImportFile + '?') &&
           rawId !== selfImporterId
@@ -72,9 +90,9 @@ export default defineConfig(({ command }) => ({
         }
       },
       transform(code, _id, { rawId, attributes }) {
-        if (rawId === variantFile) {
+        if (rawId === variantFile || rawId === variantFile + variantQuery) {
           const suffix = JSON.stringify(
-            ` ${attributes.kind} ${attributes.lang}`,
+            attributes.kind ? ` ${attributes.kind} ${attributes.lang}` : '',
           )
           return `${code}\nexport const value = message + ${suffix}`
         }
