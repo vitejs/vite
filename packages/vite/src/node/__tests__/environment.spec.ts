@@ -6,6 +6,17 @@ import type { InlineConfig } from '../config'
 import { createServer } from '../server'
 import { createServerModuleRunner } from '../ssr/runtime/serverModuleRunner'
 
+test('waitForRequestsIdle resolves when the server closes', async () => {
+  const server = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  const idle = server.waitForRequestsIdle()
+  await server.close()
+  await expect(idle).resolves.toBeUndefined()
+})
+
 describe('custom environment conditions', () => {
   function getConfig({
     noExternal,
