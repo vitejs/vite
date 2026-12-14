@@ -171,6 +171,74 @@ describe('command lock', () => {
     ).toHaveBeenCalledExactlyOnceWith(process.pid)
   })
 
+  // Simulates a PID reused by a privileged process: process.kill(pid, 0) throws EPERM.
+  function mockEpermPid(pid: number) {
+    const spy = vi.spyOn(process, 'kill').mockImplementation(((
+      target: number,
+      signal?: string | number,
+    ) => {
+      if (target === pid && signal === 0) {
+        const error = new Error('kill EPERM') as NodeJS.ErrnoException
+        error.code = 'EPERM'
+        throw error
+      }
+      return true
+    }) as typeof process.kill)
+    onTestFinished(() => spy.mockRestore())
+  }
+
+  const epermPid = 43219876
+
+  test('discards a stale lock when an inaccessible process has an unreadable start time', async ({
+    config,
+  }) => {
+    mockEpermPid(epermPid)
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => (pid === process.pid ? 'current-start' : undefined),
+    )
+    const lockPath = writeExistingLock(config, 'recorded-start', epermPid)
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+    expect(fs.existsSync(lockPath)).toBe(false)
+  })
+
+  test('discards a stale lock when an inaccessible process has a different start time', async ({
+    config,
+  }) => {
+    mockEpermPid(epermPid)
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => (pid === process.pid ? 'current-start' : 'reused-start'),
+    )
+    const lockPath = writeExistingLock(config, 'recorded-start', epermPid)
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+    expect(fs.existsSync(lockPath)).toBe(false)
+  })
+
+  test('discards a stale lock without a start time held by an inaccessible process', async ({
+    config,
+  }) => {
+    mockEpermPid(epermPid)
+    const lockPath = writeExistingLock(config, undefined, epermPid)
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+    expect(fs.existsSync(lockPath)).toBe(false)
+  })
+
+  test('rejects when an inaccessible process start time matches the record', async ({
+    config,
+  }) => {
+    mockEpermPid(epermPid)
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => (pid === process.pid ? 'current-start' : 'recorded-start'),
+    )
+    const lockPath = writeExistingLock(config, 'recorded-start', epermPid)
+    await expect(createCommandLock(config, 'build', null)).rejects.toThrow(
+      'Found another Vite build process',
+    )
+    expect(fs.existsSync(lockPath)).toBe(true)
+  })
+
   test('publishes a lock when the current start time cannot be read', async ({
     config,
     lockDir,
