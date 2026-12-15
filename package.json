@@ -60,7 +60,7 @@
     "oxlint": "^1.97.0",
     "picocolors": "^1.1.1",
     "playwright-chromium": "^1.66.0",
-    "rolldown": "~1.4.0",
+    "rolldown": "~1.5.0",
     "rollup": "^4.59.0",
     "simple-git-hooks": "^2.14.0",
     "tsrs": "7.1.0-rc.4",
@@ -77,13 +77,16 @@
       "oxfmt --no-error-on-unmatched-pattern"
     ],
     "packages/*/{src,types}/**/*.ts": [
-      "oxlint --fix"
+      "oxlint --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
     ],
     "packages/**/*.d.ts": [
-      "oxlint --fix"
+      "oxlint --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
     ],
     "playground/**/__tests__/**/*.ts": [
-      "oxlint --fix"
+      "oxlint --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
     ]
   },
   "packageManager": "pnpm@12.29.0",
