@@ -387,7 +387,12 @@ export class BundledDev {
     if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
     try {
       await this.devEngine.ensureCurrentBuildFinish()
-      const state = await this.devEngine.getBundleState()
+      let state = await this.devEngine.getBundleState()
+      // nothing else rebuilds the output that an HMR update left stale
+      if (state.hasStaleOutput && !state.lastBuildErrored) {
+        await this.devEngine.ensureLatestBuildOutput()
+        state = await this.devEngine.getBundleState()
+      }
       if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
     } catch {
       // the server was closed meanwhile
