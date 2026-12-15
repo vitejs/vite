@@ -34,9 +34,9 @@
   "homepage": "https://github.com/vitejs/vite/tree/main/packages/plugin-legacy#readme",
   "funding": "https://github.com/vitejs/vite?sponsor=1",
   "dependencies": {
-    "@babel/core": "^7.29.17",
+    "@babel/core": "^7.29.19",
     "@babel/plugin-transform-dynamic-import": "^7.29.17",
-    "@babel/plugin-transform-modules-systemjs": "^7.29.17",
+    "@babel/plugin-transform-modules-systemjs": "^7.29.18",
     "@babel/preset-env": "^7.29.17",
     "babel-plugin-polyfill-corejs3": "^0.14.2",
     "babel-plugin-polyfill-regenerator": "^0.6.8",
@@ -52,9 +52,9 @@
     "vite": "^8.0.0"
   },
   "devDependencies": {
-    "acorn": "^8.19.0",
+    "acorn": "^8.19.2",
     "picocolors": "^1.1.1",
-    "tsdown": "^0.23.8",
+    "tsdown": "^0.23.10",
     "unrun": "^0.3.1",
     "vite": "workspace:*"
   },
