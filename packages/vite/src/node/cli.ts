@@ -182,12 +182,14 @@ const convertBase = (v: any) => {
 }
 
 function logStartupError(logger: Logger, header: string, e: RollupError) {
-  logger.error(
-    colors.red(`${buildErrorMessage(e, [header], false)}\n${pad(inspect(e))}`),
-    {
-      error: typeof e === 'object' && e != null ? e : undefined,
-    },
+  const message = colors.red(
+    `${buildErrorMessage(e, [header], false)}\n${pad(inspect(e))}`,
   )
+  if (typeof e === 'object' && e != null) {
+    logger.error(message, { error: e })
+  } else {
+    logger.error(message)
+  }
 }
 
 cli
