@@ -42,6 +42,27 @@ describe(
       }
     })
 
+    it('drops the accept callbacks of the previous evaluation on full reload', async ({
+      environment,
+      runner,
+    }) => {
+      const fixtureD = '/fixtures/d.ts'
+      await runner.import('/fixtures/d')
+      const previous = runner.evaluatedModules.getModuleByUrl(fixtureD)
+
+      environment.hot.send({ type: 'full-reload' })
+      await vi.waitFor(() => {
+        const current = runner.evaluatedModules.getModuleByUrl(fixtureD)
+        expect(current).not.toBe(previous)
+        expect(current?.evaluated).toBe(true)
+      })
+
+      assert(runner.hmrClient)
+      expect(
+        runner.hmrClient.hotModulesMap.get(fixtureD)?.callbacks,
+      ).toHaveLength(1)
+    })
+
     it('does not expose partial exports during concurrent updates', async ({
       runner,
     }) => {
