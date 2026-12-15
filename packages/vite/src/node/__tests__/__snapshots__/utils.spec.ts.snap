@@ -138,6 +138,13 @@ exports[`generateCodeFrames > range 2`] = `
 "
 `;
 
+exports[`generateCodeFrames > range 3`] = `
+"
+1  |  ...aaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbZ...
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+"
+`;
+
 exports[`generateCodeFrames > start with number 1`] = `
 "
 1  |  import foo from './foo'

@@ -499,6 +499,12 @@ foo()
         { line: 4, column: 0 },
       ),
     )
+
+    // The full selection fits between the ellipses on a clipped line.
+    const start = 7
+    const selected = 'b'.repeat(108) + 'Z'
+    const src = 'a'.repeat(start) + selected + 'a'.repeat(5)
+    expectSnapshot(generateCodeFrame(src, start, start + selected.length))
   })
 
   test('invalid start > end', () => {
