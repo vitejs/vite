@@ -2,7 +2,12 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { exactRegex } from 'rolldown/filter'
 import { stripLiteral } from 'strip-literal'
-import { cleanUrl, slash } from '../../shared/utils'
+import {
+  cleanUrl,
+  slash,
+  splitFileAndPostfix,
+  withTrailingSlash,
+} from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import { CLIENT_ENTRY } from '../constants'
 import { createBackCompatIdResolver } from '../idResolver'
@@ -123,6 +128,10 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           if (url[0] === '.') {
             file = slash(path.resolve(path.dirname(id), url))
             file = tryFsResolve(file, fsResolveOptions) ?? file
+            if (cleanUrl(url).endsWith('/')) {
+              const { file: pathname, postfix } = splitFileAndPostfix(file)
+              file = withTrailingSlash(pathname) + postfix
+            }
           } else {
             assetResolver ??= createBackCompatIdResolver(config, {
               extensions: [],

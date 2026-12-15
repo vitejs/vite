@@ -66,6 +66,13 @@ describe('assetImportMetaUrlPlugin', async () => {
       await transform('new URL(`${file}.js`, import.meta.url)'),
     ).toMatchInlineSnapshot(`"new URL(\`\${file}.js\`, import.meta.url)"`)
   })
+
+  test('preserve trailing slash for directory URL', async () => {
+    const id = path.join(import.meta.dirname, 'entry.js')
+    expect(await transform("new URL('./fixtures/', import.meta.url)", id)).toBe(
+      `new URL("/packages/vite/src/node/__tests__/plugins/fixtures/", '' + import.meta.url)`,
+    )
+  })
 })
 
 describe('assetImportMetaUrlPlugin watch files', () => {
