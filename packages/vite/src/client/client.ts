@@ -276,7 +276,11 @@ async function handleMessage(payload: HotPayload) {
       break
     }
     case 'full-reload':
-      if (payload.ifFallback && bundledDevClient?.isFallbackPage()) {
+      if (
+        payload.ifFallback &&
+        bundledDevClient &&
+        !bundledDevClient.isFallbackPage()
+      ) {
         break
       }
       await activeHmrClient.notifyListeners('vite:beforeFullReload', payload)
