@@ -49,6 +49,9 @@ if (typeof DevRuntime !== 'undefined') {
     }
   }
 
+  // set in `generateFallbackHtml`
+  const isFallbackPage = !!(globalThis as any).__vite_is_fallback_page__
+
   // registers this page: the server sends HMR pushes (with a `seq` per
   // connection), build errors and the reloads it asks for only to registered
   // clients
@@ -59,7 +62,7 @@ if (typeof DevRuntime !== 'undefined') {
     event: 'vite:client-connected',
     data: {
       clientId,
-      fallback: !!(globalThis as any).__vite_is_fallback_page__,
+      fallback: isFallbackPage,
     },
   })
 
@@ -88,6 +91,7 @@ if (typeof DevRuntime !== 'undefined') {
     runtime,
     {
       partialAccept: __HMR_PARTIAL_ACCEPT__,
+      isFallbackPage: isFallbackPage,
       beforeApply: clearOverlayOrReloadOnFirstUpdate,
     },
   )
