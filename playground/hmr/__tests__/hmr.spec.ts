@@ -1430,6 +1430,7 @@ if (!isBuild) {
   test('not inlined assets HMR', async () => {
     await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo-no-inline')
+    const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
       () =>
         editFile('logo-no-inline.svg', (code) =>
@@ -1437,9 +1438,10 @@ if (!isBuild) {
         ),
       /Logo-no-inline updated/,
     )
-    await expect
-      .poll(() => el.evaluate((it) => `${it.clientHeight}`))
-      .toMatch('40')
+    await expect.poll(getHeight).toBe(40)
+
+    await page.reload()
+    await expect.poll(getHeight).toBe(40)
   })
 
   test('inlined assets HMR', async () => {
@@ -1455,20 +1457,6 @@ if (!isBuild) {
     await expect
       .poll(() => el.evaluate((it) => `${it.clientHeight}`))
       .toMatch('40')
-  })
-
-  test('not inlined asset is up to date after a page reload', async () => {
-    await page.goto(viteTestUrl)
-    const el = page.locator('#logo-no-inline')
-    editFile('logo-no-inline.svg', (code) =>
-      code.replace(/height="\d+px"/, 'height="150px"'),
-    )
-    await expect
-      .poll(async () => {
-        await page.reload()
-        return el.evaluate((it) => `${it.clientHeight}`)
-      })
-      .toBe('150')
   })
 
   test('CSS HMR with this.addWatchFile', async () => {
