@@ -119,6 +119,7 @@ export class ModuleRunner {
           {
             partialAccept:
               optionsHmr !== true && optionsHmr.partialAccept === true,
+            isFallbackPage: false,
             beforeApply: () => 'continue',
             importUpdatedModule,
           },

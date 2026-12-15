@@ -103,6 +103,9 @@ export class BundledDev {
     })
   })
 
+  /** connected clients that show the bundling-fallback page */
+  private fallbackClients = new Set<NormalizedHotChannelClient>()
+
   private pendingReloads = new PendingReloads()
   private debouncedReloadNeededFlush = debounce(20, () => {
     const clientIds = this.pendingReloads.takeClients()
@@ -177,6 +180,10 @@ export class BundledDev {
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       this.clients.setupIfNeeded(client, payload.clientId)
+      if (payload.fallback) {
+        this.fallbackClients.add(client)
+        void this.reloadFallbackClients()
+      }
     })
     this.environment.hot.on('vite:client:connect', (_payload, client) => {
       // Replay the cached build error to freshly connected clients.
@@ -190,6 +197,7 @@ export class BundledDev {
       }
     })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
+      this.fallbackClients.delete(client)
       const clientId = this.clients.delete(client)
       if (clientId) {
         this.pendingReloads.dropClient(clientId)
@@ -238,13 +246,7 @@ export class BundledDev {
         if (this._closed) return
         debug?.('INITIAL: build done')
         this.initialBuildCompleted = true
-        if (!this.lastBuildError) {
-          this.environment.hot.send({
-            type: 'full-reload',
-            path: '*',
-            ifFallback: true,
-          })
-        }
+        void this.reloadFallbackClients()
       },
       (e) => {
         // the dev engine rejects calls that are pending when it is closed
@@ -316,6 +318,7 @@ export class BundledDev {
 
     this.storeOutputFiles(result.output)
     this.outputGeneration = info?.hmrGeneration
+    void this.reloadFallbackClients()
 
     if (reloadAll) {
       this.debouncedFullReload()
@@ -363,6 +366,26 @@ export class BundledDev {
     )
   }
 
+  /**
+   * Reloads the fallback pages once the output is built and current. A page
+   * that connects after the build ended is reloaded at once.
+   */
+  private async reloadFallbackClients(): Promise<void> {
+    if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
+    try {
+      await this.devEngine.ensureCurrentBuildFinish()
+      const state = await this.devEngine.getBundleState()
+      if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
+    } catch {
+      // the server was closed meanwhile
+      return
+    }
+    for (const client of this.fallbackClients) {
+      client.send({ type: 'full-reload', path: '*', ifFallback: true })
+    }
+    this.fallbackClients.clear()
+  }
+
   private ensureOutputAndFlushReloadNeeded(): void {
     this.devEngine.ensureLatestBuildOutput().then(
       () => this.debouncedReloadNeededFlush(),
@@ -370,7 +393,13 @@ export class BundledDev {
     )
   }
 
-  async triggerBundleRegenerationIfStale(): Promise<boolean> {
+  /**
+   * Gets the output ready for a page load. When the output is stale, this
+   * waits for the rebuild, so the page loads the fresh output. Returns `true`
+   * when the page must get the fallback page instead: after an HMR-stage
+   * failure, a full rebuild starts, and every client reloads when it is done.
+   */
+  async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
 
     // Trigger full build if the HMR errors,
@@ -387,15 +416,19 @@ export class BundledDev {
       return true
     }
 
-    const shouldTrigger =
+    if (
       bundleState.hasStaleOutput &&
       !bundleState.lastBuildErrored &&
       this.initialBuildCompleted
-    if (shouldTrigger) {
-      this.ensureOutputAndFullReload()
-      debug?.(`TRIGGER: access to stale bundle, triggered bundle re-generation`)
+    ) {
+      debug?.(
+        `TRIGGER: access to stale bundle, waiting for bundle re-generation`,
+      )
+      // A failed rebuild keeps the stored output. The page loads it and gets
+      // the build error when it connects.
+      await this.devEngine.ensureLatestBuildOutput().catch(() => {})
     }
-    return shouldTrigger
+    return false
   }
 
   /**

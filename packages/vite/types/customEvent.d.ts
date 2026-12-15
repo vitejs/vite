@@ -18,7 +18,7 @@ export interface CustomEventMap {
   /** @internal */
   'vite:forward-console': ForwardConsolePayload
   /** @internal */
-  'vite:client-connected': { clientId: string }
+  'vite:client-connected': { clientId: string; fallback?: boolean }
   /** @internal */
   'vite:bundled-dev:reload-needed': { reason: string }
 
