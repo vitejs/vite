@@ -9,9 +9,8 @@ describe('EvaluatedModules', () => {
       '/@id/__x00__virtual:test',
     )
     modules.ensureModule(node.id, '/@id/__x00__virtual:alias')
-    modules.setModuleByUrl('/@id/__x00__virtual:other', node)
 
-    for (const id of ['virtual:test', 'virtual:alias', 'virtual:other']) {
+    for (const id of ['virtual:test', 'virtual:alias']) {
       expect(modules.getModuleByUrl(`/@id/__x00__${id}`)).toBe(node)
       expect(modules.getModuleByUrl(`\0${id}`)).toBe(node)
     }
@@ -33,6 +32,18 @@ describe('EvaluatedModules', () => {
     expect(modules.getModuleById(node.id)).toBeUndefined()
     expect(modules.getModulesByFile(node.file)).toBeUndefined()
     expect([...modules.urlToIdModuleMap]).toStrictEqual([['/other.js', other]])
+  })
+
+  it('keeps URLs reassigned to another module when removing the old one', () => {
+    const modules = new EvaluatedModules()
+    const first = modules.ensureModule('/a.js', '/a.js')
+    modules.ensureModule(first.id, '/x')
+    const second = modules.ensureModule('/b.js', '/b.js')
+    modules.ensureModule(second.id, '/x')
+
+    modules.removeModule(first)
+
+    expect(modules.getModuleByUrl('/x')).toBe(second)
   })
 
   it('keeps other modules associated with the same file', () => {

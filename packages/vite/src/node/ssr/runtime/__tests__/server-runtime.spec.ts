@@ -443,17 +443,22 @@ describe('not supported by bundle mode', () => {
     for (const { value } of fetchModule.mock.results) {
       expect(await value).toStrictEqual({ cache: true })
     }
+
+    environment.moduleGraph.invalidateAll()
+    const refreshed = await runner.import(filePath)
+    expect(refreshed).not.toBe(mod)
+    fetchModule.mockClear()
+    expect(await runner.import(fileUrl)).toBe(refreshed)
+    expect(fetchModule).toHaveBeenCalledTimes(1)
+    expect(await fetchModule.mock.results[0].value).toStrictEqual({
+      cache: true,
+    })
   })
 
   for (const { url, canonicalUrl } of [
-    { url: './fixtures/simple.js', canonicalUrl: '/fixtures/simple.js' },
     {
       url: '/fixtures/simple?custom',
       canonicalUrl: '/fixtures/simple.js?custom',
-    },
-    {
-      url: 'virtual0:test',
-      canonicalUrl: '/@id/__x00__virtual:test',
     },
     {
       url: '/@id/__x00__virtual:normal',
@@ -482,6 +487,23 @@ describe('not supported by bundle mode', () => {
       runner.evaluatedModules.removeModule(node!)
       expect(runner.evaluatedModules.getModuleByUrl(url)).toBeUndefined()
       expect(runner.evaluatedModules.getModuleByUrl(node!.url)).toBeUndefined()
+    })
+  }
+
+  for (const { url, canonicalUrl } of [
+    { url: './fixtures/simple.js', canonicalUrl: '/fixtures/simple.js' },
+    {
+      url: 'virtual0:test',
+      canonicalUrl: '/@id/__x00__virtual:test',
+    },
+  ]) {
+    it(`does not cache importer-dependent requested URL ${url}`, async ({
+      runner,
+    }) => {
+      const canonicalMod = await runner.import(canonicalUrl)
+      const mod = await runner.import(url)
+      expect(mod).toBe(canonicalMod)
+      expect(runner.evaluatedModules.getModuleByUrl(url)).toBeUndefined()
     })
   }
 

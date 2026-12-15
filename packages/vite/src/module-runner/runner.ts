@@ -44,6 +44,8 @@ interface ModuleRunnerDebugger {
   (formatter: unknown, ...args: unknown[]): void
 }
 
+const importerIndependentUrlRE = /^(?:file:\/\/|\/|[a-zA-Z]:[\\/])/
+
 export class ModuleRunner {
   public evaluatedModules: EvaluatedModules
   public hmrClient?: HMRClient
@@ -461,12 +463,15 @@ export class ModuleRunner {
         : fetchedModule.id
     const moduleUrl = 'url' in fetchedModule ? fetchedModule.url : url
     const module = this.evaluatedModules.ensureModule(moduleId, moduleUrl)
-
-    // Also cache the requested URL when fetchModule returns a canonical URL.
-    // Non-externalized imports are rewritten to importer-independent URLs during
-    // import analysis. Externalized responses have no `url`
-    if ('url' in fetchedModule && url !== moduleUrl) {
-      this.evaluatedModules.setModuleByUrl(url, module)
+    // Only cache importer-independent requested URLs. Bare specifiers and
+    // relative paths can resolve differently per importer (e.g. in Vitest or
+    // bundled dev), and externalized responses have no `url`.
+    if (
+      'url' in fetchedModule &&
+      url !== moduleUrl &&
+      importerIndependentUrlRE.test(url)
+    ) {
+      this.evaluatedModules.ensureModule(moduleId, url)
     }
 
     if ('invalidate' in fetchedModule && fetchedModule.invalidate) {
