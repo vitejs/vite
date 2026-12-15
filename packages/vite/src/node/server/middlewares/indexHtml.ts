@@ -486,7 +486,7 @@ export function indexHtmlMiddleware(
           }
           if (!file) {
             file = {
-              source: await generateFallbackHtml(server as ViteDevServer),
+              source: await generateFallbackHtml(server),
             }
             isOutputFile = false
           }
