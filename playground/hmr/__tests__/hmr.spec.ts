@@ -1427,14 +1427,10 @@ if (!isBuild) {
       .toBe('mod-a -> mod-b (edited) -> mod-c -> mod-a (expected error)')
   })
 
-  const assetWatchTodo = bundledDevTodo(
-    'Editing an imported asset file (for example an `.svg`) pushes no update, because nothing watches the file. When a plugin `load` hook returns the content, the plugin must register the file. `vite:asset` does not call `this.addWatchFile` for an inlined asset. For an emitted asset it sets `originalFileName`, which Rolldown documents as watching the file, but Rolldown does not watch it',
-    { rolldown: [10962] },
-  )
-
-  test('not inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('not inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo-no-inline')
+    const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
       () =>
         editFile('logo-no-inline.svg', (code) =>
@@ -1442,13 +1438,14 @@ if (!isBuild) {
         ),
       /Logo-no-inline updated/,
     )
-    await expect
-      .poll(() => el.evaluate((it) => `${it.clientHeight}`))
-      .toMatch('40')
+    await expect.poll(getHeight).toBe(40)
+
+    await page.reload()
+    await expect.poll(getHeight).toBe(40)
   })
 
-  test('inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>

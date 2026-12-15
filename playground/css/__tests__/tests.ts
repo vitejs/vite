@@ -223,13 +223,20 @@ export function tests() {
     expect(await imported.getAttribute('class')).toMatch(
       /.composes-path-resolving-module__path-resolving-css___[\w-]{5}/,
     )
-
-    // @todo HMR is not working on this situation.
-    // editFile('composed.module.css', (code) =>
-    //   code.replace('color: turquoise', 'color: red')
-    // )
-    // await expect.poll(() => getColor(imported)).toBe('red')
   })
+
+  test.runIf(isServe)(
+    'css modules HMR for a composed dependency (#16074)',
+    async () => {
+      const imported = await page.$('.path-resolved-modules-css')
+      expect(await getColor(imported)).toBe('turquoise')
+
+      editFile('composed.module.css', (code) =>
+        code.replace('color: turquoise', 'color: red'),
+      )
+      await expect.poll(() => getColor(imported)).toBe('red')
+    },
+  )
 
   sassModuleTests()
 
@@ -440,16 +447,19 @@ export function tests() {
     expect(cssFile).not.toMatch('#ffff00b3')
   })
 
-  test(
-    '?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so PostCSS does not run on it',
-      { vite: [22863] },
-    ),
-    async () => {
-      expect(await getColor('.url-imported-css')).toBe('yellow')
-    },
-  )
+  test('?url', async () => {
+    expect(await getColor('.url-imported-css')).toBe('yellow')
+  })
+
+  test('?url applies imported rules', async () => {
+    expect(await getColor('.url-import-dependency')).toBe('green')
+  })
+
+  test('?url rewrites asset URLs', async () => {
+    expect(await getBg('.url-imported-css')).toMatch(
+      isBundled ? /\/assets\/ok-[\w-]+\.png/ : `${viteTestUrl}/ok.png`,
+    )
+  })
 
   test('?raw', async () => {
     const rawImportCss = await page.$('.raw-imported-css')

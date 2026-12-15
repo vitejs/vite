@@ -393,7 +393,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           ) &&
           checkPublicFile(specifier, config)
         ) {
-          throw new Error(
+          return this.error(
             `Cannot import non-asset file ${specifier} which is inside /public. ` +
               `JS/CSS files inside /public are copied as-is on build and ` +
               `can only be referenced via <script src> or <link href> in html. ` +
@@ -401,6 +401,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 specifier,
                 'url',
               )} instead.`,
+            pos,
           )
         }
 

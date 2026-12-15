@@ -194,6 +194,7 @@ export const initWasm = ${initWasmCode}
           const isSource = wasmSourceRE.test(id)
           const isInstance = wasmInstanceRE.test(id)
           const cleanedId = isInstance ? cleanUrl(id) : id.split('?')[0]
+          this.addWatchFile(cleanedId)
 
           // Direct .wasm import (WASM ESM Integration)
           let wasmInfo: WasmInfo | undefined

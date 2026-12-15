@@ -1299,10 +1299,10 @@ export function postImportMapHook(
       const importMapHtml = serializeTag({
         tag: 'script',
         attrs: { type: 'importmap', ...(nonce ? { nonce } : {}) },
-        children:
-          typeof importMap.source === 'string'
-            ? importMap.source
-            : decoder.decode(importMap.source),
+        children: (typeof importMap.source === 'string'
+          ? importMap.source
+          : decoder.decode(importMap.source)
+        ).replaceAll('<', '\\u003c'),
       })
       if (importMapAppendRE.test(html)) {
         // NOTE: insert before the existing import map so that our import map takes precedence
