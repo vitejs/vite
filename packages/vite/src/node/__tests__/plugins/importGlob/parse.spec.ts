@@ -163,6 +163,81 @@ describe('parse positives', async () => {
     `)
   })
 
+  it('options with unary expression', async () => {
+    expect(await run(`import.meta.glob('./dir/*.js', { eager: !false })`))
+      .toMatchInlineSnapshot(`
+      [
+        {
+          "globs": [
+            "./dir/*.js",
+          ],
+          "options": {
+            "eager": true,
+          },
+          "start": 0,
+        },
+      ]
+    `)
+  })
+
+  it('options with template literal', async () => {
+    expect(await run("import.meta.glob('./dir/*.js', { import: `default` })"))
+      .toMatchInlineSnapshot(`
+      [
+        {
+          "globs": [
+            "./dir/*.js",
+          ],
+          "options": {
+            "import": "default",
+          },
+          "start": 0,
+        },
+      ]
+    `)
+  })
+
+  it('options with static spread and computed key', async () => {
+    expect(
+      await run(
+        `import.meta.glob('./dir/*.js', { ...{ eager: true }, ['import']: 'default' })`,
+      ),
+    ).toMatchInlineSnapshot(`
+      [
+        {
+          "globs": [
+            "./dir/*.js",
+          ],
+          "options": {
+            "eager": true,
+            "import": "default",
+          },
+          "start": 0,
+        },
+      ]
+    `)
+  })
+
+  it('options query with static spread', async () => {
+    expect(
+      await run(
+        `import.meta.glob('./dir/*.js', { query: { ...{ foo: 'bar' } } })`,
+      ),
+    ).toMatchInlineSnapshot(`
+      [
+        {
+          "globs": [
+            "./dir/*.js",
+          ],
+          "options": {
+            "query": "?foo=bar",
+          },
+          "start": 0,
+        },
+      ]
+    `)
+  })
+
   it('object properties - 1', async () => {
     expect(
       await run(`
@@ -445,6 +520,70 @@ describe('parse negatives', async () => {
     ).toMatchInlineSnapshot(
       '[Error: Vite is unable to parse the glob options as the value is not static]',
     )
+  })
+
+  it('options non-static values', async () => {
+    // shorthand property
+    const shorthandCode = 'import.meta.glob("./a.js", { eager })'
+    const shorthandError = (await runError(shorthandCode)) as Error & {
+      pos: number
+    }
+    expect(shorthandError).toMatchInlineSnapshot(
+      '[Error: Vite is unable to parse the glob options as the value is not static]',
+    )
+    expect(shorthandError.pos).toBe(
+      shorthandCode.indexOf('eager', shorthandCode.indexOf('{')),
+    )
+    // binary expressions are not statically evaluated
+    const binaryCode = `import.meta.glob("./a.js", { import: 'de' + 'fault' })`
+    const binaryError = (await runError(binaryCode)) as Error & {
+      pos: number
+    }
+    expect(binaryError).toMatchInlineSnapshot(
+      '[Error: Vite is unable to parse the glob options as the value is not static]',
+    )
+    expect(binaryError.pos).toBe(binaryCode.indexOf(`'de'`))
+    // dynamic template literal
+    const templateCode = 'import.meta.glob("./a.js", { import: `de${x}fault` })'
+    const templateError = (await runError(templateCode)) as Error & {
+      pos: number
+    }
+    expect(templateError).toMatchInlineSnapshot(
+      '[Error: Vite is unable to parse the glob options as the value is not static]',
+    )
+    expect(templateError.pos).toBe(templateCode.indexOf('`'))
+    // dynamic computed key
+    const computedKeyCode = 'import.meta.glob("./a.js", { [hey]: 1 })'
+    const computedKeyError = (await runError(computedKeyCode)) as Error & {
+      pos: number
+    }
+    expect(computedKeyError).toMatchInlineSnapshot(
+      '[Error: Vite is unable to parse the glob options as the value is not static]',
+    )
+    expect(computedKeyError.pos).toBe(computedKeyCode.indexOf('hey'))
+  })
+
+  it('options numeric key', async () => {
+    const numericKeyCode = 'import.meta.glob("./a.js", { 0: "x" })'
+    const numericKeyError = (await runError(numericKeyCode)) as Error & {
+      pos: number
+    }
+    expect(numericKeyError).toMatchInlineSnapshot(
+      `[Error: Unknown glob option "0"]`,
+    )
+    expect(numericKeyError.pos).toBe(numericKeyCode.indexOf('0'))
+  })
+
+  it('options duplicate key, last one wins', async () => {
+    const duplicateCode =
+      'import.meta.glob("./a.js", { eager: true, eager: 1 })'
+    const duplicateError = (await runError(duplicateCode)) as Error & {
+      pos: number
+    }
+    expect(duplicateError).toMatchInlineSnapshot(
+      '[Error: Expected glob option "eager" to be of type boolean, but got number]',
+    )
+    expect(duplicateError.pos).toBe(duplicateCode.lastIndexOf('1'))
   })
 
   it('options base', async () => {

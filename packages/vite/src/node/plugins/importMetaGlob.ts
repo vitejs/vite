@@ -16,7 +16,7 @@ import type { Environment } from '../environment'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
-import { evalValue, normalizePath, transformStableResult } from '../utils'
+import { normalizePath, transformStableResult } from '../utils'
 
 export interface ParsedImportGlob {
   index: number
@@ -152,51 +152,152 @@ function err(e: string, pos: number) {
   return error
 }
 
+function findObjectProperty(
+  object: ESTree.ObjectExpression,
+  key: string,
+): ESTree.ObjectProperty | ESTree.ObjectMethodProperty | undefined {
+  for (let i = object.properties.length - 1; i >= 0; i--) {
+    const property = object.properties[i]
+    if (property.type !== 'Property') continue
+    const propertyKey =
+      property.key.type === 'Identifier'
+        ? property.key.name
+        : property.key.type === 'Literal' &&
+            (typeof property.key.value === 'string' ||
+              typeof property.key.value === 'number')
+          ? String(property.key.value)
+          : undefined
+    if (propertyKey === key) return property
+  }
+}
+
 function parseGlobOptions(
-  rawOpts: string,
   optsStartIndex: number,
   optionsNode: ESTree.ObjectExpression,
   logger?: Logger,
 ): ParsedGeneralImportGlobOptions {
-  const getOptionProperty = (object: ESTree.ObjectExpression, key: string) => {
-    for (let i = object.properties.length - 1; i >= 0; i--) {
-      const property = object.properties[i]
-      if (property.type !== 'Property') continue
-      const propertyKey =
-        property.key.type === 'Identifier'
-          ? property.key.name
-          : property.key.type === 'Literal' &&
-              typeof property.key.value === 'string'
-            ? property.key.value
-            : undefined
-      if (propertyKey === key) return property
+  const nodePos = (node: ESTree.Node) =>
+    optsStartIndex - optionsNode.start + node.start
+  const notStaticErr = (node: ESTree.Node) =>
+    err(
+      'Vite is unable to parse the glob options as the value is not static',
+      nodePos(node),
+    )
+
+  const evaluateStaticValue = (node: ESTree.Expression): unknown => {
+    switch (node.type) {
+      case 'Literal':
+        return node.value
+      case 'TemplateLiteral': {
+        if (node.expressions.length !== 0 || node.quasis.length !== 1) {
+          throw notStaticErr(node)
+        }
+        return node.quasis[0].value.cooked
+      }
+      case 'UnaryExpression': {
+        const argument = evaluateStaticValue(node.argument)
+        switch (node.operator) {
+          case '-':
+            return -(argument as number)
+          case '+':
+            return +(argument as number)
+          case '!':
+            return !argument
+          case '~':
+            return ~(argument as number)
+          case 'void':
+            return undefined
+          default:
+            throw notStaticErr(node)
+        }
+      }
+      case 'ObjectExpression': {
+        const object: Record<string, unknown> = {}
+        for (const property of node.properties) {
+          if (property.type === 'SpreadElement') {
+            Object.assign(object, evaluateSpreadObject(property))
+          } else {
+            object[evaluatePropertyKey(property)] = evaluateStaticValue(
+              property.value as ESTree.Expression,
+            )
+          }
+        }
+        return object
+      }
+      case 'ArrayExpression': {
+        const array: unknown[] = []
+        for (const element of node.elements) {
+          if (!element) {
+            array.push(undefined)
+          } else if (element.type === 'SpreadElement') {
+            const value = evaluateStaticValue(
+              element.argument as ESTree.Expression,
+            )
+            if (!Array.isArray(value)) throw notStaticErr(element)
+            array.push(...value)
+          } else {
+            array.push(evaluateStaticValue(element))
+          }
+        }
+        return array
+      }
+      default:
+        throw notStaticErr(node)
     }
   }
-  const propertyPos = (
-    object: ESTree.ObjectExpression,
-    key: string,
-    target: 'key' | 'value' = 'value',
-  ) => {
-    const property = getOptionProperty(object, key)
-    if (!property) return optsStartIndex
-    const node = target === 'key' ? property.key : property.value
-    return optsStartIndex - optionsNode.start + node.start
+  const evaluateSpreadObject = (
+    spread: ESTree.SpreadElement,
+  ): Record<string, unknown> => {
+    const value = evaluateStaticValue(spread.argument as ESTree.Expression)
+    if (typeof value !== 'object' || value == null || Array.isArray(value)) {
+      throw notStaticErr(spread)
+    }
+    return value as Record<string, unknown>
   }
-  const optionPos = (key: string, target: 'key' | 'value' = 'value') =>
-    propertyPos(optionsNode, key, target)
-
-  let opts: GeneralImportGlobOptions = {}
-  try {
-    opts = evalValue(rawOpts)
-  } catch {
-    throw err(
-      'Vite is unable to parse the glob options as the value is not static',
-      optsStartIndex,
-    )
+  const evaluatePropertyKey = (
+    property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty,
+  ): string => {
+    const key = property.key
+    if (!property.computed && key.type === 'Identifier') return key.name
+    const value = evaluateStaticValue(key as ESTree.Expression)
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      throw notStaticErr(key)
+    }
+    return String(value)
   }
 
-  if (opts == null) {
-    return {}
+  const opts: GeneralImportGlobOptions = {}
+  const optionPositions = new Map<
+    string,
+    { keyPos: number; valuePos: number; valueNode?: ESTree.Expression }
+  >()
+  for (const property of optionsNode.properties) {
+    if (property.type === 'SpreadElement') {
+      const spread = evaluateSpreadObject(property)
+      for (const key in spread) {
+        ;(opts as Record<string, unknown>)[key] = spread[key]
+        optionPositions.set(key, {
+          keyPos: nodePos(property),
+          valuePos: nodePos(property),
+        })
+      }
+      continue
+    }
+    if (property.kind !== 'init' || property.method) {
+      throw notStaticErr(property.value as ESTree.Expression)
+    }
+    const key = evaluatePropertyKey(property)
+    const valueNode = property.value as ESTree.Expression
+    ;(opts as Record<string, unknown>)[key] = evaluateStaticValue(valueNode)
+    optionPositions.set(key, {
+      keyPos: nodePos(property.key),
+      valuePos: nodePos(valueNode),
+      valueNode,
+    })
+  }
+  const optionPos = (key: string, target: 'key' | 'value' = 'value') => {
+    const positions = optionPositions.get(key)!
+    return target === 'key' ? positions.keyPos : positions.valuePos
   }
 
   for (const key in opts) {
@@ -231,15 +332,18 @@ function parseGlobOptions(
   }
 
   if (typeof opts.query === 'object') {
+    const queryNode = optionPositions.get('query')!.valueNode
     for (const key in opts.query) {
       const value = opts.query[key]
       if (!['string', 'number', 'boolean'].includes(typeof value)) {
-        const queryNode = getOptionProperty(optionsNode, 'query')?.value
+        let pos = optionPos('query')
+        if (queryNode?.type === 'ObjectExpression') {
+          const property = findObjectProperty(queryNode, key)
+          if (property) pos = nodePos(property.value as ESTree.Expression)
+        }
         throw err(
           `Expected glob option "query.${key}" to be of type string, number, or boolean, but got ${typeof value}`,
-          queryNode?.type === 'ObjectExpression'
-            ? propertyPos(queryNode, key)
-            : optionPos('query'),
+          pos,
         )
       }
     }
@@ -380,12 +484,7 @@ export async function parseImportGlob(
           start + arg2.start,
         )
 
-      options = parseGlobOptions(
-        code.slice(start + arg2.start, start + arg2.end),
-        start + arg2.start,
-        arg2,
-        logger,
-      )
+      options = parseGlobOptions(start + arg2.start, arg2, logger)
     }
 
     const globsResolved = await Promise.all(
