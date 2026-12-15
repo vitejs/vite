@@ -286,6 +286,54 @@ if (isBuild) {
     await expect.poll(() => page.textContent('.hmr')).toBe('hello-pushed')
   })
 
+  test('a page that registers after an update still gets it', async () => {
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+
+    // hold the page's registration, and every message after it, in order
+    let holding = true
+    const held: (string | Buffer)[] = []
+    let server!: { send: (message: string | Buffer) => void }
+    await page.routeWebSocket(/.*/, (ws) => {
+      server = ws.connectToServer()
+      ws.onMessage((message) => {
+        if (
+          holding &&
+          (held.length > 0 || String(message).includes('vite:client-connected'))
+        ) {
+          held.push(message)
+        } else {
+          server.send(message)
+        }
+      })
+    })
+    onTestFinished(async () => {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      editFile('hmr.js', (code) =>
+        code.replace("const foo = 'hello-late'", "const foo = 'hello'"),
+      )
+      await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    })
+
+    await page.reload()
+    await page.waitForFunction(() => document.readyState === 'complete')
+    const serverLogIndex = serverLogs.length
+    editFile('hmr.js', (code) =>
+      code.replace("const foo = 'hello'", "const foo = 'hello-late'"),
+    )
+    // the push goes out before the page registers
+    await expect
+      .poll(() =>
+        serverLogs
+          .slice(serverLogIndex)
+          .some((l) => l.includes('hmr update') && l.includes('hmr.js')),
+      )
+      .toBe(true)
+    holding = false
+    for (const message of held.splice(0)) server.send(message)
+
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello-late')
+  })
+
   // an asset added by an HMR patch is emitted without `onOutput`, so it must be
   // served via `onAdditionalAssets`. https://github.com/vitejs/vite/issues/22596
   test('hmr patch serves a newly emitted asset', async () => {

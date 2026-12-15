@@ -12,6 +12,7 @@ import {
   type DevOutputInfo,
   dev,
 } from 'rolldown/experimental'
+import type { BundledDevUpdatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
@@ -107,6 +108,8 @@ export class BundledDev {
   private fallbackClients = new Set<NormalizedHotChannelClient>()
 
   private pendingReloads = new PendingReloads()
+  /** the latest push, without the `seq` of a connection */
+  private lastPush: Omit<BundledDevUpdatePayload, 'seq'> | undefined
   private debouncedReloadNeededFlush = debounce(20, () => {
     const clientIds = this.pendingReloads.takeClients()
     if (clientIds.length === 0) return
@@ -180,6 +183,16 @@ export class BundledDev {
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       this.clients.setupIfNeeded(client, payload.clientId)
+      // A page that runs its output before it registers misses the pushes in
+      // between, and finds out only at the next push.
+      if (
+        this.lastPush &&
+        !payload.fallback &&
+        (this.outputGeneration === undefined ||
+          this.lastPush.gen > this.outputGeneration)
+      ) {
+        client.send({ ...this.lastPush, seq: this.clients.nextSeq(client) })
+      }
       if (payload.fallback) {
         this.fallbackClients.add(client)
         void this.reloadFallbackClients()
@@ -628,14 +641,14 @@ export class BundledDev {
     if (update.type !== 'Changed') return
 
     debug?.(`handle hmr update for ${shortFile}`, update)
+    this.lastPush = {
+      type: 'bundled-dev-update',
+      changedIds: update.changedIds,
+      staleIds: update.staleIds,
+      gen: update.gen,
+    }
     for (const client of this.clients.getAll()) {
-      client.send({
-        type: 'bundled-dev-update',
-        changedIds: update.changedIds,
-        staleIds: update.staleIds,
-        gen: update.gen,
-        seq: this.clients.nextSeq(client),
-      })
+      client.send({ ...this.lastPush, seq: this.clients.nextSeq(client) })
     }
     const { formatted, truncated } = formatAndTruncateFileList(
       update.changedIds,

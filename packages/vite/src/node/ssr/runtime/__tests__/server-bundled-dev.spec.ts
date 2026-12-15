@@ -155,7 +155,7 @@ describe('the shared client on real updates', () => {
       expect(bundled.reloadNeeded()).toStrictEqual([])
     })
 
-    it('asks for the update it missed when a push skips a generation', async ({
+    it('gets the last push when it registers after it', async ({
       runner,
       bundled,
     }) => {
@@ -164,19 +164,17 @@ describe('the shared client on real updates', () => {
       await bundled.settle()
       await runner.close()
 
-      // this runner connects after the push of `dep.js`, and its entry is
+      // this runner registers after the push of `dep.js`, and its entry is
       // still the output from before that edit
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
-      const pullsBefore = bundled.pulls().length
+      await bundled.settle(late)
+      expect(log).toStrictEqual(['dep 2'])
+      expect(bundled.runtime(late).knownGen).toBe(missed.gen)
+
       const push = await bundled.edit('other.js', selfAccepting('other 2'))
       await bundled.settle(late)
-
-      // the first pull names the generation of the output, so its answer
-      // brings the change of `dep.js` in a catch-up
-      const [firstPull] = bundled.pulls().slice(pullsBefore)
-      expect(Number(firstPull.get('g'))).toBeLessThan(missed.gen)
-      expect(log).toStrictEqual(['other 2', 'dep 2'])
+      expect(log).toStrictEqual(['dep 2', 'other 2'])
       expect(bundled.runtime(late).knownGen).toBe(push.gen)
       expect(bundled.runtime(late).appliedGen).toBe(push.gen)
       expect(bundled.reloadNeeded()).toStrictEqual([])
