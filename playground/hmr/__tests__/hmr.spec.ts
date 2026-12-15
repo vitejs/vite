@@ -1457,7 +1457,7 @@ if (!isBuild) {
   })
 
   test('not inlined assets HMR', async () => {
-    await gotoLatestBuild(viteTestUrl)
+    await page.goto(viteTestUrl)
     const el = page.locator('#logo-no-inline')
     const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
@@ -1474,7 +1474,7 @@ if (!isBuild) {
   })
 
   test('inlined assets HMR', async () => {
-    await gotoLatestBuild(viteTestUrl)
+    await page.goto(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>
