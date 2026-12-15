@@ -254,9 +254,8 @@ function editFile(file: string, callback: (content: string) => string) {
   fs.writeFileSync(filepath, callback(content), 'utf-8')
 }
 
-describe.each([false, true])(
-  'full bundle partial acceptance (%s)',
-  (partialAccept) => {
+for (const partialAccept of [false, true]) {
+  describe(`full bundle partial acceptance (${partialAccept})`, () => {
     it.override('fullBundle', ['virtual:partial-accept-entry'])
     it.override('config', {
       experimental: { hmrPartialAccept: partialAccept },
@@ -308,5 +307,5 @@ describe.each([false, true])(
           : ['virtual:partial-accept-dep', 'virtual:partial-accept-entry'],
       })
     })
-  },
-)
+  })
+}

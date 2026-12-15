@@ -543,7 +543,7 @@ export function indexHtmlMiddleware(
 function preTransformRequest(server: ViteDevServer, url: string) {
   if (!server.config.server.preTransformRequests) return
 
-  server.warmupRequest(url)
+  server.environments.client.warmupRequest(url)
 }
 
 async function generateFallbackHtml(server: ViteDevServer) {

@@ -46,7 +46,9 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
       if (environment.config.isBundled) {
         return nativeImportGlobPlugin({
           root: environment.config.root,
-          sourcemap: !!environment.config.build.sourcemap,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
           restoreQueryExtension:
             environment.config.experimental.importGlobRestoreExtension,
         })

@@ -1,5 +1,22 @@
 import regexp from 'eslint-plugin-regexp'
-import { defineConfig } from 'oxlint'
+import { defineConfig, type DummyRuleMap } from 'oxlint'
+
+type NoRestrictedPropertiesOption = Exclude<
+  Extract<DummyRuleMap['no-restricted-properties'], Array<unknown>>[2],
+  undefined
+>
+
+const noRestrictedPropertiesOptions: NoRestrictedPropertiesOption[] = [
+  'test',
+  'it',
+  'describe',
+].flatMap((object) =>
+  ['for', 'each'].map((property) => ({
+    object,
+    property,
+    message: 'Use a for...of loop to register parameterized tests.',
+  })),
+)
 
 export default defineConfig({
   options: {
@@ -196,19 +213,7 @@ export default defineConfig({
     {
       files: ['**/__tests__/**/*.{,c,m}[jt]s{,x}', '**/*.spec.[tj]s'],
       rules: {
-        'no-restricted-properties': [
-          'error',
-          {
-            object: 'test',
-            property: 'for',
-            message: 'Use a for...of loop to register parameterized tests.',
-          },
-          {
-            object: 'test',
-            property: 'each',
-            message: 'Use a for...of loop to register parameterized tests.',
-          },
-        ],
+        'no-restricted-properties': ['error', ...noRestrictedPropertiesOptions],
       },
     },
     // configs
