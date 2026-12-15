@@ -260,6 +260,10 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
         }
 
         id = removeUrlQuery(id)
+
+        const file = checkPublicFile(id, config) || cleanUrl(id)
+        this.addWatchFile(file)
+
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
           resolved = {
