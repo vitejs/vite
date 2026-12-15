@@ -309,6 +309,7 @@ async function handleMessage(payload: HotPayload) {
       await activeHmrClient.prunePaths(payload.paths)
       break
     case 'error': {
+      bundledDevClient?.recordError()
       await activeHmrClient.notifyListeners('vite:error', payload)
       if (hasDocument) {
         const err = payload.err
