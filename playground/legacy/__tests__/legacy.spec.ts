@@ -155,10 +155,9 @@ describe.runIf(isBuild)('build', () => {
     expect(mainLegacyChunk).not.toMatch(/\w\?\.\w/)
   })
 
-  test('should emit css file', async () => {
-    expect(
-      listAssets().some((filename) => filename.endsWith('.css')),
-    ).toBeTruthy()
+  test('minifies CSS for the IE 11 target', () => {
+    const { file } = readManifest()['style.css']
+    expect(readFile(`dist/${file}`)).toContain('-ms-user-select:none')
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {
@@ -167,22 +166,16 @@ describe.runIf(isBuild)('build', () => {
   })
 
   test('should generate legacy sourcemap file', async () => {
-    expect(
-      listAssets().some((filename) =>
-        /chunk-main-legacy\.[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-legacy-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/chunk-main-legacy\.[-\w]{8}\.js\.map$/),
+    )
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-legacy-[-\w]{8}\.js\.map$/),
+    )
     // also for modern polyfills
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-[-\w]{8}\.js\.map$/),
+    )
   })
 
   test('should have only modern entry files guarded', async () => {

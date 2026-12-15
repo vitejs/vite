@@ -1,11 +1,42 @@
 import { resolve } from 'node:path'
 import type { OutputChunk, RolldownOutput } from 'rolldown'
 import { describe, expect, test } from 'vitest'
-import { build } from '../../build'
+import { build, createBuilder } from '../../build'
 import type { InlineConfig } from '../../config'
 import { splitWorkerRequest } from '../../plugins/worker'
 
 const fixturesDir = resolve(import.meta.dirname, 'fixtures')
+
+test('shared plugins keep worker assets in the environment that uses them', async () => {
+  const root = resolve(fixturesDir, 'worker-url')
+  const input = resolve(root, 'shared.js')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'silent',
+    builder: { sharedPlugins: true },
+    build: { write: false },
+    environments: {
+      client: { build: { rolldownOptions: { input } } },
+      ssr: { build: { ssr: input, emitAssets: true } },
+    },
+  })
+
+  const client = (await builder.build(
+    builder.environments.client,
+  )) as RolldownOutput
+  const ssr = (await builder.build(builder.environments.ssr)) as RolldownOutput
+  const assets = (result: RolldownOutput) =>
+    result.output
+      .filter((file) => file.type === 'asset')
+      .map((file) => file.fileName)
+  expect(assets(client)).toStrictEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/parent-/),
+      expect.stringMatching(/worker-/),
+    ]),
+  )
+  expect(assets(ssr)).toStrictEqual([])
+})
 
 describe('splitWorkerRequest', () => {
   for (const [id, postfix] of [
@@ -24,7 +55,10 @@ describe('splitWorkerRequest', () => {
     ['/worker.js?foo&bar&worker', '?foo&bar'],
   ]) {
     test(`splits ${id}`, () => {
-      expect(splitWorkerRequest(id)).toEqual({ file: '/worker.js', postfix })
+      expect(splitWorkerRequest(id)).toStrictEqual({
+        file: '/worker.js',
+        postfix,
+      })
     })
   }
 })
@@ -80,6 +114,6 @@ for (const { name, environments } of [
 
     expect(clientWorkerUrls.length).toBeGreaterThan(0)
     expect(ssrWorkerUrls.length).toBeGreaterThan(0)
-    expect(ssrWorkerUrls).toEqual(clientWorkerUrls)
+    expect(ssrWorkerUrls).toStrictEqual(clientWorkerUrls)
   })
 }

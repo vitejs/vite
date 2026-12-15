@@ -28,20 +28,24 @@ export default async function setup(project: TestProject) {
         .getModuleSpecifications(file)
         .some((spec) => spec.project === project),
     )
-  const playgroundDirs = [
-    ...new Set(testFiles.map((file) => file.match(PLAYGROUND_NAME_REGEX)?.[1])),
-  ]
   // These files / directories are used by multiple playground tests
-  const commonPlaygroundDirs = ['tsconfig.json', 'resolve-linked']
+  const commonPlaygroundDirs = ['tsconfig.json', 'resolve-linked', 'wasm']
+  const playgroundDirs = [
+    ...new Set([
+      ...commonPlaygroundDirs,
+      ...testFiles.map((file) => file.match(PLAYGROUND_NAME_REGEX)?.[1]),
+    ]),
+  ]
 
   await fs.rm(tempDir, { recursive: true, force: true })
   await fs.mkdir(tempDir, { recursive: true })
   await Promise.all(
-    [...commonPlaygroundDirs, ...playgroundDirs].map(async (dir) => {
+    playgroundDirs.map(async (dir) => {
       const srcDir = path.resolve(import.meta.dirname, dir)
       const destDir = path.resolve(tempDir, dir)
       await copyWithFriendlyError(srcDir, destDir, {
         recursive: true,
+        verbatimSymlinks: true,
         filter: filterForPlaygroundCopy,
       })
     }),
@@ -64,6 +68,7 @@ export default async function setup(project: TestProject) {
       cpPromises.push(
         copyWithFriendlyError(srcDir, destDir, {
           recursive: true,
+          verbatimSymlinks: true,
           filter: filterForPlaygroundCopy,
         }),
       )
@@ -96,12 +101,5 @@ function copyWithFriendlyError(
 
 function filterForPlaygroundCopy(file: string): boolean {
   file = file.replace(/\\/g, '/')
-  return (
-    !file.includes('__tests__') &&
-    !/dist(?:\/|$)/.test(file) &&
-    // the glob-import symlink is created at runtime by its vite.config with a
-    // target relative to the playground dir; copying it would resolve the
-    // target to the original playground location, outside the copied root
-    !file.endsWith('glob-import/root/follow-symlinks/linked/my-lib')
-  )
+  return !file.includes('__tests__') && !/dist(?:\/|$)/.test(file)
 }
