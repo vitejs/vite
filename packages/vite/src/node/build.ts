@@ -13,6 +13,7 @@ import type {
   OutputChunk,
   OutputOptions,
   PluginContext,
+  RenderedBundle,
   RenderedChunk,
   RolldownBuild,
   RolldownOptions,
@@ -1523,8 +1524,12 @@ function wrapEnvironmentHook<HookName extends keyof Plugin>(
     if (hookName === 'augmentChunkHash') {
       injectChunkMetadata(chunkMetadataMap, args[0])
     }
-    if (hookName === 'generateBundle' || hookName === 'writeBundle') {
-      const bundle = args[1] as OutputBundle
+    if (
+      hookName === 'renderBundle' ||
+      hookName === 'generateBundle' ||
+      hookName === 'writeBundle'
+    ) {
+      const bundle = args[1] as RenderedBundle | OutputBundle
       for (const chunk of Object.values(bundle)) {
         injectChunkMetadata(chunkMetadataMap, chunk)
       }

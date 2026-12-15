@@ -45,6 +45,61 @@ const dirname = import.meta.dirname
 type FormatsToFileNames = [LibraryFormats, string][]
 
 describe('build', () => {
+  test('renderBundle receives the environment and metadata for rendered chunks', async () => {
+    const result = (await build({
+      configFile: false,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+        rolldownOptions: { input: 'entry.js' },
+      },
+      plugins: [
+        {
+          name: 'virtual-modules',
+          resolveId(id) {
+            if (id === 'entry.js' || id === 'dep.js' || id === 'style.css') {
+              return '\0' + id
+            }
+          },
+          load(id) {
+            if (id === '\0entry.js') return `import('dep.js')`
+            if (id === '\0dep.js') {
+              return `import 'style.css'; console.log('dependency')`
+            }
+            if (id === '\0style.css') return 'body { color: red }'
+          },
+        },
+        {
+          name: 'render-bundle',
+          renderBundle: {
+            filter: { code: 'dependency' },
+            handler(_, bundle) {
+              expect(this.environment.name).toBe('client')
+              const entry = Object.values(bundle).find(
+                (chunk) => chunk.isEntry,
+              )!
+              const dependency = bundle[entry.dynamicImports[0]]
+              expect(dependency.viteMetadata?.importedCss.size).toBe(1)
+
+              return new Map([
+                [
+                  entry.fileName,
+                  { code: `${entry.code}\nconsole.log('edited')` },
+                ],
+              ])
+            },
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    const entry = result.output.find(
+      (output) => output.type === 'chunk' && output.isEntry,
+    ) as OutputChunk
+    expect(entry.code).toMatch(/console\.log\(["']edited["']\)/)
+  })
+
   test('renderBuiltUrl hooks compose in order for the current environment', async () => {
     const calls: string[] = []
     await build({
