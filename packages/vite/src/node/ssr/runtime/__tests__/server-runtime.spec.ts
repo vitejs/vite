@@ -703,7 +703,7 @@ describe('full reload in full bundle mode', () => {
   })
 })
 
-describe('fallback-only full reload in full bundle mode', () => {
+describe('fallback-only full reload in bundled mode', () => {
   it.override('fullBundle', ['./fixtures/fallback-only-reload.js'])
   it.override('config', { server: { hmr: true } })
 
