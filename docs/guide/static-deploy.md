@@ -176,13 +176,13 @@ Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/g
 
 #### Cloudflare CLI (`cf`)
 
-1. Install the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) globally (or run commands with `npx cf`):
+1. Install the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) globally using the latest patch of a supported Node.js LTS release (or run commands with `npx cf@latest`):
 
    ```bash
-   $ npm install --global cf
+   $ npm install --global cf@latest
    ```
 
-2. From your Vite project directory, run `cf init .` to automatically configure the project for Cloudflare Workers:
+2. From your Vite 7 or later project directory, install your project dependencies and run `cf init .` to automatically configure the project for Cloudflare Workers:
 
    ```bash
    $ cf init .
@@ -190,16 +190,17 @@ Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/g
 
    `cf` detects Vite, installs `cf` and `@cloudflare/vite-plugin`, adds the `cloudflare()` plugin to your Vite config, creates [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/), adds a `deploy` script to `package.json`, and updates `.gitignore`.
 
-3. Start the local development server and deploy (sign in once with `cf auth login` before deploying):
+3. Start the local development server. After testing, stop it, sign in and deploy:
 
    ```bash
    $ cf dev
+   $ cf auth login
    $ cf deploy
    ```
 
    You can also run `cf deploy` directly in an unconfigured project to run automatic configuration before deploying.
 
-Customize Worker settings in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) file. For single-page applications (SPAs), `assets.notFoundHandling: 'single-page-application'` routes unmatched requests to `index.html` (see [Static Assets routing](https://developers.cloudflare.com/workers/static-assets/routing/) for other options such as custom 404 pages):
+Customize Worker settings in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) file. For single-page applications (SPAs), `assets.notFoundHandling: 'single-page-application'` routes unmatched navigation requests to `index.html` (see [Static Assets routing](https://developers.cloudflare.com/workers/static-assets/routing/) for other options such as custom 404 pages):
 
 ```ts [cloudflare.config.ts]
 import { defineConfig } from 'cf/config'
@@ -227,9 +228,11 @@ Connect your Git repository to [Workers Builds](https://developers.cloudflare.co
 1. Push your code to a Git repository (GitHub or GitLab).
 2. Log in to the Cloudflare dashboard and go to **Workers & Pages**.
 3. Select **Create application**, connect your Git provider, and import your repository.
-4. Review your build settings and select **Save and Deploy**. If your repository is not yet configured for Workers, [automatic configuration](https://developers.cloudflare.com/workers/framework-guides/automatic-configuration/) detects Vite and opens a [pull request](https://developers.cloudflare.com/workers/ci-cd/builds/automatic-prs/) with the required setup and a preview deployment.
+4. If you committed the setup from `cf init .`, use `npx cf deploy` as the deploy command and `npx cf previews deploy` for previews. Both commands build the app. Select **Save and Deploy**.
 
-Once connected, pushes to non-production branches generate [Preview URLs](https://developers.cloudflare.com/workers/previews/), and pushes to your production branch deploy to production.
+For an unconfigured project using the default `npx wrangler deploy` command, [automatic configuration](https://developers.cloudflare.com/workers/framework-guides/automatic-configuration/) detects Vite and opens a [pull request](https://developers.cloudflare.com/workers/ci-cd/builds/automatic-prs/) with the required setup and a preview deployment.
+
+With preview builds enabled, pushes to non-production branches generate [Preview URLs](https://developers.cloudflare.com/workers/previews/), and pushes to your production branch deploy to production.
 
 ### Cloudflare Pages
 
