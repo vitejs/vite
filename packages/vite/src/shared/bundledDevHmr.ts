@@ -36,6 +36,7 @@ type RunnableUpdate = Extract<HmrUpdate, { type: 'update' }> & {
 
 export interface BundledDevHMRClientOptions {
   partialAccept: boolean
+  isFallbackPage: boolean
   /**
    * Called before the apply of an update that is newer than the last build
    * error (see `recordError`). Returning `'reload'` aborts the apply — the
@@ -75,6 +76,10 @@ export class BundledDevHMRClient extends HMRClient {
           )
         }),
     )
+  }
+
+  isFallbackPage(): boolean {
+    return this.options.isFallbackPage
   }
 
   resetForFullReload(runtime: DevRuntime): Promise<void> {

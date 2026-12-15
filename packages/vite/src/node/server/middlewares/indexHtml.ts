@@ -461,7 +461,7 @@ export function indexHtmlMiddleware(
         const filePath = pathname.slice(1) // remove first /
 
         let file = fullBundle.memoryFiles.get(filePath)
-        let isOutputFile = file !== undefined
+        let isOutputFile = true
         if (!file && fullBundle.hasBuildOutput) {
           return next()
         }
@@ -474,13 +474,22 @@ export function indexHtmlMiddleware(
           '',
           undefined,
         ].includes(secFetchDest)
-        if (
-          isDocumentRequest &&
-          ((await fullBundle.triggerBundleRegenerationIfStale()) ||
-            file === undefined)
-        ) {
-          file = { source: await generateFallbackHtml(server as ViteDevServer) }
-          isOutputFile = false
+        if (isDocumentRequest) {
+          if (await fullBundle.prepareOutputForPageLoad()) {
+            file = undefined
+          } else {
+            // the output may have been rebuilt meanwhile
+            file = fullBundle.memoryFiles.get(filePath)
+            if (!file && fullBundle.hasBuildOutput) {
+              return next()
+            }
+          }
+          if (!file) {
+            file = {
+              source: await generateFallbackHtml(server),
+            }
+            isOutputFile = false
+          }
         }
         if (!file) {
           return next()
