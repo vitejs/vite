@@ -434,9 +434,8 @@ describe('experimental.cache in resolveRolldownOptions', () => {
     ])
   })
 
-  test.each(['bundle', 'runner'] as const)(
-    'adds the files of a workspace package that the config file imports (%s)',
-    async (configLoader) => {
+  for (const configLoader of ['bundle', 'runner'] as const) {
+    test(`adds the files of a workspace package that the config file imports (${configLoader})`, async () => {
       const root = createProject({
         'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9',
         'vite.config.mjs': `import plugin from 'my-plugin'\nexport default { plugins: [plugin()], experimental: { cache: true } }`,
@@ -465,8 +464,8 @@ describe('experimental.cache in resolveRolldownOptions', () => {
         `${root}/packages/my-plugin/lib/name.mjs`,
         `${root}/packages/my-plugin/package.json`,
       ])
-    },
-  )
+    })
+  }
 
   test('adds the PostCSS config file', async () => {
     const root = createProject({
@@ -968,28 +967,30 @@ describe('experimental.cache for CSS modules', () => {
       'base.module.css': '.base { margin: 1px }',
     }
 
-    test.each([
+    for (const [name, config] of [
       ['PostCSS', {}],
       ['lightningcss', { css: { transformer: 'lightningcss' } }],
-    ] satisfies [string, InlineConfig][])('with %s', async (_, config) => {
-      const root = createProject(files)
-      const first = await buildProject(root, true, config)
-      expect(first.css).toContain('margin:1px')
-      // A warning would give the module no saved result.
-      expect(first.logs).toStrictEqual([])
+    ] satisfies [string, InlineConfig][]) {
+      test(`with ${name}`, async () => {
+        const root = createProject(files)
+        const first = await buildProject(root, true, config)
+        expect(first.css).toContain('margin:1px')
+        // A warning would give the module no saved result.
+        expect(first.logs).toStrictEqual([])
 
-      const second = await buildProject(root, true, config)
-      expect(second.transformed).toStrictEqual([])
-      expect(second.files).toStrictEqual(first.files)
+        const second = await buildProject(root, true, config)
+        expect(second.transformed).toStrictEqual([])
+        expect(second.files).toStrictEqual(first.files)
 
-      writeOld(`${root}/base.module.css`, '.base { margin: 2px }')
-      const third = await buildProject(root, true, config)
-      expect(third.transformed).toStrictEqual(['a.module.css'])
-      expect(third.css).toContain('margin:2px')
-      expect(third.files).toStrictEqual(
-        (await buildProject(root, false, config)).files,
-      )
-    })
+        writeOld(`${root}/base.module.css`, '.base { margin: 2px }')
+        const third = await buildProject(root, true, config)
+        expect(third.transformed).toStrictEqual(['a.module.css'])
+        expect(third.css).toContain('margin:2px')
+        expect(third.files).toStrictEqual(
+          (await buildProject(root, false, config)).files,
+        )
+      })
+    }
   })
 })
 

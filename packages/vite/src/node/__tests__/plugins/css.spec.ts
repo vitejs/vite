@@ -529,14 +529,16 @@ describe('modules that get no saved result in the persistent cache', () => {
     // Less does not report the files of `data-uri()`, `image-*()` and
     // `@import (inline)`, so Vite does not watch them either. The cache keeps
     // the same behavior as a rebuild without the cache.
-    test.for([
+    for (const code of [
       '@import "./less/ommer.less";\n.a { color: red }',
       '.a { background: data-uri("./ok.png") }',
       '.a { width: image-width("./ok.png") }',
       '@import (inline) "./minify.css";',
-    ])('a Less file is not marked: %s', async (code) => {
-      expect(await getReasons(code, config, less)).toStrictEqual([])
-    })
+    ]) {
+      test(`a Less file is not marked: ${code}`, async () => {
+        expect(await getReasons(code, config, less)).toStrictEqual([])
+      })
+    }
 
     test('a warning of the resolver in a Less file', async () => {
       // The resolver sends this warning only in production.
