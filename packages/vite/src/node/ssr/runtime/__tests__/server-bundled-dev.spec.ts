@@ -210,6 +210,47 @@ describe('the shared client on real updates', () => {
     })
   })
 
+  describe('edits during the pulls of an update', () => {
+    it.override('files', {
+      'main.js': `import './a.js'\nimport './b.js'\nimport './c.js'\nexport { log } from './log.js'\n`,
+      'log.js': `export const log = []\n`,
+      'a.js': selfAccepting('a 1'),
+      'b.js': selfAccepting('b 1'),
+      'c.js': selfAccepting('c 1'),
+    })
+
+    it('keeps walking while each pull brings a newer edit', async ({
+      runner,
+      bundled,
+    }) => {
+      const { log } = await runner.import('/main.js')
+
+      const firstPull = bundled.holdPull(() => true, 'render-later')
+      await bundled.edit('a.js', selfAccepting('a 2'))
+      await firstPull.reached
+
+      // each edit comes while a pull waits, and its push is late, so only the
+      // catch-up in the answer tells the client
+      const pushes = bundled.holdPushes()
+      const secondPull = bundled.holdPull(() => true, 'render-later')
+      await bundled.edit('b.js', selfAccepting('b 2'))
+      firstPull.release()
+      await secondPull.reached
+      await bundled.edit('c.js', selfAccepting('c 2'))
+      secondPull.release()
+      await bundled.settle()
+
+      expect(log).toStrictEqual(['a 2', 'b 2', 'c 2'])
+      expect(bundled.reloadNeeded()).toStrictEqual([])
+
+      // the late pushes bring nothing new
+      for (let i = 0; i < 2; i++) pushes.deliver(await pushes.next())
+      await bundled.settle()
+      expect(log).toHaveLength(3)
+      expect(bundled.reloadNeeded()).toStrictEqual([])
+    })
+  })
+
   describe('hot contexts', () => {
     const versioned = (version: number) =>
       `import { log } from './log.js'\n` +

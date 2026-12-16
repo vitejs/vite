@@ -514,7 +514,7 @@ export class BundledDevHMRClient extends HMRClient {
     caughtUpIds: string[],
     firstInvalidatedBy?: string,
   ): Promise<RunnableUpdate | undefined> {
-    for (let catchUps = 0; ;) {
+    for (let catchUpGen = -1; ;) {
       const registerCount = this.runtime.registerCount
       const update = this.computeHmrUpdate(changedIds, {
         firstInvalidatedBy,
@@ -553,11 +553,17 @@ export class BundledDevHMRClient extends HMRClient {
       }
       // A pull that left before the push of this update can bring the push's
       // own changes again. That adds nothing to the walk, so it is not counted.
+      // A catch-up that adds changes at a newer generation than the last one
+      // brings edits made during the pull, so only one at the same generation
+      // reloads.
       const walked = new Set([...changedIds, ...caughtUpIds])
       const added = result.changedIds.filter((id) => !walked.has(id))
-      if (added.length > 0 && ++catchUps === 2) {
-        this.requestFullReload('the server kept reporting missed hmr updates')
-        return
+      if (added.length > 0) {
+        if (this.runtime.knownGen <= catchUpGen) {
+          this.requestFullReload('the server kept reporting missed hmr updates')
+          return
+        }
+        catchUpGen = this.runtime.knownGen
       }
       caughtUpIds = [...caughtUpIds, ...added]
     }
