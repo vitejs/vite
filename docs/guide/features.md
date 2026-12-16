@@ -151,6 +151,14 @@ Alternatively, you can add a `d.ts` declaration file:
 - Types for the Vite-injected [constants](./env-and-mode#env-variables) on `import.meta.env`
 - Types for the [HMR API](./api-hmr) on `import.meta.hot`
 
+It also declares CSS module imports. If another tool supplies CSS module types,
+use `vite/client-bare` to get the other shims without Vite's CSS module
+declarations:
+
+```typescript [vite-env.d.ts]
+/// <reference types="vite/client-bare" />
+```
+
 ::: tip
 To override the default typing, add a type definition file that contains your typings. Then, add the type reference before `vite/client`.
 

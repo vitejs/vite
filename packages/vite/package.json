@@ -30,6 +30,7 @@
     "dist",
     "misc/**/*.js",
     "client.d.ts",
+    "client-bare.d.ts",
     "types"
   ],
   "type": "module",
@@ -45,6 +46,9 @@
     ".": "./dist/node/index.js",
     "./client": {
       "types": "./client.d.ts"
+    },
+    "./client-bare": {
+      "types": "./client-bare.d.ts"
     },
     "./module-runner": "./dist/node/module-runner.js",
     "./internal": "./dist/node/internal.js",
