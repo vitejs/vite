@@ -75,6 +75,11 @@ import {
 } from '../utils'
 import { isDirectCSSRequest } from './css'
 import { serializeDefine } from './define'
+import {
+  getStaticPropertyName,
+  parseDynamicImportOptions,
+  parseImportAttributeObject,
+} from './importAttributes'
 import { throwOutdatedRequest } from './optimizedDeps'
 import { getAliasPatternMatcher } from './preAlias'
 import { browserExternalId } from './resolve'
@@ -106,71 +111,23 @@ export function isExplicitImportRequired(url: string): boolean {
   return !isJSRequest(url) && !isCSSRequest(url)
 }
 
-function getStaticPropertyName({
-  computed,
-  key,
-  kind,
-}: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
-  if (computed || kind !== 'init') return
-  if (key.type === 'Identifier') return key.name
-  if (key.type === 'Literal' && typeof key.value === 'string') return key.value
-}
-
-// The es-module-lexer locates dynamic import options without parsing them.
 export function parseDynamicImportAttributes(
   source: string,
 ): Record<string, string> | undefined {
-  let ast: ESTree.Program
-  try {
-    ast = parseAst(source)
-  } catch {
-    return
-  }
-  const [statement] = ast.body
-  if (
-    statement?.type !== 'ExpressionStatement' ||
-    statement.expression.type !== 'ImportExpression'
-  ) {
-    return
-  }
+  const properties = parseDynamicImportOptions(source)?.properties
+  if (!properties) return
+  if (properties.length === 0) return {}
+  if (properties.length !== 1) return
 
-  const options = statement.expression.options
-  if (options?.type !== 'ObjectExpression') {
-    return
-  }
-  if (options.properties.length === 0) {
-    return {}
-  }
-  if (options.properties.length !== 1) {
-    return
-  }
-
-  const [withProperty] = options.properties
+  const [withProperty] = properties
   if (
     withProperty.type !== 'Property' ||
-    getStaticPropertyName(withProperty) !== 'with' ||
-    withProperty.value.type !== 'ObjectExpression'
+    getStaticPropertyName(withProperty) !== 'with'
   ) {
     return
   }
 
-  const entries: [string, string][] = []
-  for (const property of withProperty.value.properties) {
-    if (property.type !== 'Property') return
-    const name = getStaticPropertyName(property)
-    const { value } = property
-    // A non-computed __proto__ property sets the prototype of the object.
-    if (
-      name === undefined ||
-      name === '__proto__' ||
-      value.type !== 'Literal' ||
-      typeof value.value !== 'string'
-    ) {
-      return
-    }
-    entries.push([name, value.value])
-  }
-  return Object.fromEntries(entries)
+  return parseImportAttributeObject(withProperty.value)
 }
 
 function extractImportedBindings(

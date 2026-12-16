@@ -23,6 +23,11 @@ import {
   urlRE,
 } from '../utils'
 import { hasViteIgnoreRE } from './importAnalysis'
+import {
+  getStaticPropertyName,
+  parseDynamicImportOptions,
+  parseImportAttributeObject,
+} from './importAttributes'
 import { resolveSubpathImports } from './resolve'
 import { workerOrSharedWorkerRE } from './worker'
 
@@ -68,6 +73,22 @@ const dynamicImportHelper = (
       ),
     )
   })
+}
+
+function parseDynamicImportVarsOptions(source: string) {
+  const options = parseDynamicImportOptions(source)
+  if (!options) return
+
+  const properties = options.properties.filter((p) => p.type === 'Property')
+  const findProperty = (name: string) =>
+    properties.findLast((property) => getStaticPropertyName(property) === name)
+  const withProperty = findProperty('with')
+  const assertion = withProperty ? undefined : findProperty('assert')
+  const property = withProperty ?? assertion
+  return {
+    attributes: property && parseImportAttributeObject(property.value),
+    assertStart: assertion?.key.start,
+  }
 }
 
 function parseDynamicImportPattern(
@@ -121,6 +142,7 @@ export async function transformDynamicImport(
     importer?: string,
   ) => Promise<string | undefined> | string | undefined,
   root: string,
+  attributes?: Record<string, string>,
 ): Promise<{
   glob: string
   pattern: string
@@ -146,7 +168,8 @@ export async function transformDynamicImport(
     return null
   }
   const { globParams, rawPattern, userPattern } = dynamicImportPattern
-  const params = globParams ? `, ${JSON.stringify(globParams)}` : ''
+  const options = attributes ? { ...globParams, with: attributes } : globParams
+  const params = options ? `, ${JSON.stringify(options)}` : ''
   const dir = importer ? posix.dirname(importer) : root
   const normalized =
     rawPattern[0] === '/'
@@ -274,9 +297,16 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
             continue
           }
 
-          if (hasViteIgnoreRE.test(source.slice(expStart, expEnd))) {
+          const importExpression = source.slice(expStart, expEnd)
+          if (hasViteIgnoreRE.test(importExpression)) {
             continue
           }
+
+          const { attributesStart } = importSpecifier
+          const options =
+            attributesStart > -1 && attributesStart < expEnd - 1
+              ? parseDynamicImportVarsOptions(importExpression)
+              : undefined
 
           s ||= new MagicString(source)
           let result
@@ -286,6 +316,7 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
               importer,
               (id, importer) => resolveDynamicImport(environment, id, importer),
               config.root,
+              options?.attributes,
             )
           } catch (error) {
             this.warn(error)
