@@ -430,6 +430,50 @@ test('scan ignores the failure when the server is closed mid-scan', async (ctx) 
   await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })
 
+// On Windows, imported files used to get backslash ids while entries had
+// forward slash ids, so a file that was both got scanned twice
+test('scan crawls a file once when it is both an entry and imported', async (ctx) => {
+  const root = path.join(import.meta.dirname, 'fixtures', 'scan-entry-import')
+  const scannedIds: string[] = []
+  const server = await createServer({
+    configFile: false,
+    logLevel: 'error',
+    root,
+    resolve: {
+      // a bare import that resolves outside node_modules, like a linked package
+      alias: { '@alias': root },
+    },
+    optimizeDeps: {
+      entries: ['*.js'],
+      rolldownOptions: {
+        plugins: [
+          {
+            name: 'record-scanned-ids',
+            transform(_code, id) {
+              if (id.includes('scan-entry-import')) {
+                scannedIds.push(id)
+              }
+            },
+          },
+        ],
+      },
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+  await result
+
+  expect(scannedIds.sort()).toStrictEqual(
+    ['aliased.js', 'entry.js', 'relative.js'].map((file) =>
+      normalizePath(path.join(root, file)),
+    ),
+  )
+})
+
 test('scan import.meta.glob package imports patterns', async (ctx) => {
   const server = await createServer({
     configFile: false,
