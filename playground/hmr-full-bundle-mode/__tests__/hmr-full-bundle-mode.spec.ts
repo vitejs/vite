@@ -11,6 +11,7 @@ import {
   promiseWithResolvers,
   readFile,
   serverLogs,
+  viteServer,
   viteTestUrl,
 } from '~utils'
 
@@ -168,6 +169,82 @@ if (isBuild) {
     )
     await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(false)
     await expect.poll(() => page.textContent('.hmr')).toContain('hello')
+  })
+
+  test('a page that gets the fallback page after an update error loads the fix once', async () => {
+    await expect.poll(() => page.textContent('.app')).toBe('hello')
+    const original = readFile('main.js')
+    onTestFinished(async () => {
+      editFile('main.js', () => original)
+      await expect.poll(() => page.textContent('.app')).toBe('hello')
+    })
+    const serverLogIndex = serverLogs.length
+    editFile('main.js', (code) =>
+      code.replace("text('.app', 'hello')", "text('.app', 'hello'); text("),
+    )
+    await expect
+      .poll(() => serverLogs.slice(serverLogIndex))
+      .toContainEqual(expect.stringContaining('Build error'))
+
+    let loads = 0
+    const onLoad = () => loads++
+    page.on('load', onLoad)
+    onTestFinished(() => {
+      page.off('load', onLoad)
+    })
+    editFile('main.js', (code) =>
+      code.replace(
+        "text('.app', 'hello'); text(",
+        "text('.app', 'hello-fixed')",
+      ),
+    )
+    // The page load still finds the update error: it gets the fallback page,
+    // and a full build starts. Only the fallback page reloads after it.
+    await page.reload()
+    await expect.poll(() => page.textContent('.app')).toBe('hello-fixed')
+    // give a second reload time to happen before counting
+    await setTimeout(500)
+    expect(loads).toBe(2)
+  })
+
+  test('a page reloaded during an update error, then the fix, reloads every page onto the fix', async () => {
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    const original = readFile('hmr.js')
+    const otherPage = await browser.newPage()
+    onTestFinished(async () => {
+      await otherPage.close()
+      editFile('hmr.js', () => original)
+      await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    })
+    await otherPage.goto(viteTestUrl)
+    await expect.poll(() => otherPage.textContent('.hmr')).toBe('hello')
+
+    editFile('hmr.js', (code) =>
+      code.replace("const foo = 'hello'", "const foo = 'hello"),
+    )
+    await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(true)
+    await expect
+      .poll(() => otherPage.isVisible('vite-error-overlay'))
+      .toBe(true)
+
+    // after an update error, a page load starts a full build, which fails too
+    await page.reload()
+    const bundledDev = viteServer.environments.client.bundledDev!
+    await expect
+      .poll(
+        async () =>
+          (await bundledDev['devEngine'].getBundleState()).lastErrorStage,
+      )
+      .not.toBe('Hmr')
+
+    // the fix is a full build, which sends no update
+    editFile('hmr.js', (code) =>
+      code.replace("const foo = 'hello", "const foo = 'hello-fixed'"),
+    )
+    for (const p of [page, otherPage]) {
+      await expect.poll(() => p.textContent('.hmr')).toBe('hello-fixed')
+      await expect.poll(() => p.isVisible('vite-error-overlay')).toBe(false)
+    }
   })
 
   // BUNDLED -> GENERATING_HMR_PATCH -> BUNDLED

@@ -350,14 +350,6 @@ export class BundledDev {
     }
   }
 
-  private ensureOutputAndFullReload(): void {
-    // build errors are reported through `onOutput`
-    this.devEngine.ensureLatestBuildOutput().then(
-      () => this.debouncedFullReload(),
-      () => {},
-    )
-  }
-
   /**
    * What a client compares with its own state (`BundledDevHMRClient.handleState`).
    * A client gets it when it registers, when a build fails, and after an output
@@ -409,7 +401,8 @@ export class BundledDev {
    * Gets the output ready for a page load. When the output is stale, this
    * waits for the rebuild, so the page loads the fresh output. Returns `true`
    * when the page must get the fallback page instead: after an HMR-stage
-   * failure, a full rebuild starts, and every client reloads when it is done.
+   * failure, a full rebuild starts, and every client reloads after the next
+   * build that succeeds.
    */
   async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
@@ -424,7 +417,9 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      this.ensureOutputAndFullReload()
+      // The pages run the output from before the error. When this build
+      // fails, they wait for the build that fixes it, which sends no update.
+      this.pendingReloads.requestAll()
       return true
     }
 
