@@ -4,7 +4,10 @@ import path from 'node:path'
 import type { ResolvedConfig } from './config'
 import type { Plugin } from './plugin'
 import type { PreviewServer } from './preview'
-import { getProcessStartTime } from './processStartTime'
+import {
+  getProcessStartTime,
+  parseProcessStartTimeComponents,
+} from './processStartTime'
 import type { ResolvedServerUrls, ViteDevServer } from './server'
 import { getHash } from './utils'
 
@@ -91,10 +94,17 @@ function removeFile(file: string): void {
   }
 }
 
-async function scanCommandLocks(
+// How long a process that started first waits for a newer competing process
+// to remove its lock file and exit. This keeps one of two commands started at
+// the same time running instead of both failing.
+const duplicateExitTimeout = 5000
+// How often the lock directory is rescanned during that wait.
+const duplicateScanInterval = 100
+
+async function findCommandLockDuplicate(
   lockDir: string,
   currentRecord: CommandLockRecord,
-): Promise<void> {
+): Promise<CommandLockRecord | undefined> {
   let files: string[]
   try {
     files = fs.readdirSync(lockDir)
@@ -134,12 +144,59 @@ async function scanCommandLocks(
     }
     if (record.pid === process.pid) continue
 
-    const primaryUrl = record.urls?.local[0] ?? record.urls?.network[0]
-    const location = primaryUrl ? ` at ${primaryUrl}` : ''
-    throw new Error(
-      `Found another Vite ${record.command} process for this project${location} (PID ${record.pid}).\n` +
-        'Pass --bypass-lock to bypass this check.',
-    )
+    return record
+  }
+}
+
+function createDuplicateFoundError(record: CommandLockRecord): Error {
+  const primaryUrl = record.urls?.local[0] ?? record.urls?.network[0]
+  const location = primaryUrl ? ` at ${primaryUrl}` : ''
+  return new Error(
+    `Found another Vite ${record.command} process for this project${location} (PID ${record.pid}).\n` +
+      'Pass --bypass-lock to bypass this check.',
+  )
+}
+
+// Both processes of a conflict use this to reach the same decision about
+// which of them should exit, so it may only depend on data that both
+// processes read consistently from their lock records. Returns true when we
+// can prove that our own process started before the other process. Missing
+// or unknown start times return false so the caller fails closed.
+function startedEarlier(
+  own: CommandLockRecord,
+  other: CommandLockRecord,
+): boolean {
+  if (!own.startTime || !other.startTime) return false
+  const ownComponents = parseProcessStartTimeComponents(own.startTime)
+  const otherComponents = parseProcessStartTimeComponents(other.startTime)
+  if (!ownComponents || !otherComponents) return false
+  const length = Math.min(ownComponents.length, otherComponents.length)
+  for (let index = 0; index < length; index++) {
+    if (ownComponents[index] !== otherComponents[index]) {
+      return ownComponents[index] < otherComponents[index]
+    }
+  }
+  // Both processes started within the same clock tick: fall back to the
+  // PID so exactly one of them keeps running.
+  return own.pid < other.pid
+}
+
+async function scanCommandLocks(
+  lockDir: string,
+  currentRecord: CommandLockRecord,
+): Promise<void> {
+  const deadline = Date.now() + duplicateExitTimeout
+  for (;;) {
+    const duplicate = await findCommandLockDuplicate(lockDir, currentRecord)
+    if (!duplicate) return
+    // Keep the process that started first running. The newer process exits
+    // immediately, so the older one usually only waits for one scan. When
+    // the newer process does not exit in time, fail closed as before, so
+    // without exception at most one of two commands can run.
+    if (!startedEarlier(currentRecord, duplicate) || Date.now() >= deadline) {
+      throw createDuplicateFoundError(duplicate)
+    }
+    await new Promise((resolve) => setTimeout(resolve, duplicateScanInterval))
   }
 }
 
@@ -268,9 +325,9 @@ function createCommandLockController(
     // before publishing allowed two processes started at the same time to
     // both pass the check before either had published a lock.
     if (checkDuplicates) {
-      checkDuplicates = false
       try {
         await scanCommandLocks(lockDir, record)
+        checkDuplicates = false
       } catch (e) {
         // don't leave our lock file behind when the check fails
         removeFile(lockPath)

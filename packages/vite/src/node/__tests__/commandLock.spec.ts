@@ -64,6 +64,33 @@ function writeExistingLock(
   return lockPath
 }
 
+function ownLockPathFor(config: ResolvedConfig, startTime: string): string {
+  const serialized = `${JSON.stringify(
+    {
+      command: 'build',
+      root: config.root,
+      configFile: null,
+      mode: config.mode,
+      pid: process.pid,
+      startTime,
+      urls: null,
+    },
+    null,
+    2,
+  )}\n`
+  return path.join(config.cacheDir, 'lock', `${getHash(serialized, 16)}.json`)
+}
+
+// Advances the fake clock beyond the five second timeout the command lock
+// gives a newer competing process to exit (see duplicateExitTimeout), while
+// the setImmediate yields let the real I/O of the lock write run.
+async function advanceDuplicateExitTimeout() {
+  for (let step = 0; step < 60; step++) {
+    await vi.advanceTimersByTimeAsync(200)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
 describe('command lock', () => {
   test('writes a content-addressed record and releases it', async ({
     config,
@@ -199,23 +226,9 @@ describe('command lock', () => {
 
   test('scans for duplicates only after publishing the own lock file', async ({
     config,
-    lockDir,
   }) => {
     writeExistingLock(config, 'recorded-start')
-    const serialized = `${JSON.stringify(
-      {
-        command: 'build',
-        root: config.root,
-        configFile: null,
-        mode: config.mode,
-        pid: process.pid,
-        startTime: 'current-start',
-        urls: null,
-      },
-      null,
-      2,
-    )}\n`
-    const ownLockPath = path.join(lockDir, `${getHash(serialized, 16)}.json`)
+    const ownLockPath = ownLockPathFor(config, 'current-start')
 
     let ownLockWasPublished = false
     vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
@@ -234,6 +247,94 @@ describe('command lock', () => {
     )
     expect(ownLockWasPublished).toBe(true)
     // the failed attempt must not leave its own lock file behind
+    expect(fs.existsSync(ownLockPath)).toBe(false)
+  })
+
+  test('keeps running when a competing process that started later exits', async ({
+    config,
+    lockDir,
+  }) => {
+    writeExistingLock(config, 'linux:100:60')
+    let scans = 0
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => {
+        if (pid === process.pid) return 'linux:100:50'
+        // after the first scan the later process notices our lock, removes
+        // its own lock file and exits
+        if (++scans === 2) {
+          fs.rmSync(path.join(lockDir, 'existing.json'), { force: true })
+        }
+        return 'linux:100:60'
+      },
+    )
+
+    const lock = await createCommandLock(config, 'build', null)
+    onTestFinished(() => lock.release())
+
+    // one scan found the live duplicate and one confirmed its removal
+    expect(scans).toBe(2)
+    // the own lock stays published, the competing lock is gone
+    const files = fs.readdirSync(lockDir)
+    expect(files).toHaveLength(1)
+    expect(fs.existsSync(path.join(lockDir, 'existing.json'))).toBe(false)
+  })
+
+  test('still fails when the competing process that started later does not exit in time', async ({
+    config,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    onTestFinished(() => vi.useRealTimers())
+
+    writeExistingLock(config, 'linux:100:60')
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async (pid) => (pid === process.pid ? 'linux:100:50' : 'linux:100:60'),
+    )
+    const ownLockPath = ownLockPathFor(config, 'linux:100:50')
+
+    const result = createCommandLock(config, 'build', null)
+    // attach the assertion before advancing the clock so the rejection is
+    // never unhandled while the fake timers run
+    const rejection = result.then(
+      () => {
+        throw new Error('Expected the command lock to reject')
+      },
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        expect(message).toContain('Found another Vite build process')
+      },
+    )
+    await advanceDuplicateExitTimeout()
+    await rejection
+    // the failed attempt must not leave its own lock file behind
+    expect(fs.existsSync(ownLockPath)).toBe(false)
+  })
+
+  test('resolves equal start times by PID and fails closed', async ({
+    config,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    onTestFinished(() => vi.useRealTimers())
+
+    // both processes started within the same clock tick; whichever process
+    // has the lower PID keeps running, so this one must always fail
+    writeExistingLock(config, 'linux:100:50')
+    vi.mocked(processStartTime.getProcessStartTime).mockImplementation(
+      async () => 'linux:100:50',
+    )
+    const ownLockPath = ownLockPathFor(config, 'linux:100:50')
+
+    const result = createCommandLock(config, 'build', null)
+    const rejection = result.then(
+      () => {
+        throw new Error('Expected the command lock to reject')
+      },
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        expect(message).toContain('Found another Vite build process')
+      },
+    )
+    await advanceDuplicateExitTimeout()
+    await rejection
     expect(fs.existsSync(ownLockPath)).toBe(false)
   })
 })

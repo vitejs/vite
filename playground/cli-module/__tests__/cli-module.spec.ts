@@ -310,7 +310,9 @@ test.runIf(isServe && !isWindows)(
       )
       .toBe(true)
 
-    // the command lock must not let both processes start
-    expect(countReady()).toBeLessThanOrEqual(1)
+    // the command lock must keep exactly one of the two processes running:
+    // the newer process exits and the process that started first waits for
+    // that, so two commands started together never both fail or both run
+    expect(countReady()).toBe(1)
   },
 )
