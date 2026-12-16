@@ -1,5 +1,9 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
 import { describe, expect, vi } from 'vitest'
+import type { ModuleRunner } from '../../../../module-runner'
+import { BundledDevHMRContext } from '../../../../shared/bundledDevHmr'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
 import {
@@ -155,7 +159,7 @@ describe('the shared client on real updates', () => {
       expect(bundled.reloadNeeded()).toStrictEqual([])
     })
 
-    it('gets the last push when it registers after it', async ({
+    it('catches up with a push that went out before it registered', async ({
       runner,
       bundled,
     }) => {
@@ -178,6 +182,31 @@ describe('the shared client on real updates', () => {
       expect(bundled.runtime(late).knownGen).toBe(push.gen)
       expect(bundled.runtime(late).appliedGen).toBe(push.gen)
       expect(bundled.reloadNeeded()).toStrictEqual([])
+    })
+
+    it('gets a build error, also when it registers after the error', async ({
+      runner,
+      bundled,
+      root,
+    }) => {
+      await runner.import('/main.js')
+      const errorsOf = (of: ModuleRunner) => {
+        const messages: string[] = []
+        new BundledDevHMRContext(of._bundledDevHmrClient!, '/test').on(
+          'vite:error',
+          (payload) => messages.push(payload.err.message),
+        )
+        return messages
+      }
+      const errors = errorsOf(runner)
+
+      fs.writeFileSync(path.join(root, 'dep.js'), `export const value = 'dep\n`)
+      await vi.waitFor(() => expect(errors).toHaveLength(1))
+      await runner.close()
+
+      const late = bundled.openRunner()
+      const lateErrors = errorsOf(late)
+      await vi.waitFor(() => expect(lateErrors).toStrictEqual(errors))
     })
   })
 

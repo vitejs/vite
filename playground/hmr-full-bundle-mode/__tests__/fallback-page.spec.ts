@@ -165,6 +165,10 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
         .poll(() => latePage.getAttribute('html', 'data-test-build'))
         .toBe(expectedBuild)
       expect(latePageRequests).toBe(2)
+      // the build that fixed the error sent no update to the first page
+      await expect
+        .poll(() => firstPage.isVisible('vite-error-overlay'))
+        .toBe(false)
       expect(await firstPage.getAttribute('body', 'data-keep-alive')).toBe(
         'yes',
       )

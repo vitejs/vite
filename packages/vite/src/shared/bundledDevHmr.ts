@@ -3,6 +3,7 @@ import type {
   EnsureRunnableResult,
 } from 'rolldown/experimental/runtime-types'
 import type {
+  BundledDevStatePayload,
   BundledDevUpdatePayload,
   Update,
   UpdatePayload,
@@ -332,6 +333,26 @@ export class BundledDevHMRClient extends HMRClient {
       .catch((err) => {
         this.warnFailedUpdate(err, payload.changedIds)
       })
+  }
+
+  /**
+   * The server sends its state when this client registers, when a build
+   * fails, and after an output that reloads no page. A client behind its
+   * generation missed a push, and pulls the catch-up, as after a gap.
+   */
+  handleState({ gen, outputGen }: BundledDevStatePayload): void {
+    this.receivedGen = Math.max(this.receivedGen, gen)
+    // in order with the pushes that came before the state
+    this.applyQueue = this.applyQueue.then(() => {
+      // without `g`, the server uses the generation of the stored output
+      const known =
+        this.runtime.knownGen >= 0 ? this.runtime.knownGen : (outputGen ?? gen)
+      // as a push does: `knownGen` stays, so the next pull brings the catch-up
+      if (gen > known && gen > this.runtime.pushedGen) {
+        this.runtime.pushedGen = gen
+      }
+    })
+    void this.catchUpMissedUpdates()
   }
 
   /**

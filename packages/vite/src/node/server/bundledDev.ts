@@ -12,7 +12,7 @@ import {
   type DevOutputInfo,
   dev,
 } from 'rolldown/experimental'
-import type { BundledDevUpdatePayload } from '#types/hmrPayload'
+import type { BundledDevStatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
@@ -108,8 +108,8 @@ export class BundledDev {
   private fallbackClients = new Set<NormalizedHotChannelClient>()
 
   private pendingReloads = new PendingReloads()
-  /** the latest push, without the `seq` of a connection */
-  private lastPush: Omit<BundledDevUpdatePayload, 'seq'> | undefined
+  /** the generation of the latest push */
+  private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
     const clientIds = this.pendingReloads.takeClients()
     if (clientIds.length === 0) return
@@ -121,6 +121,7 @@ export class BundledDev {
     })
   })
 
+  /** the error of the last build or HMR update, while it is not fixed */
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
@@ -183,30 +184,12 @@ export class BundledDev {
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       this.clients.setupIfNeeded(client, payload.clientId)
-      // A page that runs its output before it registers misses the pushes in
-      // between, and finds out only at the next push.
-      if (
-        this.lastPush &&
-        !payload.fallback &&
-        (this.outputGeneration === undefined ||
-          this.lastPush.gen > this.outputGeneration)
-      ) {
-        client.send({ ...this.lastPush, seq: this.clients.nextSeq(client) })
-      }
+      // A client can run its output before it registers, and every push and
+      // error in between went only to the clients registered then.
+      client.send(this.state())
       if (payload.fallback) {
         this.fallbackClients.add(client)
         void this.reloadFallbackClients()
-      }
-    })
-    this.environment.hot.on('vite:client:connect', (_payload, client) => {
-      // Replay the cached build error to freshly connected clients.
-      if (this.lastBuildError) {
-        debug?.('REPLAY: replaying last build error to newly connected client')
-
-        client.send({
-          type: 'error',
-          err: prepareError(this.lastBuildError),
-        })
       }
     })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
@@ -282,13 +265,8 @@ export class BundledDev {
           error: result,
         },
       )
-      // TODO: send to the specific client
-      for (const client of this.clients.getAll()) {
-        client.send({
-          type: 'error',
-          err: prepareError(result),
-        })
-      }
+      this.lastBuildError = result
+      this.environment.hot.send(this.state())
       return
     }
     const { update, changedFiles } = result
@@ -321,10 +299,7 @@ export class BundledDev {
         },
       )
       this.lastBuildError = result
-      this.environment.hot.send({
-        type: 'error',
-        err: prepareError(result),
-      })
+      this.environment.hot.send(this.state())
       return
     }
     this.lastBuildError = null
@@ -335,6 +310,10 @@ export class BundledDev {
 
     if (reloadAll) {
       this.debouncedFullReload()
+    } else {
+      // A build that fixes an error can send no update to a client, and a
+      // client can be behind this output
+      this.environment.hot.send(this.state())
     }
     if (this.pendingReloads.hasClients) {
       this.debouncedReloadNeededFlush()
@@ -377,6 +356,21 @@ export class BundledDev {
       () => this.debouncedFullReload(),
       () => {},
     )
+  }
+
+  /**
+   * What a client compares with its own state (`BundledDevHMRClient.handleState`).
+   * A client gets it when it registers, when a build fails, and after an output
+   * that reloads no page. It carries the build errors, so a client can tell
+   * them from other errors.
+   */
+  private state(): BundledDevStatePayload {
+    return {
+      type: 'bundled-dev-state',
+      gen: Math.max(this.lastPushGen, this.outputGeneration ?? -1),
+      outputGen: this.outputGeneration,
+      err: this.lastBuildError ? prepareError(this.lastBuildError) : undefined,
+    }
   }
 
   /**
@@ -646,14 +640,16 @@ export class BundledDev {
     if (update.type !== 'Changed') return
 
     debug?.(`handle hmr update for ${shortFile}`, update)
-    this.lastPush = {
-      type: 'bundled-dev-update',
-      changedIds: update.changedIds,
-      staleIds: update.staleIds,
-      gen: update.gen,
-    }
+    this.lastBuildError = null
+    this.lastPushGen = update.gen
     for (const client of this.clients.getAll()) {
-      client.send({ ...this.lastPush, seq: this.clients.nextSeq(client) })
+      client.send({
+        type: 'bundled-dev-update',
+        changedIds: update.changedIds,
+        staleIds: update.staleIds,
+        gen: update.gen,
+        seq: this.clients.nextSeq(client),
+      })
     }
     const { formatted, truncated } = formatAndTruncateFileList(
       update.changedIds,
