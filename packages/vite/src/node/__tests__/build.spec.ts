@@ -386,6 +386,13 @@ describe('build', () => {
     expect(Object.values(imports).every((file) => outputFiles.has(file))).toBe(
       true,
     )
+    for (const output of result[1].output) {
+      if (output.type === 'chunk') {
+        expect(output.code).not.toMatch(
+          /import\s*["'][^"']*shared-style-.*\.js/,
+        )
+      }
+    }
   })
 
   for (const modulePreload of [true, false]) {
@@ -1977,6 +1984,9 @@ test('chunkImportMap handles unhashed output', async () => {
         output.type === 'asset' && output.fileName === 'importmap.json',
     ),
   ).toBe(false)
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(result.output[0].code).toContain(css.fileName)
 })
 
 test('chunkImportMap handles pure CSS with unhashed output', async () => {
@@ -2025,6 +2035,9 @@ test('chunkImportMap handles pure CSS with unhashed output', async () => {
   assert(entry)
   expect(entry.code).not.toContain('import(')
   expect(entry.code).toContain('Promise.resolve')
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(entry.code).toContain(css.fileName)
 })
 
 test('chunkImportMap removes pure CSS dynamic chunks for SSR', async () => {
