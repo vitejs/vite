@@ -963,7 +963,14 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const toOutputPublicAssetFilePath = (filename: string) =>
           toOutputFilePath(filename, 'public')
 
-        const isAsync = isAsyncScriptMap.get(config)!.get(normalizedId)!
+        // In bundled dev, the entry chunk relies on the dev client runtime
+        // (`__rolldown_runtime__`) which is installed by the bundled dev
+        // client script prepended to <head>. An async entry script could
+        // execute before that client, so force defer to keep the order.
+        const isAsync =
+          config.command === 'serve' && this.environment.config.isBundled
+            ? false
+            : isAsyncScriptMap.get(config)!.get(normalizedId)!
 
         let result = html
 
