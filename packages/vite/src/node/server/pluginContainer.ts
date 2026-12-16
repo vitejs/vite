@@ -878,9 +878,12 @@ class PluginContext
     this._updateModuleInfo(options.id, options)
 
     const loadResult = await this._container.load(options.id)
-    const code = typeof loadResult === 'string' ? loadResult : loadResult?.code
-    if (code != null) {
-      await this._container.transform(code, options.id)
+    const source =
+      typeof loadResult === 'string' ? { code: loadResult } : loadResult
+    if (source?.code != null) {
+      await this._container.transform(source.code, options.id, {
+        moduleType: source.moduleType,
+      })
     }
 
     const moduleInfo = this.getModuleInfo(options.id)
