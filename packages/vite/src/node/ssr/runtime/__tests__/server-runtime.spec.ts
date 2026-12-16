@@ -284,20 +284,21 @@ for (const { fullBundle, title } of [
     `)
     })
 
-    it.for([
+    for (const entry of [
       '/fixtures/cyclic2/test10/index.js',
       '/fixtures/cyclic2/test11/index.js',
-    ] as const)(
-      `cyclic export * from a module still evaluating %s`,
-      async (entry, { runner }) => {
+    ]) {
+      it(`cyclic export * from a module still evaluating ${entry}`, async ({
+        runner,
+      }) => {
         const mod = await runner.import(entry)
         expect(mod.result).toStrictEqual({
           fromA: 42,
           fromB: 42,
           bKeys: ['value'],
         })
-      },
-    )
+      })
+    }
 
     // an unrelated import that has not settled must not delay anything
     async function startPendingImport(
@@ -321,9 +322,13 @@ for (const { fullBundle, title } of [
       await isStarted
     }
 
-    it.for([false, true])(
-      `cyclic export * namespaces are sealed once evaluated (pending import: %s)`,
-      async (withPending, { runner, fullBundle, skip, onTestFinished }) => {
+    for (const withPending of [false, true]) {
+      it(`cyclic export * namespaces are sealed once evaluated (pending import: ${withPending})`, async ({
+        runner,
+        fullBundle,
+        skip,
+        onTestFinished,
+      }) => {
         skip(!!fullBundle.length, "rolldown's module is not sealed")
         if (withPending) await startPendingImport(runner, onTestFinished)
 
@@ -338,12 +343,16 @@ for (const { fullBundle, title } of [
         expect(Object.isSealed(a)).toBe(true)
         expect(Object.isSealed(b)).toBe(true)
         expect(Object.isSealed(downstream)).toBe(true)
-      },
-    )
+      })
+    }
 
-    it.for([false, true])(
-      `cyclic export * does not retain re-evaluated namespaces (pending import: %s)`,
-      async (withPending, { runner, fullBundle, skip, onTestFinished }) => {
+    for (const withPending of [false, true]) {
+      it(`cyclic export * does not retain re-evaluated namespaces (pending import: ${withPending})`, async ({
+        runner,
+        fullBundle,
+        skip,
+        onTestFinished,
+      }) => {
         skip(!!fullBundle.length)
         if (withPending) await startPendingImport(runner, onTestFinished)
         setFlagsFromString('--expose-gc')
@@ -365,8 +374,8 @@ for (const { fullBundle, title } of [
         await setTimeout(0)
         gc()
         expect(first.deref()).toBeUndefined()
-      },
-    )
+      })
+    }
 
     it(`execution order with mixed import and re-export`, async ({
       runner,
