@@ -533,6 +533,25 @@ foo()
     expect(line).toMatch(/(?:xyz|\.\.\.)$/)
   })
 
+  test('keeps the selection visible when it fits on a clipped line', () => {
+    for (const [before, length, after] of [
+      [0, 117, 20],
+      [70, 114, 70],
+      [20, 117, 0],
+    ]) {
+      const selection = 'b'.repeat(length)
+      const src = 'a'.repeat(before) + selection + 'c'.repeat(after)
+      const [line, marker] = generateCodeFrame(
+        src,
+        before,
+        before + length,
+      ).split('\n')
+      expect(line).toContain(selection)
+      expect(marker.indexOf('^')).toBe(line.indexOf(selection))
+      expect(marker.slice(marker.indexOf('^'))).toBe('^'.repeat(length))
+    }
+  })
+
   test('long line (start)', () => {
     const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
     const src = `${longLine}\nshort line\n${longLine}`

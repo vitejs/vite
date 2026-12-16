@@ -580,6 +580,14 @@ export function generateCodeFrame(
             } else {
               const center = pad + Math.floor(underlineLength / 2)
               startIdx = Math.max(0, center - Math.floor(MAX_DISPLAY_LEN / 2))
+              if (startIdx > 0) {
+                // Shift only as far as needed to fit the selection between both ellipses.
+                const width = MAX_DISPLAY_LEN - 2 * ELLIPSIS.length
+                startIdx = Math.max(
+                  startIdx,
+                  pad - Math.max(0, width - underlineLength),
+                )
+              }
             }
             underlinePad =
               Math.max(0, pad - startIdx) + (startIdx > 0 ? ELLIPSIS.length : 0)

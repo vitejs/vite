@@ -110,7 +110,7 @@ exports[`generateCodeFrames > long line (start) 1`] = `
 exports[`generateCodeFrames > long line (whole) 1`] = `
 "
 1  |  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...
-   |  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 2  |  short line
 3  |  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...
 "
@@ -119,7 +119,7 @@ exports[`generateCodeFrames > long line (whole) 1`] = `
 exports[`generateCodeFrames > range 1`] = `
 "
 1  |  import foo from './foo'
-2  |
+2  |  
 3  |  foo()
    |  ^
 4  |  // 1
@@ -130,7 +130,7 @@ exports[`generateCodeFrames > range 1`] = `
 exports[`generateCodeFrames > range 2`] = `
 "
 1  |  import foo from './foo'
-2  |
+2  |  
 3  |  foo()
    |  ^^^^^
 4  |  // 1
@@ -223,7 +223,7 @@ exports[`generateCodeFrames > works with CRLF 1`] = `
 exports[`generateCodeFrames > works with CRLF given a range 1`] = `
 "
 1  |  import foo from './foo'
-2  |
+2  |  
 3  |  foo()
    |  ^^^^^
 4  |  // 1
