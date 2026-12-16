@@ -247,6 +247,36 @@ if (isBuild) {
     }
   })
 
+  test('the fix of an error in a module that a page never ran clears its overlay', async () => {
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+    const original = readFile('dynamic.js')
+    // accepted in place, so no reload rebuilds the output
+    editFile('dynamic.js', (code) => `${code}\nimport.meta.hot.accept()\n`)
+    // only this page runs `dynamic.js`
+    const otherPage = await browser.newPage()
+    onTestFinished(async () => {
+      await otherPage.close()
+      editFile('dynamic.js', () => original)
+    })
+    await otherPage.goto(viteTestUrl)
+    await otherPage.click('#load-dynamic')
+    await expect.poll(() => otherPage.textContent('.dynamic')).toBe('loaded')
+    // a page reloads on its first update after an error, so it gets one now
+    editFile('dynamic.js', (code) => code.replace("'loaded'", "'loaded-2'"))
+    await expect.poll(() => otherPage.textContent('.dynamic')).toBe('loaded-2')
+
+    editFile('dynamic.js', (code) => code.replace("'loaded-2')", "'loaded-2'"))
+    await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(true)
+    editFile('dynamic.js', (code) =>
+      code.replace("'loaded-2'", "'loaded-fixed')"),
+    )
+    await expect
+      .poll(() => otherPage.textContent('.dynamic'))
+      .toBe('loaded-fixed')
+    await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(false)
+    await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+  })
+
   // BUNDLED -> GENERATING_HMR_PATCH -> BUNDLED
   test('generate hmr patch', async () => {
     await expect.poll(() => page.textContent('.hmr')).toBe('hello')

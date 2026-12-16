@@ -286,6 +286,29 @@ describe('BundledDevHMRClient', () => {
     expect(t.reloadReasons()).toStrictEqual([])
   })
 
+  test('an update of modules that never ran clears a build error', async () => {
+    const t = setup()
+    // only the browser client calls `recordError`
+    t.client.recordError()
+    // the update that fixes the error changes only a module this page never ran
+    await t.push({ changedIds: ['lazy'], staleIds: ['lazy'], gen: 1 })
+    expect(t.requests).toHaveLength(0)
+    expect(t.beforeApplyCalls()).toBe(1)
+    expect(t.runtime.appliedGen).toBe(1)
+
+    // an update older than the error does not clear it
+    t.client.handlePush({
+      type: 'bundled-dev-update',
+      changedIds: ['lazy'],
+      staleIds: ['lazy'],
+      gen: 2,
+      seq: 2,
+    })
+    t.client.recordError()
+    await t.settle()
+    expect(t.beforeApplyCalls()).toBe(1)
+  })
+
   describe('the server state', () => {
     test('pulls the updates it missed when the server is at a newer generation', async () => {
       const t = setup()

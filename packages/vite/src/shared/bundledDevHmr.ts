@@ -460,6 +460,13 @@ export class BundledDevHMRClient extends HMRClient {
       if (!update) return
       // none of the changed modules has run in this page
       if (!update.updateSet.length) {
+        // the update can still fix a build error that this page shows
+        if (
+          update.gen > this.errorGen &&
+          this.options.beforeApply() === 'reload'
+        ) {
+          return
+        }
         this.markApplied(update)
         return
       }
