@@ -72,6 +72,11 @@ export class ModuleRunner {
    * output.
    */
   private rolldownDevRuntimeNeedsReset = false
+  // Set while a full reload replaces the runtime: from the start, while the
+  // queued updates still run on the old runtime, until the server serves the
+  // new one. `import()` waits for it, so no module runs on a runtime that is
+  // being replaced, or from the output the server is about to rebuild.
+  private rolldownDevRuntimeReset?: Promise<void>
   /**
    * The runtime that asked for each payload. A full reload can replace the
    * runtime while a request runs, and the payload must still run against the
@@ -163,6 +168,9 @@ export class ModuleRunner {
       this.rolldownDevRuntimeNeedsReset = false
       await this._resetBundledDevRuntime()
     }
+    while (this.rolldownDevRuntimeReset) {
+      await this.rolldownDevRuntimeReset.catch(() => {})
+    }
     const fetchedModule = await this.cachedModule(url)
     const exportsObject = await this.cachedRequest(
       fetchedModule.url,
@@ -228,14 +236,27 @@ export class ModuleRunner {
 
   /** @internal */
   public async _resetBundledDevRuntime(): Promise<void> {
+    const reset = this.resetBundledDevRuntime()
+    this.rolldownDevRuntimeReset = reset
+    try {
+      await reset
+    } finally {
+      if (this.rolldownDevRuntimeReset === reset) {
+        this.rolldownDevRuntimeReset = undefined
+      }
+    }
+  }
+
+  private async resetBundledDevRuntime(): Promise<void> {
+    const runtime = this.createRolldownDevRuntime()
+    // the updates in the queue still run on the old runtime and modules
+    await this._bundledDevHmrClient?.resetForFullReload(runtime)
+    if (this.closed) return
+    // read after the queue: a reset that ran meanwhile replaced the runtime
+    const oldClientId = this.rolldownDevRuntime!.clientId
     this.evaluatedModules.clear()
     this.payloadModuleIds.clear()
     this.moduleHotContexts.clear()
-
-    const oldClientId = this.rolldownDevRuntime!.clientId
-    const runtime = this.createRolldownDevRuntime()
-    await this._bundledDevHmrClient?.resetForFullReload(runtime)
-    if (this.closed) return
     this.rolldownDevRuntime = runtime
     await this.transport.invoke('resetBundledDevClient', [
       oldClientId,

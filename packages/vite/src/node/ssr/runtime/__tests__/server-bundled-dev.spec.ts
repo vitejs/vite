@@ -578,6 +578,52 @@ describe('a full reload of a runner', () => {
     'dep.js': dep('dep 1'),
   })
 
+  it('an import while the queued updates run waits for the new runtime', async ({
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    const pull = bundled.holdPull(() => true, 'render-later')
+    await bundled.edit('dep.js', dep('dep 2'))
+    await pull.reached
+
+    // the reset waits for the update, which waits for its pull
+    const reset = runner._resetBundledDevRuntime()
+    const imported = runner.import('/main.js')
+    pull.release()
+    await reset
+    expect((await imported).value).toBe('dep 2')
+
+    await bundled.edit('dep.js', dep('dep 3'))
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('an import while the server replaces the runtime runs the rebuilt output', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    // the stored output stays from before this edit
+    await bundled.edit('dep.js', dep('dep 2'))
+    await bundled.settle()
+
+    const resetClient = holdResetClient(environment.bundledDev!)
+    const reset = runner._resetBundledDevRuntime()
+    await resetClient.reached
+    const imported = runner.import('/main.js')
+    resetClient.release()
+    await reset
+    expect((await imported).value).toBe('dep 2')
+
+    await bundled.edit('dep.js', dep('dep 3'))
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
   it('keeps counting the pushes of the connection', async ({
     runner,
     environment,
