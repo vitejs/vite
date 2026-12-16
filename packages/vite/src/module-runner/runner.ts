@@ -77,6 +77,8 @@ export class ModuleRunner {
   // new one. `import()` waits for it, so no module runs on a runtime that is
   // being replaced, or from the output the server is about to rebuild.
   private rolldownDevRuntimeReset?: Promise<void>
+  // the generation of the output that the runtime started from
+  private rolldownOutputGen?: number
   /**
    * The runtime that asked for each payload. A full reload can replace the
    * runtime while a request runs, and the payload must still run against the
@@ -168,10 +170,7 @@ export class ModuleRunner {
       this.rolldownDevRuntimeNeedsReset = false
       await this._resetBundledDevRuntime()
     }
-    while (this.rolldownDevRuntimeReset) {
-      await this.rolldownDevRuntimeReset.catch(() => {})
-    }
-    const fetchedModule = await this.cachedModule(url)
+    const fetchedModule = await this.fetchEntry(url)
     const exportsObject = await this.cachedRequest(
       fetchedModule.url,
       fetchedModule,
@@ -195,6 +194,45 @@ export class ModuleRunner {
       return loadedExports
     }
     return exportsObject
+  }
+
+  private async fetchEntry(url: string): Promise<EvaluatedModuleNode> {
+    for (let resets = 0; ; resets++) {
+      while (this.rolldownDevRuntimeReset) {
+        await this.rolldownDevRuntimeReset.catch(() => {})
+      }
+      const mod = await this.cachedModule(url)
+      if (resets > 0 || !this.isEntryFromAnotherOutput(mod)) return mod
+      // The runtime starts again from the current output. Two imports that
+      // need it share one reset.
+      await (
+        this.rolldownDevRuntimeReset ?? this._resetBundledDevRuntime()
+      ).catch(() => {})
+    }
+  }
+
+  // Whether `mod` is an entry that did not run yet and that cannot run next to
+  // the modules that already run. Its chunks link to the chunks of its own
+  // output. When that output is newer than the one the runtime started from,
+  // a chunk that changed has a new name, and its modules would run a second
+  // time. When an update replaced modules since the start, its chunks link to
+  // the old instances.
+  private isEntryFromAnotherOutput(mod: EvaluatedModuleNode): boolean {
+    const runtime = this.rolldownDevRuntime
+    const startGen = this.rolldownOutputGen
+    const gen =
+      mod.meta && 'rolldownGeneration' in mod.meta
+        ? mod.meta.rolldownGeneration
+        : undefined
+    if (
+      !runtime ||
+      mod.promise ||
+      startGen === undefined ||
+      gen === undefined
+    ) {
+      return false
+    }
+    return gen !== startGen || runtime.appliedGen !== startGen
   }
 
   /**
@@ -258,6 +296,7 @@ export class ModuleRunner {
     this.payloadModuleIds.clear()
     this.moduleHotContexts.clear()
     this.rolldownDevRuntime = runtime
+    this.rolldownOutputGen = undefined
     await this.transport.invoke('resetBundledDevClient', [
       oldClientId,
       runtime.clientId,
@@ -503,6 +542,7 @@ export class ModuleRunner {
       this.rolldownDevRuntime.setOutputGeneration(
         fetchedModule.rolldownGeneration,
       )
+      this.rolldownOutputGen = fetchedModule.rolldownGeneration
     }
 
     // Do not keep payloads in memory. Each payload has a unique id, so its

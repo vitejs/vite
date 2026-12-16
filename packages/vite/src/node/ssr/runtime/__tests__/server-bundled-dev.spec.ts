@@ -606,6 +606,27 @@ describe('a second entry', () => {
     'only-b.js': `export const onlyB = 'old'\n`,
   })
 
+  function watchWarnings() {
+    const warn = vi.spyOn(console, 'warn')
+    onTestFinished(() => warn.mockRestore())
+    return () => warn.mock.calls.map((args) => String(args[0]))
+  }
+
+  it('runs next to the first entry when nothing changed', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const resetClient = vi.spyOn(environment.bundledDev!, 'resetClient')
+    const runtime = bundled.runtime()
+    await runner.import('/a.js')
+    const b = await runner.import('/b.js')
+
+    expect(b.shared).toBe('old')
+    expect(bundled.runtime()).toBe(runtime)
+    expect(resetClient).not.toHaveBeenCalled()
+  })
+
   it('runs the code of an edit of a module that only it imports', async ({
     runner,
     bundled,
@@ -615,6 +636,33 @@ describe('a second entry', () => {
     await bundled.settle()
 
     expect((await runner.import('/b.js')).onlyB).toBe('new')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('runs a shared module that an update replaced only once', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const warnings = watchWarnings()
+    await runner.import('/a.js')
+    await bundled.edit('shared.js', `export const shared = 'new'\n`)
+    await bundled.settle()
+    expect((await runner.import('/a.js')).shared).toBe('new')
+
+    const resetClient = vi.spyOn(environment.bundledDev!, 'resetClient')
+    // two requests at once start the runtime again only once
+    const [b1, b2] = await Promise.all([
+      runner.import('/b.js'),
+      runner.import('/b.js'),
+    ])
+    expect(b1.shared).toBe('new')
+    expect(b2).toBe(b1)
+    expect((await runner.import('/a.js')).shared).toBe('new')
+    expect(resetClient).toHaveBeenCalledOnce()
+    expect(warnings().filter((w) => w.includes('second time'))).toStrictEqual(
+      [],
+    )
     expect(bundled.reloadNeeded()).toStrictEqual([])
   })
 })
