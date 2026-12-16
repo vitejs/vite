@@ -5,6 +5,8 @@ import {
   viteJsonPlugin as nativeJsonPlugin,
   oxcRuntimePlugin,
 } from 'rolldown/experimental'
+import type { Alias } from '#dep-types/alias'
+import { cleanUrl, withTrailingSlash } from '../../shared/utils'
 import { resolveBuildPlugins } from '../build'
 import type { PluginHookUtils, ResolvedConfig } from '../config'
 import { watchPackageDataPlugin } from '../packages'
@@ -61,6 +63,7 @@ export async function resolvePlugins(
     optimizedDepsPlugin(),
     !isWorker ? watchPackageDataPlugin(config.packageCache) : null,
     preAliasPlugin(config),
+    aliasQueryPlugin(config.resolve.alias, viteAliasCustomResolver),
     {
       ...aliasPlugin({
         // @ts-expect-error aliasPlugin receives rollup types
@@ -342,4 +345,59 @@ export const viteAliasCustomResolver: ResolverFunction = async function (
 ) {
   const resolved = await this.resolve(id, importer, options)
   return resolved || { id, meta: { 'vite:alias': { noResolved: true } } }
+}
+
+/**
+ * Matches exact string aliases before `?query` / `#hash` suffixes so a shorter
+ * parent prefix alias does not intercept `subpath?url` before `subpath`.
+ */
+export function aliasQueryPlugin(
+  entries: readonly Alias[],
+  customResolver?: ResolverFunction,
+): Plugin {
+  const hasStringEntry = entries.some(
+    (entry) =>
+      typeof entry.find === 'string' &&
+      !entry.find.includes('?') &&
+      !entry.find.includes('#'),
+  )
+  return {
+    name: 'vite:alias-query',
+    resolveId(id, importer, options) {
+      if (!hasStringEntry) return
+      const cleanId = cleanUrl(id)
+      if (cleanId === id) return
+      const suffix = id.slice(cleanId.length)
+      for (const entry of entries) {
+        if (entry.find instanceof RegExp) {
+          if (entry.find.test(id)) return
+          continue
+        }
+        if (entry.find.includes('?') || entry.find.includes('#')) {
+          if (id === entry.find || id.startsWith(withTrailingSlash(entry.find)))
+            return
+          continue
+        }
+        if (cleanId === entry.find) {
+          const updatedId = entry.replacement + suffix
+          const resolveOptions = { ...options, skipSelf: true }
+          const resolver = entry.customResolver ?? customResolver
+          if (resolver) {
+            return (resolver as Function).call(
+              this,
+              updatedId,
+              importer,
+              resolveOptions,
+            )
+          }
+          return this.resolve(updatedId, importer, resolveOptions).then(
+            (resolved) => resolved || { id: updatedId },
+          )
+        }
+        if (id.startsWith(withTrailingSlash(entry.find))) {
+          return
+        }
+      }
+    },
+  }
 }

@@ -1,3 +1,11 @@
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
@@ -389,5 +397,47 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(
       normalizePath(join(fixtureDir, 'regex-target/file.js')),
     )
+  })
+
+  test('exact subpath alias matches query import before shorter parent prefix in dev and build', async () => {
+    const tmpDir = realpathSync(
+      mkdtempSync(join(tmpdir(), 'vite-alias-query-')),
+    )
+    onTestFinished(() => rmSync(tmpDir, { recursive: true, force: true }))
+    mkdirSync(join(tmpDir, 'css'), { recursive: true })
+    writeFileSync(join(tmpDir, 'css/sub.css'), 'body{color:red}\n')
+    writeFileSync(join(tmpDir, 'css/all.css'), 'body{color:blue}\n')
+    writeFileSync(
+      join(tmpDir, 'index.html'),
+      '<script type="module" src="/entry.js"></script>\n',
+    )
+    writeFileSync(
+      join(tmpDir, 'entry.js'),
+      'import u from "pkg/css/sub?url"; console.log(u);\n',
+    )
+
+    const alias = {
+      'pkg/css/sub': join(tmpDir, 'css/sub.css'),
+      'pkg/css': join(tmpDir, 'css/all.css'),
+    }
+
+    const resolved = await resolveWithAlias(alias, 'pkg/css/sub?url')
+    expect(resolved?.id).toBe(
+      normalizePath(join(tmpDir, 'css/sub.css')) + '?url',
+    )
+
+    const output = await build({
+      root: tmpDir,
+      logLevel: 'silent',
+      resolve: { alias },
+      build: { write: false, assetsInlineLimit: 0 },
+    })
+    const outputs = Array.isArray(output) ? output : [output]
+    const assets = outputs.flatMap((item) =>
+      'output' in item
+        ? item.output.filter((chunk) => chunk.type === 'asset')
+        : [],
+    )
+    expect(assets.some((asset) => asset.fileName.includes('sub'))).toBe(true)
   })
 })

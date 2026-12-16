@@ -114,6 +114,13 @@ function matches(pattern: string | RegExp, importee: string) {
   if (importee === pattern) {
     return true
   }
+  if (
+    !pattern.includes('?') &&
+    !pattern.includes('#') &&
+    cleanUrl(importee) === pattern
+  ) {
+    return true
+  }
   return importee.startsWith(withTrailingSlash(pattern))
 }
 
