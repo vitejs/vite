@@ -118,7 +118,7 @@ import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
 import { getChunkOriginalFileName } from './manifest'
 import { IIFE_BEGIN_RE, UMD_BEGIN_RE } from './oxc'
-import { getBuiltImportRewrites } from './renderBuiltImports'
+import { getPreliminaryBuiltImportRewrites } from './renderBuiltImports'
 
 const decoder = new TextDecoder()
 // const debug = createDebugger('vite:css')
@@ -339,13 +339,20 @@ function getRenderedModule(
   }
 }
 
-export const removedPureCssFilesCache: WeakMap<
-  ResolvedConfig,
-  Map<string, RenderedChunk>
+// CSS-only chunks and emitted stylesheets for the current output, keyed by
+// preliminary chunk filename.
+export const cssChunkCache: WeakMap<
+  PartialEnvironment,
+  { pureCssChunks: Set<string>; chunkCssReferences: Map<string, string> }
 > = new WeakMap()
 
 // Used only if the config doesn't code-split CSS (builds a single CSS file)
 export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
+
+export function getCssImportMapKey(chunkFileName: string): string {
+  const extension = path.posix.extname(chunkFileName)
+  return `${chunkFileName.slice(0, extension ? -extension.length : undefined)}.css`
+}
 
 const postcssConfigCache = new WeakMap<
   ResolvedConfig,
@@ -388,8 +395,6 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
       // Ensure a new cache for every build (i.e. rebuilding in watch mode)
       moduleCache = new Map<string, Record<string, string>>()
       cssModulesCache.set(config, moduleCache)
-
-      removedPureCssFilesCache.set(config, new Map<string, RenderedChunk>())
 
       preprocessorWorkerController = createPreprocessorWorkerController(
         normalizeMaxWorkers(config.css.preprocessorMaxWorkers),
@@ -557,8 +562,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   // queue to emit css serially to guarantee the files are emitted in a deterministic order
   let codeSplitEmitQueue = createSerialPromiseQueue<string>()
   const urlEmitQueue = createSerialPromiseQueue<unknown>()
-  let pureCssChunks: Set<RenderedChunk>
-  let chunkCssReferences: Map<string, string>
 
   // when there are multiple rollup outputs and extracting CSS, only emit once,
   // since output formats have no effect on the generated CSS.
@@ -615,8 +618,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
     renderStart() {
       // Ensure new caches for every build (i.e. rebuilding in watch mode)
-      pureCssChunks = new Set<RenderedChunk>()
-      chunkCssReferences = new Map<string, string>()
+      cssChunkCache.set(this.environment, {
+        pureCssChunks: new Set(),
+        chunkCssReferences: new Map(),
+      })
       hasEmitted = false
       chunkCSSMap = new Map()
       codeSplitEmitQueue = createSerialPromiseQueue()
@@ -990,6 +995,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             }
 
             if (chunkStyles.length > 0) {
+              const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
+                this.environment,
+              )!
               if (
                 isPureCssChunk &&
                 (opts.format === 'es' || opts.format === 'cjs')
@@ -1003,7 +1011,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   )
                 }
                 // this is a shared CSS-only chunk that is empty.
-                pureCssChunks.add(chunk)
+                pureCssChunks.add(chunk.fileName)
               }
 
               if (this.environment.config.build.cssCodeSplit) {
@@ -1122,6 +1130,66 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             return null
           },
 
+          renderBundle: {
+            order: 'post',
+            filter: { code: 'require' },
+            handler(opts, bundle) {
+              // The build import analysis plugin removes ES imports.
+              if (
+                opts.format !== 'cjs' ||
+                this.environment.config.isOutputOptionsForLegacyChunks?.(opts)
+              ) {
+                return
+              }
+              const { pureCssChunks } = cssChunkCache.get(this.environment)!
+              if (!pureCssChunks.size) return
+
+              const rewritten = new Map<string, { code: string }>()
+              for (const { code, fileName, imports } of Object.values(bundle)) {
+                const cssImports = imports.filter((file) =>
+                  pureCssChunks.has(file),
+                )
+                if (!cssImports.length) continue
+
+                const rewrites = getPreliminaryBuiltImportRewrites(
+                  this,
+                  fileName,
+                )
+
+                const staticImportSpecifiers = new Map<string, string>()
+                for (const { type, target, rendered } of rewrites) {
+                  if (
+                    type === 'static-import' &&
+                    !staticImportSpecifiers.has(target)
+                  ) {
+                    staticImportSpecifiers.set(target, rendered)
+                  }
+                }
+
+                const importedPureCssChunkNames: string[] = []
+                const rewrittenSpecifiers: string[] = []
+                for (const file of cssImports) {
+                  const specifier = staticImportSpecifiers.get(file)
+                  if (specifier === undefined) {
+                    importedPureCssChunkNames.push(file)
+                  } else {
+                    rewrittenSpecifiers.push(specifier)
+                  }
+                }
+
+                const updatedCode = getEmptyChunkReplacer(
+                  importedPureCssChunkNames,
+                  opts.format,
+                  rewrittenSpecifiers,
+                )(code, fileName)
+                if (updatedCode !== code) {
+                  rewritten.set(fileName, { code: updatedCode })
+                }
+              }
+              return rewritten
+            },
+          },
+
           augmentChunkHash(chunk) {
             if (chunk.viteMetadata?.importedCss.size) {
               let hash = ''
@@ -1208,6 +1276,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         }
       }
 
+      const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
+        this.environment,
+      )!
+
       // With `cssCodeSplit: false`, CSS is emitted as a single stylesheet in the HTML,
       // so this per-chunk import map handling is irrelevant.
       const importMap = getImportMap(bundle, this.environment.config)
@@ -1239,18 +1311,13 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
           const stableChunkFileName =
             importMapReverseMapping[chunk.fileName] ?? chunk.fileName
-          const extension = path.posix.extname(stableChunkFileName)
-          const stableCssFileName = `${stableChunkFileName.slice(
-            0,
-            extension ? -extension.length : undefined,
-          )}.css`
-          importMap.content.imports[config.base + stableCssFileName] =
-            config.base + this.getFileName(referenceId)
+          importMap.content.imports[
+            config.base + getCssImportMapKey(stableChunkFileName)
+          ] = config.base + this.getFileName(referenceId)
         }
-        importMap.asset.source = JSON.stringify(importMap.content)
       }
 
-      // remove empty css chunks and their imports
+      // Remove empty CSS chunks and transfer their asset metadata to their importers.
       if (pureCssChunks.size) {
         // map each pure css chunk (rendered chunk) to it's corresponding bundle
         // chunk. we check that by `preliminaryFileName` as they have different
@@ -1266,32 +1333,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // but they are still in `pureCssChunks`.
         // So we need to filter the names and only use those who are defined
         const pureCssChunkNames = [...pureCssChunks]
-          .map(
-            (pureCssChunk) => preliminaryNameToChunkMap[pureCssChunk.fileName],
-          )
+          .map((fileName) => preliminaryNameToChunkMap[fileName])
           .filter(Boolean)
         const pureCssChunkNameSet = new Set(pureCssChunkNames)
-
-        let importMapReverseMapping: Record<string, string> | undefined
-        if (importMap) {
-          for (const [key, file] of Object.entries(importMap.mapping)) {
-            if (pureCssChunkNameSet.has(file)) {
-              delete importMap.content.imports[
-                this.environment.config.base + key
-              ]
-            }
-          }
-          importMap.asset.source = JSON.stringify(importMap.content)
-          importMapReverseMapping = Object.fromEntries(
-            Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
-          )
-        }
         for (const file in bundle) {
           const chunk = bundle[file]
           if (chunk.type === 'chunk') {
-            const importedPureCssChunkNames: string[] = []
-            const rewrittenSpecifiers: string[] = []
-            const rewrites = getBuiltImportRewrites(this, chunk.fileName)
             // remove pure css chunk from other chunk's imports,
             // and also register the emitted CSS files under the importer
             // chunks instead.
@@ -1306,35 +1353,13 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 importedAssets.forEach((file) =>
                   chunk.viteMetadata!.importedAssets.add(file),
                 )
-                const specifier = rewrites.find(
-                  (rewrite) =>
-                    rewrite.type === 'static-import' && rewrite.target === file,
-                )?.rendered
-                if (specifier === undefined) {
-                  importedPureCssChunkNames.push(
-                    importMapReverseMapping?.[file] ?? file,
-                  )
-                } else {
-                  rewrittenSpecifiers.push(specifier)
-                }
                 return false
               }
               return true
             })
-            if (
-              importedPureCssChunkNames.length ||
-              rewrittenSpecifiers.length
-            ) {
-              chunk.code = getEmptyChunkReplacer(
-                importedPureCssChunkNames,
-                opts.format,
-                rewrittenSpecifiers,
-              )(chunk.code, chunk.fileName)
-            }
           }
         }
 
-        const removedPureCssFiles = removedPureCssFilesCache.get(config)!
         pureCssChunkNames.forEach((fileName) => {
           const emptyJsPlaceholder = bundle[fileName] as OutputChunk
           if (emptyJsPlaceholder.isEntry) {
@@ -1354,14 +1379,28 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             }
           }
 
-          removedPureCssFiles.set(fileName, emptyJsPlaceholder)
-          // The emitted import can still use the stable name after its map entry is removed.
-          const stableName = importMapReverseMapping?.[fileName]
-          if (stableName)
-            removedPureCssFiles.set(stableName, emptyJsPlaceholder)
           delete bundle[fileName]
           delete bundle[`${fileName}.map`]
         })
+
+        if (importMap) {
+          for (const [specifier, fileName] of Object.entries(
+            importMap.content.imports,
+          )) {
+            if (
+              specifier.startsWith(config.base) &&
+              pureCssChunkNameSet.has(
+                cleanUrl(fileName.slice(config.base.length)),
+              )
+            ) {
+              delete importMap.content.imports[specifier]
+            }
+          }
+        }
+      }
+
+      if (importMap) {
+        importMap.asset.source = JSON.stringify(importMap.content)
       }
 
       const cssAssets = Object.values(bundle).filter(
@@ -1480,7 +1519,7 @@ function isCssScopeToRendered(
 
 /**
  * Create a replacer function that takes code and replaces given pure CSS chunk imports
- * @param pureCssChunkNames The names of the chunks that only contain pure CSS and should be replaced. These are import map keys when chunk import maps are used
+ * @param pureCssChunkNames The names of the chunks that only contain pure CSS and should be replaced.
  * @param outputFormat The module output format to decide whether to replace `import` or `require`
  * @returns A function that takes the code and the file name of the importing chunk
  */

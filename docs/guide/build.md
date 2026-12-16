@@ -391,3 +391,6 @@ experimental: {
 ```
 
 Note that the `filename` passed is a decoded URL, and if the function returns a URL string, it should also be decoded. Vite will handle the encoding automatically when rendering the URLs. If an object with `runtime` is returned, encoding should be handled yourself where needed as the runtime code will be rendered as is.
+
+For JavaScript preload dependencies, `filename` and `hostId` may contain hash placeholders from Rolldown such as `!~{001}~`. Preserve these placeholders when returning a URL or runtime expression that uses those paths.
+Vite accepts both literal placeholders and placeholders with percent-encoded braces, such as `!~%7B001%7D~` or `!~%7b001%7d~`, and resolves both forms to the final hashes.
