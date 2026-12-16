@@ -714,13 +714,16 @@ class Clients {
     this.idToClient.set(clientId, client)
   }
 
-  /** The new runtime behind `client` counts updates from the start again. */
+  /**
+   * A runner replaced the runtime behind `client`. The update count stays:
+   * it counts the pushes on the connection, and a push sent before the
+   * runner's reset can reach the new runtime.
+   */
   replace(client: NormalizedHotChannelClient, clientId: string): void {
     const previousClientId = this.clientToId.get(client)
     if (previousClientId) this.idToClient.delete(previousClientId)
     this.clientToId.set(client, clientId)
     this.idToClient.set(clientId, client)
-    this.lastSeq.delete(client)
   }
 
   nextSeq(client: NormalizedHotChannelClient): number {

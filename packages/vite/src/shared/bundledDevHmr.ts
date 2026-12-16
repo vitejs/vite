@@ -85,7 +85,6 @@ export class BundledDevHMRClient extends HMRClient {
   resetForFullReload(runtime: DevRuntime): Promise<void> {
     this.applyQueue = this.applyQueue.then(() => {
       this.runtime = runtime
-      this.lastSeq = 0
       this.reloadPending = false
       this.errorGen = -1
       this.currentFirstInvalidatedBy = undefined

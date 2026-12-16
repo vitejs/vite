@@ -569,6 +569,43 @@ describe('hot contexts of a replaced runtime', () => {
   })
 })
 
+describe('a full reload of a runner', () => {
+  // main.js accepts itself, so an update of dep.js runs it again and
+  // `runner.import('/main.js')` gives the current value
+  const dep = (value: string) => `export const value = '${value}'\n`
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\nimport.meta.hot.accept()\n`,
+    'dep.js': dep('dep 1'),
+  })
+
+  it('keeps counting the pushes of the connection', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const bundledDev = environment.bundledDev!
+    await runner.import('/main.js')
+    // the connection already got a push
+    await bundled.edit('dep.js', dep('dep 2'))
+    await bundled.settle()
+
+    const resetClient = holdResetClient(bundledDev)
+    const pushes = countPushes(bundledDev)
+    environment.hot.send({ type: 'full-reload', path: '*' })
+    await resetClient.reached
+    // the runner reset its runtime, and the server has not replaced it yet
+    const sent = pushes()
+    const push = bundled.edit('dep.js', dep('dep 3'))
+    await vi.waitFor(() => expect(pushes()).toBeGreaterThan(sent))
+    resetClient.release()
+    await push
+    await bundled.settle()
+
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+})
+
 describe('closing a runner', () => {
   it.override('runnerOptions', {})
   it.override('files', {
@@ -773,3 +810,27 @@ describe('the generation of a pull', () => {
     })
   })
 })
+
+/** Holds the server's `resetClient` until `release()` */
+function holdResetClient(bundledDev: BundledDev) {
+  const reached = promiseWithResolvers<void>()
+  const released = promiseWithResolvers<void>()
+  const resetClient = bundledDev.resetClient.bind(bundledDev)
+  vi.spyOn(bundledDev, 'resetClient').mockImplementationOnce(
+    async (...args) => {
+      reached.resolve()
+      await released.promise
+      return resetClient(...args)
+    },
+  )
+  return { reached: reached.promise, release: () => released.resolve() }
+}
+
+/** Counts the HMR updates the server sends to its clients */
+function countPushes(bundledDev: BundledDev) {
+  const target = bundledDev as unknown as {
+    handleHmrUpdate: (...args: unknown[]) => void
+  }
+  const spy = vi.spyOn(target, 'handleHmrUpdate')
+  return () => spy.mock.calls.length
+}
