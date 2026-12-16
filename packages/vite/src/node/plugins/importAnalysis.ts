@@ -106,6 +106,66 @@ export function isExplicitImportRequired(url: string): boolean {
   return !isJSRequest(url) && !isCSSRequest(url)
 }
 
+function getStaticPropertyName({
+  computed,
+  key,
+  kind,
+}: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
+  if (computed || kind !== 'init') return
+  if (key.type === 'Identifier') return key.name
+  if (key.type === 'Literal' && typeof key.value === 'string') return key.value
+}
+
+// The es-module-lexer locates dynamic import options without parsing them.
+function parseDynamicImportAttributes(
+  source: string,
+): Record<string, string> | undefined {
+  let ast: ESTree.Program
+  try {
+    ast = parseAst(source)
+  } catch {
+    return
+  }
+  const [statement] = ast.body
+  if (
+    statement?.type !== 'ExpressionStatement' ||
+    statement.expression.type !== 'ImportExpression'
+  ) {
+    return
+  }
+
+  const options = statement.expression.options
+  if (options?.type !== 'ObjectExpression' || options.properties.length !== 1) {
+    return
+  }
+  const [withProperty] = options.properties
+  if (
+    withProperty.type !== 'Property' ||
+    getStaticPropertyName(withProperty) !== 'with' ||
+    withProperty.value.type !== 'ObjectExpression'
+  ) {
+    return
+  }
+
+  const entries: [string, string][] = []
+  for (const property of withProperty.value.properties) {
+    if (property.type !== 'Property') return
+    const name = getStaticPropertyName(property)
+    const { value } = property
+    // A non-computed __proto__ property sets the prototype of the object.
+    if (
+      name === undefined ||
+      name === '__proto__' ||
+      value.type !== 'Literal' ||
+      typeof value.value !== 'string'
+    ) {
+      return
+    }
+    entries.push([name, value.value])
+  }
+  return Object.fromEntries(entries)
+}
+
 function extractImportedBindings(
   id: string,
   source: string,
@@ -577,7 +637,10 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               hasEnv = true
             }
             return
-          } else if (templateLiteralRE.test(rawUrl)) {
+          } else if (
+            specifier === undefined &&
+            templateLiteralRE.test(rawUrl)
+          ) {
             // If the import has backticks but isn't transformed as a glob import
             // (as there's nothing to glob), check if it's simply a plain string.
             // If so, we can replace the specifier as a plain string to prevent
@@ -588,19 +651,40 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           }
 
           const isDynamicImport = importSpecifier.type === 'dynamic'
-          const hasStaticAttributes =
-            !isDynamicImport && importSpecifier.attributesStart > -1
-          const attributes =
-            enableImportAttributes && importSpecifier.attributes
-              ? Object.fromEntries(importSpecifier.attributes)
-              : undefined
+          const hasViteIgnore =
+            isDynamicImport &&
+            hasViteIgnoreRE.test(source.slice(expStart, expEnd))
 
           // static import or valid string in dynamic import
           // If resolvable, let's resolve it
           if (specifier !== undefined) {
+            let attributes: Record<string, string> | undefined
+            if (enableImportAttributes) {
+              if (importSpecifier.attributes) {
+                attributes = Object.fromEntries(importSpecifier.attributes)
+              } else if (
+                isDynamicImport &&
+                importSpecifier.attributesStart > -1 &&
+                // With a trailing comma alone, the lexer points at the closing `)`.
+                importSpecifier.attributesStart < expEnd - 1
+              ) {
+                attributes = parseDynamicImportAttributes(
+                  source.slice(expStart, expEnd),
+                )
+                if (!attributes && !hasViteIgnore) {
+                  this.warn(
+                    'Vite cannot statically analyze these dynamic import options. ' +
+                      'Use a literal `with` object with string-valued attributes or add ' +
+                      '`/* @vite-ignore */` inside the import() call to suppress this warning.',
+                    importSpecifier.attributesStart,
+                  )
+                }
+              }
+            }
             const resolved = await resolveImport(specifier, start, attributes)
             if (
-              hasStaticAttributes &&
+              !isDynamicImport &&
+              importSpecifier.attributesStart > -1 &&
               (!enableImportAttributes || (resolved && !resolved.external))
             ) {
               str().remove(end + 1, expEnd)
@@ -615,6 +699,13 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 )
               }
               return
+            }
+            if (isDynamicImport && attributes && resolved) {
+              str().update(
+                end,
+                expEnd - 1,
+                getLineBreaks(source.slice(end, expEnd - 1)),
+              )
             }
             const id = resolved?.id
             const { moduleUrl, module } = await getImportModule(
@@ -745,32 +836,22 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               environment.warmupRequest(url)
             }
           } else if (!rawImporter.startsWith(withTrailingSlash(clientDir))) {
-            if (!isInNodeModules(rawImporter)) {
-              const dynamicIndex = isDynamicImport
-                ? importSpecifier.dynamicStart
-                : -1
-              // check @vite-ignore which suppresses dynamic import warning
-              const hasViteIgnore = hasViteIgnoreRE.test(
-                // complete expression inside parens
-                source.slice(dynamicIndex + 1, end),
-              )
-              if (!hasViteIgnore) {
-                this.warn(
+            if (!isInNodeModules(rawImporter) && !hasViteIgnore) {
+              this.warn(
+                `\n` +
+                  colors.cyan(importerModule.file) +
                   `\n` +
-                    colors.cyan(importerModule.file) +
-                    `\n` +
-                    colors.reset(generateCodeFrame(source, start, end)) +
-                    colors.yellow(
-                      `\nThe above dynamic import cannot be analyzed by Vite.\n` +
-                        `See ${colors.blue(
-                          `https://vite.dev/guide/features#dynamic-import`,
-                        )} ` +
-                        `for supported dynamic import formats. ` +
-                        `If this is intended to be left as-is, you can use the ` +
-                        `/* @vite-ignore */ comment inside the import() call to suppress this warning.\n`,
-                    ),
-                )
-              }
+                  colors.reset(generateCodeFrame(source, start, end)) +
+                  colors.yellow(
+                    `\nThe above dynamic import cannot be analyzed by Vite.\n` +
+                      `See ${colors.blue(
+                        `https://vite.dev/guide/features#dynamic-import`,
+                      )} ` +
+                      `for supported dynamic import formats. ` +
+                      `If this is intended to be left as-is, you can use the ` +
+                      `/* @vite-ignore */ comment inside the import() call to suppress this warning.\n`,
+                  ),
+              )
             }
 
             if (!ssr) {
@@ -1014,17 +1095,20 @@ export function interopNamedImports(
     importStart: expStart,
     importEnd: expEnd,
   } = importSpecifier
-  const exp = source.slice(expStart, expEnd)
   if (importSpecifier.type === 'dynamic') {
     // rewrite `import('package')` to expose the default directly
     str.overwrite(
-      expStart,
-      expEnd,
-      `import(${JSON.stringify(rewrittenUrl)}).then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))` +
-        getLineBreaks(exp),
+      start,
+      end,
+      JSON.stringify(rewrittenUrl) + getLineBreaks(source.slice(start, end)),
       { contentOnly: true },
     )
+    str.appendLeft(
+      expEnd,
+      `.then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))`,
+    )
   } else {
+    const exp = source.slice(expStart, expEnd)
     const rawUrl = source.slice(start, end)
     const rewritten = transformCjsImport(
       exp,

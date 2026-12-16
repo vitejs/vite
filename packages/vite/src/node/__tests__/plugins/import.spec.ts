@@ -68,6 +68,21 @@ describe('runTransform', () => {
     }
   })
 
+  test('preserves dynamic import options during CommonJS interop', async () => {
+    await initEsModuleLexer()
+    const source = `import('dep', (import('options'), {}))`
+    const str = new MagicString(source)
+    const [imports] = parseWithEsModuleLexer(source)
+    for (const [index, record] of imports.entries()) {
+      const url = `/node_modules/.vite/deps/${record.specifier}.js`
+      interopNamedImports(str, record, url, index, 'modA', false, config)
+    }
+
+    expect(str.toString()).toContain(
+      'import("/node_modules/.vite/deps/dep.js", (import("/node_modules/.vite/deps/options.js").then(',
+    )
+  })
+
   test('import specifier', () => {
     expect(
       runTransformCjsImport(

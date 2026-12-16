@@ -6,6 +6,10 @@
 <p class="css"></p>
 <pre class="local"></pre>
 <pre class="json-values"></pre>
+<button id="load-dynamic-import-attributes" type="button" hidden>
+  Load dynamic imports
+</button>
+<output id="dynamic-import-attributes"></output>
 
 <script type="module">
   import {
@@ -42,4 +46,18 @@
     surrogateProperty: json.default['\ud800'],
     exports: Object.keys(json),
   })
+</script>
+
+<script type="module">
+  const button = document.getElementById('load-dynamic-import-attributes')
+  button.addEventListener('click', async () => {
+    const { load } = await import('./dynamic-import-attributes.js')
+    const result = await load()
+    const external = await import('data:application/json,%22native%22', {
+      with: { type: 'json' },
+    })
+    document.getElementById('dynamic-import-attributes').textContent =
+      JSON.stringify({ ...result, external: external.default })
+  })
+  button.hidden = false
 </script>
