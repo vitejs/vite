@@ -430,8 +430,7 @@ test('scan ignores the failure when the server is closed mid-scan', async (ctx) 
   await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })
 
-// On Windows, imported files used to get backslash ids while entries had
-// forward slash ids, so a file that was both got scanned twice
+// regression test for https://github.com/vitejs/vite/issues/24480
 test('scan crawls a file once when it is both an entry and imported', async (ctx) => {
   const root = path.join(import.meta.dirname, 'fixtures', 'scan-entry-import')
   const scannedIds: string[] = []
@@ -444,12 +443,14 @@ test('scan crawls a file once when it is both an entry and imported', async (ctx
       alias: { '@alias': root },
     },
     optimizeDeps: {
+      // every file is an entry, and entry.js imports the other two
       entries: ['*.js'],
       rolldownOptions: {
         plugins: [
           {
             name: 'record-scanned-ids',
             transform(_code, id) {
+              // skip rolldown's runtime module
               if (id.includes('scan-entry-import')) {
                 scannedIds.push(id)
               }
