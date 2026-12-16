@@ -86,12 +86,14 @@ jobs:
         with:
           runtime: node@${{ matrix.node_version }}
           cache: true
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - if: matrix.node_version == '20' # use node 26 for builds
         name: Install pnpm and node 26 for builds
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           runtime: node@26
           cache: true
+          save-cache: ${{ github.event_name != 'pull_request' }}
 
       # Install playwright's binary under custom directory to cache
       - name: (non-windows) Set Playwright path and Get playwright version
@@ -168,6 +170,7 @@ jobs:
         with:
           runtime: node@26
           cache: true
+          save-cache: ${{ github.event_name != 'pull_request' }}
 
       - name: Build
         run: pnpm run build
