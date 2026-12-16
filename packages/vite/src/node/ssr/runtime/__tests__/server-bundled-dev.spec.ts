@@ -1,7 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
-import { describe, expect, vi } from 'vitest'
+import { describe, expect, onTestFinished, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
+import { createServerModuleRunner } from '../serverModuleRunner'
 import {
   type BundledDevControl,
   bundledDevTest as it,
@@ -157,6 +160,7 @@ describe('the shared client on real updates', () => {
 
     it('asks for the update it missed when a push skips a generation', async ({
       runner,
+      environment,
       bundled,
     }) => {
       await runner.import('/main.js')
@@ -165,7 +169,11 @@ describe('the shared client on real updates', () => {
       await runner.close()
 
       // this runner connects after the push of `dep.js`, and its entry is
-      // still the output from before that edit
+      // still the output from before that edit, as when the rebuild failed
+      vi.spyOn(
+        environment.bundledDev!,
+        'prepareOutputForRunnerEntry',
+      ).mockResolvedValueOnce()
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
       const pullsBefore = bundled.pulls().length
@@ -565,6 +573,48 @@ describe('hot contexts of a replaced runtime', () => {
 
     expect(newEntry.log).toStrictEqual(['lazy 2'])
     expect(oldEntry.log).toStrictEqual([])
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+})
+
+describe('a runner that starts after an edit', () => {
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\n`,
+    'dep.js': `export const value = 'old'\n`,
+  })
+
+  it('runs the code of the edit', async ({ environment, root }) => {
+    const bundledDev = environment.bundledDev!
+    await bundledDev._waitForInitialBuildSuccess()
+    const pushes = countPushes(bundledDev)
+    fs.writeFileSync(path.join(root, 'dep.js'), `export const value = 'new'\n`)
+    // no runner is registered, so the update reaches no one
+    await vi.waitFor(() => expect(pushes()).toBe(1))
+
+    const runner = createServerModuleRunner(environment)
+    onTestFinished(() => runner.close())
+    expect((await runner.import('/main.js')).value).toBe('new')
+  })
+})
+
+describe('a second entry', () => {
+  it.override('entries', ['./a.js', './b.js'])
+  it.override('files', {
+    'a.js': `export { shared } from './shared.js'\nimport.meta.hot.accept()\n`,
+    'b.js': `export { shared } from './shared.js'\nexport { onlyB } from './only-b.js'\n`,
+    'shared.js': `export const shared = 'old'\n`,
+    'only-b.js': `export const onlyB = 'old'\n`,
+  })
+
+  it('runs the code of an edit of a module that only it imports', async ({
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/a.js')
+    await bundled.edit('only-b.js', `export const onlyB = 'new'\n`)
+    await bundled.settle()
+
+    expect((await runner.import('/b.js')).onlyB).toBe('new')
     expect(bundled.reloadNeeded()).toStrictEqual([])
   })
 })
