@@ -104,8 +104,8 @@ const htmlTypesRE = /\.(?:html|vue|svelte|astro|imba)$/
 
 // A simple regex to detect import sources. This is only used on
 // <script lang="ts"> blocks in vue (setup only) or svelte files, since
-// seemingly unused imports are dropped by esbuild when transpiling TS which
-// prevents it from crawling further.
+// seemingly unused imports are dropped when transpiling TS which
+// prevents the scanner from crawling further.
 // We can't use es-module-lexer because it can't handle TS, and don't want to
 // use Acorn because it's slow. Luckily this doesn't have to be bullet proof
 // since even missed imports can be caught at runtime, and false positives will
@@ -464,6 +464,7 @@ function rolldownScanPlugin(
     const isHtml = id.endsWith('.html')
     let js = ''
     let scriptId = 0
+    scriptRE.lastIndex = 0
     const matches = raw.matchAll(scriptRE)
     for (const [, openTag, content] of matches) {
       const typeMatch = typeRE.exec(openTag)
@@ -496,13 +497,32 @@ function rolldownScanPlugin(
         const src = srcMatch[1] || srcMatch[2] || srcMatch[3]
         js += `import ${JSON.stringify(src)}\n`
       } else if (content.trim()) {
+        let isSvelteInstanceScript = false
+        if (id.endsWith('.svelte')) {
+          let isModule = svelteModuleRE.test(openTag) // test for svelte5 <script module> syntax
+          if (!isModule) {
+            // fallback, test for svelte4 <script context="module"> syntax
+            const contextMatch = svelteScriptModuleRE.exec(openTag)
+            const context =
+              contextMatch &&
+              (contextMatch[1] || contextMatch[2] || contextMatch[3])
+            isModule = context === 'module'
+          }
+          if (isModule && raw.includes('#snippet')) {
+            // A module script can export snippets declared in the template.
+            js += `${extractImportPaths(content)}\n`
+            continue
+          }
+          isSvelteInstanceScript = !isModule
+        }
+
         // The reason why virtual modules are needed:
         // 1. There can be module scripts (`<script context="module">` in Svelte and `<script>` in Vue)
         // or local scripts (`<script>` in Svelte and `<script setup>` in Vue)
         // 2. There can be multiple module scripts in html
         // We need to handle these separately in case variable names are reused between them
 
-        // append imports in TS to prevent esbuild from removing them
+        // append imports in TS to prevent the transpiler from removing them
         // since they may be used in the template
         const contents =
           content + (loader.startsWith('ts') ? extractImportPaths(content) : '')
@@ -522,28 +542,12 @@ function rolldownScanPlugin(
 
         const virtualModulePath = JSON.stringify(virtualModulePrefix + key)
 
-        let addedImport = false
-
-        // For Svelte files, exports in <script context="module"> or <script module> means module exports,
-        // exports in <script> means component props. To avoid having two same export name from the
-        // star exports, we need to ignore exports in <script>
-        if (id.endsWith('.svelte')) {
-          let isModule = svelteModuleRE.test(openTag) // test for svelte5 <script module> syntax
-          if (!isModule) {
-            // fallback, test for svelte4 <script context="module"> syntax
-            const contextMatch = svelteScriptModuleRE.exec(openTag)
-            const context =
-              contextMatch &&
-              (contextMatch[1] || contextMatch[2] || contextMatch[3])
-            isModule = context === 'module'
-          }
-          if (!isModule) {
-            addedImport = true
-            js += `import ${virtualModulePath}\n`
-          }
-        }
-
-        if (!addedImport) {
+        if (isSvelteInstanceScript) {
+          // exports in <script context="module"> or <script module> means module exports,
+          // exports in <script> means component props. To avoid having two same export name from the
+          // star exports, we need to ignore exports in <script>
+          js += `import ${virtualModulePath}\n`
+        } else {
           js += `export * from ${virtualModulePath}\n`
         }
       }
@@ -657,8 +661,8 @@ function rolldownScanPlugin(
         }
 
         // Externalized file types -----------------------------------------------
-        // these are done on raw ids using esbuild's native regex filter so it
-        // should be faster than doing it in the catch-all via js
+        // these are checked on raw ids before attempting resolution, so that
+        // known non-JS types can be externalized early.
         // they are done after the bare import resolve because a package name
         // may end with these extensions
 
@@ -718,7 +722,7 @@ function rolldownScanPlugin(
     },
     // for jsx/tsx, we need to access the content and check for
     // presence of import.meta.glob, since it results in import relationships
-    // but isn't crawled by esbuild.
+    // but isn't crawled by the scanner.
     ...(environment.config.oxc && environment.config.oxc.jsxInject
       ? [
           {
@@ -762,10 +766,10 @@ function rolldownScanPlugin(
 
 /**
  * when using TS + (Vue + `<script setup>`) or Svelte, imports may seem
- * unused to esbuild and dropped in the build output, which prevents
- * esbuild from crawling further.
+ * unused to the transpiler and dropped in the output, which prevents
+ * the scanner from crawling further.
  * the solution is to add `import 'x'` for every source to force
- * esbuild to keep crawling due to potential side effects.
+ * the scanner to keep crawling due to potential side effects.
  */
 function extractImportPaths(code: string) {
   // empty singleline & multiline comments to avoid matching comments

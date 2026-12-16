@@ -32,19 +32,7 @@ document
   .classList.add(treeshakeMod()['treeshake-module-a'])
 
 import composesPathResolvingMod from './composes-path-resolving.module.css'
-document
-  .querySelector('.path-resolved-modules-css')
-  .classList.add(...composesPathResolvingMod['path-resolving-css'].split(' '))
-document
-  .querySelector('.path-resolved-modules-sass')
-  .classList.add(...composesPathResolvingMod['path-resolving-sass'].split(' '))
-document
-  .querySelector('.path-resolved-modules-less')
-  .classList.add(...composesPathResolvingMod['path-resolving-less'].split(' '))
-text(
-  '.path-resolved-modules-code',
-  JSON.stringify(composesPathResolvingMod, null, 2),
-)
+updateComposedModule(composesPathResolvingMod)
 
 import inlineMod from './inline.module.css?inline'
 text('.modules-inline', inlineMod)
@@ -67,6 +55,15 @@ function text(el, text) {
   document.querySelector(el).textContent = text
 }
 
+function updateComposedModule(classes) {
+  for (const lang of ['css', 'sass', 'less']) {
+    const className = `path-resolved-modules-${lang}`
+    document.querySelector(`.${className}`).className =
+      `${className} ${classes[`path-resolving-${lang}`]}`
+  }
+  text('.path-resolved-modules-code', JSON.stringify(classes, null, 2))
+}
+
 function appendLinkStylesheet(href) {
   const link = document.createElement('link')
   link.rel = 'stylesheet'
@@ -87,6 +84,10 @@ if (import.meta.hot) {
     list.remove(mod.applyColor)
     list.add(newMod.applyColor)
     text('.modules-sass-code', JSON.stringify(newMod.default, null, 2))
+  })
+
+  import.meta.hot.accept('./composes-path-resolving.module.css', (newMod) => {
+    updateComposedModule(newMod.default)
   })
 }
 

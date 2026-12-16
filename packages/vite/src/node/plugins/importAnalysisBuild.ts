@@ -2,7 +2,6 @@ import path from 'node:path'
 import type { RawSourceMap } from '@jridgewell/remapping'
 import convertSourceMap from 'convert-source-map'
 import type { DynamicImport } from 'es-module-lexer'
-import { init, parse as parseImports } from 'es-module-lexer'
 import type { RenderedChunk, SourceMap } from 'rolldown'
 import { viteBuildImportAnalysisPlugin as nativeBuildImportAnalysisPlugin } from 'rolldown/experimental'
 import { cleanUrl } from '../../shared/utils'
@@ -10,6 +9,7 @@ import type { PartialEnvironment } from '../baseEnvironment'
 import { toOutputFilePathInJS } from '../build'
 import type { ResolvedConfig } from '../config'
 import { perEnvironmentState } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { type Plugin, perEnvironmentPlugin } from '../plugin'
 import { genSourceMapUrl } from '../server/sourcemap'
 import {
@@ -128,7 +128,10 @@ export const preloadMethod = `__vitePreload`
 export const preloadMarker = `__VITE_PRELOAD__`
 
 export const preloadHelperId = '\0vite/preload-helper.js'
-const preloadMarkerRE = /__VITE_PRELOAD__(?:[\da-f]{32})?/g
+// With `chunkImportMap.include`, `renderChunk` adds a marker with a string
+// argument, like `__VITE_PRELOAD__("a.js,b.js")`.
+const preloadMarkerRE =
+  /__VITE_PRELOAD__(?:[\da-f]{32})?(?:\((["'`])(?:\\.|(?!\1).)*\1\))?/g
 
 export function isCssPreloadUrl(url: URL): boolean {
   return url.pathname.endsWith('.css')
@@ -419,6 +422,13 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
     !config.isWorker &&
     !config.build.lib
 
+  // With `chunkImportMap.include`, only some chunks are in the import map.
+  const hasPartialImportMap = (environment: PartialEnvironment) => {
+    const options =
+      environment.config.build.rolldownOptions.experimental?.chunkImportMap
+    return typeof options === 'object' && options.include != null
+  }
+
   const renderBuiltUrl = config.experimental.renderBuiltUrl
   const isRelativeBase = config.base === './' || config.base === ''
 
@@ -463,6 +473,37 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         importedCssCount,
         isPureCss: code === '' && importedCssCount > 0,
       })
+
+      // Vite includes emitted CSS filenames in the hash of their owning JS
+      // chunk. Without an import map, ordinary imports propagate that hash.
+      // With a full map, mapped JS and CSS preload URLs stay stable across
+      // content changes, and augmentChunkHash tracks preload keys and CSS counts.
+      //
+      // With a partial map, a dynamic import can use a stable URL while its
+      // preload list uses hashed JS and CSS URLs for an unmapped dependency.
+      // generateBundle writes those URLs after hashing. The marker puts the
+      // preliminary JS filenames in the code so Rolldown can follow their
+      // hash placeholders and pick up both JS and CSS changes.
+      if (hasPartialImportMap(this.environment)) {
+        const files = new Set(
+          chunk.dynamicImports.flatMap((dynamicImport) =>
+            collectPreloadDependencies(
+              dynamicImport,
+              chunk.fileName,
+              (fileName) =>
+                chunks[fileName] && {
+                  fileName,
+                  js: fileName,
+                  imports: chunks[fileName].imports,
+                },
+            ),
+          ),
+        )
+        if (files.size) {
+          code += `\n${preloadMarker}(${JSON.stringify([...files].join(','))})`
+          return { code, map: null }
+        }
+      }
     },
 
     augmentChunkHash(chunk) {
@@ -544,7 +585,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         return
       }
 
-      await init()
+      await initEsModuleLexer()
 
       const importMap = getImportMap(bundle, this.environment.config)
       if (importMap) {
@@ -573,7 +614,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
               const code = chunk.code
               let imports!: DynamicImport[]
               try {
-                imports = parseImports(code)[0].filter(
+                imports = parseWithEsModuleLexer(code)[0].filter(
                   (i): i is DynamicImport => i.type === 'dynamic',
                 )
               } catch (e: any) {
@@ -657,7 +698,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           const code = chunk.code
           let imports!: DynamicImport[]
           try {
-            imports = parseImports(code)[0].filter(
+            imports = parseWithEsModuleLexer(code)[0].filter(
               (i): i is DynamicImport => i.type === 'dynamic',
             )
           } catch (e: any) {
