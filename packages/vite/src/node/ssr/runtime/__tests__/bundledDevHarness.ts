@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
-import { type MockInstance, vi } from 'vitest'
+import { type MockInstance, onTestFailed, vi } from 'vitest'
 import type { BundledDevUpdatePayload } from '#types/hmrPayload'
 import type { ModuleRunner } from '../../../../module-runner'
 import type { BundledDevHMRClient } from '../../../../shared/bundledDevHmr'
@@ -241,6 +241,26 @@ export const bundledDevTest = runnerTest
     }
     environment.hot.on('vite:bundled-dev:reload-needed', onReloadNeeded)
 
+    // A silent reload request and a server full reload both leave a test's
+    // log short, so a failed test names them
+    let runnerReloads = 0
+    let settledState = 'never settled'
+    if (hmrClient) {
+      const reset = hmrClient.resetForFullReload.bind(hmrClient)
+      spies.push(
+        vi.spyOn(hmrClient, 'resetForFullReload').mockImplementation((r) => {
+          runnerReloads++
+          return reset(r)
+        }),
+      )
+    }
+    onTestFailed(() => {
+      console.error(
+        `[bundled dev harness] reload requests: ${JSON.stringify(reasons)}, ` +
+          `runner full reloads: ${runnerReloads}, last settle: ${settledState}`,
+      )
+    })
+
     const engineRenderSpy = vi.spyOn(bundledDev['devEngine'], 'renderPatch')
 
     let outputWaiters: ((error: Error | undefined) => void)[] = []
@@ -326,6 +346,9 @@ export const bundledDevTest = runnerTest
           queue !== client['applyQueue'] ||
           client['runtime'].refetching !== undefined
         )
+        settledState =
+          `reloadPending=${client['reloadPending']} lastSeq=${client['lastSeq']} ` +
+          `appliedGen=${client['runtime'].appliedGen} knownGen=${client['runtime'].knownGen}`
       },
       openRunner() {
         const opened = createServerModuleRunner(environment)
