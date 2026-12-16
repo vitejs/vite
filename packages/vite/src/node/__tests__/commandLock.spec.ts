@@ -84,11 +84,16 @@ function ownLockPathFor(config: ResolvedConfig, startTime: string): string {
 // Advances the fake clock beyond the five second timeout the command lock
 // gives a newer competing process to exit (see duplicateExitTimeout), while
 // the setImmediate yields let the real I/O of the lock write run.
-async function advanceDuplicateExitTimeout() {
-  for (let step = 0; step < 60; step++) {
-    await vi.advanceTimersByTimeAsync(200)
+async function advanceDuplicateExitTimeout(ownLockPath: string) {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    if (fs.existsSync(ownLockPath)) break
     await new Promise((resolve) => setImmediate(resolve))
   }
+  if (!fs.existsSync(ownLockPath)) {
+    throw new Error('The command lock was not published')
+  }
+  await new Promise((resolve) => setImmediate(resolve))
+  await vi.advanceTimersByTimeAsync(6000)
 }
 
 describe('command lock', () => {
@@ -303,7 +308,7 @@ describe('command lock', () => {
         expect(message).toContain('Found another Vite build process')
       },
     )
-    await advanceDuplicateExitTimeout()
+    await advanceDuplicateExitTimeout(ownLockPath)
     await rejection
     // the failed attempt must not leave its own lock file behind
     expect(fs.existsSync(ownLockPath)).toBe(false)
@@ -333,7 +338,7 @@ describe('command lock', () => {
         expect(message).toContain('Found another Vite build process')
       },
     )
-    await advanceDuplicateExitTimeout()
+    await advanceDuplicateExitTimeout(ownLockPath)
     await rejection
     expect(fs.existsSync(ownLockPath)).toBe(false)
   })
