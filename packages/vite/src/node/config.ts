@@ -96,6 +96,7 @@ import {
   type CSSOptions,
   type ResolvedCSSOptions,
   cssConfigDefaults,
+  preloadPostcssConfig,
   resolveCSSOptions,
 } from './plugins/css'
 import type { ESBuildOptions } from './plugins/esbuild'
@@ -643,6 +644,43 @@ export interface ExperimentalOptions {
    * @default false
    */
   bundledDev?: boolean
+  /**
+   * Save the results of plugin hooks on disk, so that the next build can
+   * reuse them. The dev server uses the cache only with `bundledDev`.
+   * A module reuses its saved result only when every hook that ran for it
+   * sets `cache: true`. `true` uses the defaults of all fields.
+   *
+   * @experimental
+   * @default false
+   */
+  cache?: boolean | CacheOptions
+}
+
+export interface CacheOptions {
+  /**
+   * The directory of the cache. A relative path is resolved against `root`.
+   *
+   * @default path.join(cacheDir, 'rolldown-cache')
+   */
+  dir?: string
+  /**
+   * Remove cache data that no build used for this many milliseconds.
+   * Without a value, nothing is removed.
+   */
+  maxAge?: number
+  /**
+   * A string for values that Vite cannot see, such as `process.env.X` read by
+   * a plugin. When it changes, no saved result is reused.
+   */
+  cacheKey?: string
+  /**
+   * Files that the config reads without importing them, for example with
+   * `fs.readFileSync`. Also the files that the PostCSS config imports, and
+   * the files that a PostCSS plugin reads by itself, such as
+   * `.browserslistrc`. When one of them changes, no saved result is reused.
+   * Relative paths are resolved against `root`.
+   */
+  buildDependencies?: string[]
 }
 
 export interface LegacyOptions {
@@ -716,6 +754,17 @@ export interface ResolvedConfig extends Readonly<
   > & {
     configFile: string | undefined
     configFileDependencies: string[]
+    /**
+     * @internal `configFileDependencies` may miss files: the config loader
+     * could not track the imports of the config file.
+     */
+    configFileDependenciesUnknown: boolean
+    /**
+     * @internal Files outside `node_modules` that the config file imports by
+     * a package name, such as a workspace package. The config loader keeps
+     * them external, so `configFileDependencies` leaves them out.
+     */
+    configFileLinkedPackageImports: string[]
     inlineConfig: InlineConfig
     root: string
     base: string
@@ -925,6 +974,7 @@ const configDefaults = Object.freeze({
     renderBuiltUrl: undefined,
     hmrPartialAccept: false,
     bundledDev: false,
+    cache: false,
   },
   future: {
     removePluginHookHandleHotUpdate: undefined,
@@ -1500,6 +1550,8 @@ export async function resolveConfig(
   }
 
   let configFileDependencies: string[] = []
+  let configFileDependenciesUnknown = false
+  let configFileLinkedPackageImports: string[] = []
   let mode = inlineConfig.mode || defaultMode
   // When `NODE_ENV` isn't set locally, ask Vite Task for it; the runner
   // also records the env in the build's cache key.
@@ -1539,6 +1591,8 @@ export async function resolveConfig(
       config = mergeConfig(loadResult.config, config)
       configFile = loadResult.path
       configFileDependencies = loadResult.dependencies
+      configFileDependenciesUnknown = !!loadResult.dependenciesUnknown
+      configFileLinkedPackageImports = loadResult.linkedPackageImports ?? []
     }
   }
 
@@ -2087,6 +2141,10 @@ export async function resolveConfig(
     configFileDependencies: configFileDependencies.map((name) =>
       normalizePath(path.resolve(name)),
     ),
+    configFileDependenciesUnknown,
+    configFileLinkedPackageImports: configFileLinkedPackageImports.map((name) =>
+      normalizePath(path.resolve(name)),
+    ),
     inlineConfig,
     root: resolvedRoot,
     tsconfig: config.tsconfig
@@ -2277,6 +2335,12 @@ export async function resolveConfig(
   applyDepOptimizationOptionCompat(resolved)
   await setOptimizeDepsPluginNames(resolved)
 
+  if (resolved.experimental.cache) {
+    // The persistent cache needs the path of the PostCSS config file before
+    // the build starts.
+    await preloadPostcssConfig(resolved)
+  }
+
   debug?.(`using resolved config: %O`, {
     ...resolved,
     plugins: resolved.plugins.map((p) => p.name),
@@ -2435,6 +2499,10 @@ export async function loadConfigFromFile(
   path: string
   config: UserConfig
   dependencies: string[]
+  /** @internal */
+  dependenciesUnknown?: boolean
+  /** @internal */
+  linkedPackageImports?: string[]
 } | null> {
   if (
     configLoader !== 'bundle' &&
@@ -2479,7 +2547,17 @@ export async function loadConfigFromFile(
   }
 
   try {
-    const { configExport, dependencies } = await (configLoader === 'bundle'
+    const {
+      configExport,
+      dependencies,
+      dependenciesUnknown,
+      linkedPackageImports,
+    }: {
+      configExport: any
+      dependencies: string[]
+      dependenciesUnknown?: boolean
+      linkedPackageImports?: string[]
+    } = await (configLoader === 'bundle'
       ? bundleAndLoadConfigFile(
           resolvedPath,
           configRoot,
@@ -2502,6 +2580,8 @@ export async function loadConfigFromFile(
       path: normalizePath(resolvedPath),
       config,
       dependencies,
+      dependenciesUnknown,
+      linkedPackageImports,
     }
   } catch (e) {
     const logger = createLogger(logLevel, { customLogger })
@@ -2513,9 +2593,11 @@ export async function loadConfigFromFile(
   }
 }
 
-async function nativeImportConfigFile(
-  resolvedPath: string,
-): Promise<{ configExport: any; dependencies: string[] }> {
+async function nativeImportConfigFile(resolvedPath: string): Promise<{
+  configExport: any
+  dependencies: string[]
+  dependenciesUnknown?: boolean
+}> {
   const freshImported = freshImport(pathToFileURL(resolvedPath).href)
   if (freshImported) {
     const { result, dependencies } = await freshImported
@@ -2529,16 +2611,21 @@ async function nativeImportConfigFile(
   const module = await import(
     pathToFileURL(resolvedPath).href + '?t=' + Date.now()
   )
-  return { configExport: module.default, dependencies: [] }
+  return {
+    configExport: module.default,
+    dependencies: [],
+    dependenciesUnknown: true,
+  }
 }
 
 async function runnerImportConfigFile(resolvedPath: string) {
-  const { module, dependencies } = await runnerImport<{
+  const { module, dependencies, linkedPackageImports } = await runnerImport<{
     default: UserConfigExport
   }>(resolvedPath)
   return {
     configExport: module.default,
     dependencies,
+    linkedPackageImports,
   }
 }
 
@@ -2571,6 +2658,7 @@ async function bundleAndLoadConfigFile(
   return {
     configExport: userConfig,
     dependencies: bundled.dependencies,
+    linkedPackageImports: bundled.linkedPackageImports,
   }
 }
 
@@ -2581,6 +2669,8 @@ export async function bundleConfigFile(
   code: string
   dependencies: string[]
   nativeIncompatibilities: NativeConfigIncompatibility[]
+  /** Files outside `node_modules` of the bare imports that stay external. */
+  linkedPackageImports: string[]
 }> {
   let importMetaResolverRegistered = false
 
@@ -2594,6 +2684,7 @@ export async function bundleConfigFile(
   const configFileRegex = /\.[cm]?[jt]s$/
 
   const nativeIncompatibilities: NativeConfigIncompatibility[] = []
+  const linkedPackageImports = new Set<string>()
 
   const bundle = await rolldown({
     input: fileName,
@@ -2668,6 +2759,9 @@ export async function bundleConfigFile(
               return idFsPath
             }
 
+            if (!isInNodeModules(idFsPath)) {
+              linkedPackageImports.add(idFsPath)
+            }
             if (idFsPath && isImport) {
               idFsPath = pathToFileURL(idFsPath).href
             }
@@ -2750,6 +2844,7 @@ export async function bundleConfigFile(
     // exclude `\x00rolldown/runtime.js`
     dependencies: [...allModules].filter((m) => !m.startsWith('\0')),
     nativeIncompatibilities,
+    linkedPackageImports: [...linkedPackageImports],
   }
 }
 

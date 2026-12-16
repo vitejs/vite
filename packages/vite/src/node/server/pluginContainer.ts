@@ -923,13 +923,12 @@ class PluginContext
       )
   }
 
-  /** not implemented */
-  markNotCacheable(_reason?: string): void {
-    throw new Error('Not implemented')
-  }
-
   getWatchFiles(): string[] {
     return [...this._container.watchFiles]
+  }
+
+  markNotCacheable(): void {
+    // The plugin container has no persistent cache.
   }
 
   emitFile(_assetOrFile: EmittedFile): string {
