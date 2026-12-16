@@ -114,6 +114,15 @@ function matches(pattern: string | RegExp, importee: string) {
   if (importee === pattern) {
     return true
   }
+  const queryIdx = importee.search(/[?#]/)
+  if (
+    queryIdx !== -1 &&
+    !pattern.includes('?') &&
+    !pattern.includes('#') &&
+    importee.slice(0, queryIdx) === pattern
+  ) {
+    return true
+  }
   return importee.startsWith(withTrailingSlash(pattern))
 }
 

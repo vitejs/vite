@@ -5,6 +5,7 @@ import {
   viteJsonPlugin as nativeJsonPlugin,
   oxcRuntimePlugin,
 } from 'rolldown/experimental'
+import type { Alias } from '#dep-types/alias'
 import { resolveBuildPlugins } from '../build'
 import type { PluginHookUtils, ResolvedConfig } from '../config'
 import { watchPackageDataPlugin } from '../packages'
@@ -61,6 +62,27 @@ export async function resolvePlugins(
     optimizedDepsPlugin(),
     !isWorker ? watchPackageDataPlugin(config.packageCache) : null,
     preAliasPlugin(config),
+    {
+      name: 'vite:alias-query',
+      resolveId(source, importer, options) {
+        const matched = findMatchingQueryAlias(
+          this.environment.config.resolve.alias,
+          source,
+        )
+        if (!matched) return null
+        if (matched.entry.customResolver) {
+          const resolver =
+            typeof matched.entry.customResolver === 'function'
+              ? matched.entry.customResolver
+              : matched.entry.customResolver.resolveId
+          return resolver?.call(this, matched.updatedId, importer, options)
+        }
+        return this.resolve(matched.updatedId, importer, {
+          ...options,
+          skipSelf: true,
+        })
+      },
+    },
     {
       ...aliasPlugin({
         // @ts-expect-error aliasPlugin receives rollup types
@@ -342,4 +364,32 @@ export const viteAliasCustomResolver: ResolverFunction = async function (
 ) {
   const resolved = await this.resolve(id, importer, options)
   return resolved || { id, meta: { 'vite:alias': { noResolved: true } } }
+}
+
+function findMatchingQueryAlias(
+  entries: Alias[],
+  source: string,
+): { entry: Alias; updatedId: string } | undefined {
+  const queryIdx = source.search(/[?#]/)
+  if (queryIdx === -1) return undefined
+  const cleanSource = source.slice(0, queryIdx)
+  const suffix = source.slice(queryIdx)
+
+  for (const entry of entries) {
+    if (entry.find instanceof RegExp) {
+      if (entry.find.test(source)) return undefined
+      continue
+    }
+    if (source === entry.find) return undefined
+    if (
+      !entry.find.includes('?') &&
+      !entry.find.includes('#') &&
+      cleanSource === entry.find
+    ) {
+      return { entry, updatedId: entry.replacement + suffix }
+    }
+    const prefix = entry.find.endsWith('/') ? entry.find : `${entry.find}/`
+    if (source.startsWith(prefix)) return undefined
+  }
+  return undefined
 }
