@@ -30,6 +30,7 @@
     "dist",
     "misc/**/*.js",
     "client.d.ts",
+    "client-bare.d.ts",
     "types"
   ],
   "type": "module",
@@ -45,6 +46,9 @@
     ".": "./dist/node/index.js",
     "./client": {
       "types": "./client.d.ts"
+    },
+    "./client-bare": {
+      "types": "./client-bare.d.ts"
     },
     "./module-runner": "./dist/node/module-runner.js",
     "./internal": "./dist/node/internal.js",
@@ -62,7 +66,7 @@
     "build-types": "pnpm build-types-roll && pnpm build-types-check",
     "build-types-roll": "rolldown --config rolldown.dts.config.ts",
     "build-types-check": "tsc --project tsconfig.check.json",
-    "typecheck": "tsc && tsc -p src/node && tsc -p src/client && tsc -p src/module-runner && tsc -p src/shared && tsc -p src/node/__tests_dts__ && tsc -p src/module-runner/__tests_dts__",
+    "typecheck": "tsc && tsc -p src/node && tsc -p src/client && tsc -p src/module-runner && tsc -p src/shared && tsc -p src/node/__tests_dts__ && tsc -p src/client/__tests_dts__ && tsc -p src/client/__tests_dts__/tsconfig.bare.json && tsc -p src/module-runner/__tests_dts__",
     "lint": "oxlint src",
     "format": "oxfmt",
     "generate-target": "tsx scripts/generateTarget.ts",
