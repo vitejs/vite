@@ -89,23 +89,34 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
 3. If prompted, sign in to Cloudflare and select your account.
 4. Open the URL that Void prints in your terminal.
 
-### Cloudflare Workers CLI {#cloudflare-workers}
+### Cloudflare Workers
 
-1. Install the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) with `npm install --save-dev cf`.
-2. Run `npx cf auth login` and sign in to Cloudflare in your browser.
-3. Build your site with `npm run build`.
-4. Run `npx cf deploy ./dist` to [deploy the static files](https://developers.cloudflare.com/cf/projects/#deploy-a-static-assets-directory) to Cloudflare Workers.
+The [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) provides integration with Cloudflare Workers and uses Vite's Environment API to run your server-side code in the Cloudflare Workers runtime during development.
 
-If your app also needs a backend API, use the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) to run your Worker locally and deploy it alongside your frontend.
+To add Cloudflare Workers to an existing Vite project, install the plugin and add it to your config:
 
-### Cloudflare Workers with Git
+```bash
+$ npm install --save-dev @cloudflare/vite-plugin
+```
 
-1. Push your project to GitHub or GitLab.
-2. In the [Cloudflare dashboard](https://dash.cloudflare.com/), go to **Workers & Pages** and select **Create application**.
-3. Choose your Git provider, authorize Cloudflare if prompted, and select your repository.
-4. Review the build settings and select **Save and Deploy**.
+```js [vite.config.js]
+import { cloudflare } from '@cloudflare/vite-plugin'
+import { defineConfig } from 'vite'
 
-[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) automatically builds and deploys your site when you push to the production branch. To connect an existing Worker, go to **Settings > Builds** and select **Connect**.
+export default defineConfig({
+  plugins: [cloudflare()],
+})
+```
+
+```jsonc [wrangler.jsonc]
+{
+  "name": "my-vite-app",
+}
+```
+
+After running `npm run build`, your application can now be deployed with `npx wrangler deploy`.
+
+You can also easily add backend APIs to your Vite application to securely communicate with Cloudflare resources. This runs in the Workers runtime during development and deploys alongside your frontend. See the [Cloudflare Vite plugin tutorial](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) for a complete walkthrough.
 
 ## Netlify
 
