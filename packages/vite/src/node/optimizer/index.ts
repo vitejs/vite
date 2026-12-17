@@ -265,6 +265,11 @@ export interface DepOptimizationMetadata {
    * OptimizedDepInfo list
    */
   depInfoList: OptimizedDepInfo[]
+  /**
+   * Lookup map from `file` to the first matching OptimizedDepInfo,
+   * kept in sync with `depInfoList` by `addOptimizedDepInfo`
+   */
+  depInfoFileMap: Map<string, OptimizedDepInfo>
 }
 
 /**
@@ -354,6 +359,7 @@ export function initDepsOptimizerMetadata(
     chunks: {},
     discovered: {},
     depInfoList: [],
+    depInfoFileMap: new Map(),
   }
 }
 
@@ -364,6 +370,10 @@ export function addOptimizedDepInfo(
 ): OptimizedDepInfo {
   metadata[type][depInfo.id] = depInfo
   metadata.depInfoList.push(depInfo)
+  // keep the first entry for a file, matching the previous linear lookup
+  if (!metadata.depInfoFileMap.has(depInfo.file)) {
+    metadata.depInfoFileMap.set(depInfo.file, depInfo)
+  }
   return depInfo
 }
 
@@ -1030,6 +1040,7 @@ function parseDepsOptimizerMetadata(
     discovered: {},
     chunks: {},
     depInfoList: [],
+    depInfoFileMap: new Map(),
   }
   for (const id of Object.keys(optimized)) {
     addOptimizedDepInfo(metadata, 'optimized', {
@@ -1426,7 +1437,7 @@ export function optimizedDepInfoFromFile(
   metadata: DepOptimizationMetadata,
   file: string,
 ): OptimizedDepInfo | undefined {
-  return metadata.depInfoList.find((depInfo) => depInfo.file === file)
+  return metadata.depInfoFileMap.get(file)
 }
 
 function findOptimizedDepInfoInRecord(
