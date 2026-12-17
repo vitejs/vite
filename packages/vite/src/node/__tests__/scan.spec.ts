@@ -430,6 +430,51 @@ test('scan ignores the failure when the server is closed mid-scan', async (ctx) 
   await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })
 
+// regression test for https://github.com/vitejs/vite/issues/24480
+test('scan crawls a file once when it is both an entry and imported', async (ctx) => {
+  const root = path.join(import.meta.dirname, 'fixtures', 'scan-entry-import')
+  const scannedIds: string[] = []
+  const server = await createServer({
+    configFile: false,
+    logLevel: 'error',
+    root,
+    resolve: {
+      // a bare import that resolves outside node_modules, like a linked package
+      alias: { '@alias': root },
+    },
+    optimizeDeps: {
+      // every file is an entry, and entry.js imports the other two
+      entries: ['*.js'],
+      rolldownOptions: {
+        plugins: [
+          {
+            name: 'record-scanned-ids',
+            transform(_code, id) {
+              // skip rolldown's runtime module
+              if (id.includes('scan-entry-import')) {
+                scannedIds.push(id)
+              }
+            },
+          },
+        ],
+      },
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+  await result
+
+  expect(scannedIds.sort()).toStrictEqual(
+    ['aliased.js', 'entry.js', 'relative.js'].map((file) =>
+      normalizePath(path.join(root, file)),
+    ),
+  )
+})
+
 test('scan import.meta.glob package imports patterns', async (ctx) => {
   const server = await createServer({
     configFile: false,
