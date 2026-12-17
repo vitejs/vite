@@ -14,7 +14,7 @@
     "@vitejs/test-worker-exports": "file:./worker-exports"
   },
   "devDependencies": {
-    "miniflare": "^5.20261119.0-beta",
+    "miniflare": "~5.20261207.1",
     "@vitejs/test-resolve-linked": "workspace:*"
   }
 }
