@@ -77,14 +77,15 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
 
 ### Void
 
-1. [Void](https://void.cloud/) detects your Vite project, runs your build script, and deploys the contents of `dist` to Cloudflare Workers. Run the following command from your project root.
+1. Install [Void](https://void.cloud/) in your project with `npm install --save-dev void`.
+2. Run the following command from your project root. Void detects your Vite project, runs your build script, and deploys the contents of `dist` to Cloudflare Workers.
 
    ```bash
    $ npx void deploy --platform cloudflare
    ```
 
-2. If prompted, sign in to Cloudflare and select your account.
-3. Your app is deployed!
+3. If prompted, sign in to Cloudflare and select your account.
+4. Your app is deployed!
 
 Void is the Vite-optimized SDK for deploying static sites and full-stack applications. Built by the same creator as Vite. [Learn more about Void](https://void.cloud/guide).
 
