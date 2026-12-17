@@ -85,7 +85,6 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
    ```
 
 3. If prompted, sign in to Cloudflare and select your account.
-4. Your app is deployed!
 
 Void is the Vite-optimized SDK for deploying static sites and full-stack applications. Built by the same creator as Vite. [Learn more about Void](https://void.cloud/guide).
 
