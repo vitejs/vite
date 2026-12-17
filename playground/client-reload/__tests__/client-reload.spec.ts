@@ -1,7 +1,23 @@
 import path from 'node:path'
-import { type InlineConfig, type ServerOptions, createServer } from 'vite'
+import {
+  type InlineConfig,
+  type ServerOptions,
+  createServer,
+  preview,
+} from 'vite'
 import { describe, expect, onTestFinished, test } from 'vitest'
-import { hmrPorts, isServe, page, ports } from '~utils'
+import {
+  addFile,
+  browser,
+  editFile,
+  hmrPorts,
+  isBuild,
+  isServe,
+  page,
+  ports,
+  removeFile,
+  rootDir,
+} from '~utils'
 
 async function createTestServer(config: InlineConfig) {
   const server = await createServer(config)
@@ -73,3 +89,77 @@ describe.runIf(isServe)('client-reload', () => {
     })
   })
 })
+
+test.runIf(isBuild)(
+  'preview reloads all pages when the output changes',
+  async () => {
+    addFile('output/nested/index.html', '<h1>Nested</h1>')
+    addFile(
+      'output/other.html',
+      '<h1>中文 café</h1><script src="./app.js"></script>',
+    )
+    addFile('output/app.js', 'document.title = "Original"')
+    const server = await preview({
+      root: rootDir,
+      base: '/docs/',
+      appType: 'mpa',
+      build: { outDir: 'output' },
+      preview: { port: 0, watch: true },
+    })
+    onTestFinished(() => server.close())
+
+    const base = server.resolvedUrls.local[0]
+    const other = await browser.newPage()
+    onTestFinished(() => other.close())
+    await page.goto(base + 'nested/')
+    await other.goto(base + 'other.html?query')
+    expect(await other.title()).toBe('Original')
+    expect(await other.textContent('h1')).toBe('中文 café')
+
+    const bothReloaded = Promise.all([
+      page.waitForEvent('load'),
+      other.waitForEvent('load'),
+    ])
+    editFile('output/other.html', (html) =>
+      html.replace('中文 café', 'Updated'),
+    )
+    await bothReloaded
+    expect(await page.textContent('h1')).toBe('Nested')
+    expect(await other.textContent('h1')).toBe('Updated')
+
+    const reloaded = other.waitForEvent('load')
+    editFile('output/app.js', (js) => js.replace('Original', 'Changed'))
+    await reloaded
+    expect(await other.title()).toBe('Changed')
+  },
+)
+
+test.runIf(isBuild)(
+  'preview keeps the current page while the output is empty',
+  async () => {
+    addFile('dist/index.html', '<h1>Before</h1>')
+    const server = await preview({
+      root: rootDir,
+      base: '/app/',
+      preview: { port: 0, watch: true },
+    })
+    onTestFinished(() => server.close())
+
+    const url = server.resolvedUrls.local[0] + 'deep/route?view=1'
+    await page.goto(url)
+    const missing = page.waitForResponse(
+      (response) => response.url() === url && response.status() === 404,
+    )
+    removeFile('dist/index.html')
+    const request = (await missing).request()
+    expect(request.method()).toBe('HEAD')
+    expect(request.headers().accept).toContain('text/html')
+    expect(await page.textContent('h1')).toBe('Before')
+
+    const reloaded = page.waitForEvent('load')
+    addFile('dist/index.html', '<h1>Rebuilt</h1>')
+    await reloaded
+    expect(page.url()).toBe(url)
+    expect(await page.textContent('h1')).toBe('Rebuilt')
+  },
+)
