@@ -117,10 +117,17 @@ if (typeof window !== 'undefined') {
   })
 }
 
+const directQueryRE = /(^\?|&)(?:direct(?:=[^&]*)?(?:&|$))+/g
+const trailingSeparatorRE = /^\?$|&$/
+
+function removeDirectQuery(search: string): string {
+  // Keep bare query flags such as lang.scss intact.
+  return search.replace(directQueryRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 function cleanUrl(pathname: string): string {
   const url = new URL(pathname, 'http://vite.dev')
-  url.searchParams.delete('direct')
-  return url.pathname + url.search
+  return url.pathname + removeDirectQuery(url.search)
 }
 
 let isFirstUpdate = true
