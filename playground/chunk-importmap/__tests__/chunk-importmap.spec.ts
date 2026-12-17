@@ -1,7 +1,14 @@
 import type { OutputAsset, OutputChunk, RolldownOutput } from 'rolldown'
 import { build } from 'vite'
-import { expect, test } from 'vitest'
-import { browserLogs, getColor, isBuild, page, testDir } from '~utils'
+import { beforeAll, describe, expect, test } from 'vitest'
+import {
+  browserLogs,
+  getColor,
+  isBuild,
+  page,
+  testDir,
+  viteTestUrl,
+} from '~utils'
 
 test('should have no 404s', () => {
   browserLogs.forEach((msg) => {
@@ -82,7 +89,8 @@ for (const cssFileName of ['dynamic.css', 'direct-dynamic.css']) {
 
       const getIndexChunk = (output: RolldownOutput) =>
         output.output.find(
-          (file): file is OutputChunk => file.type === 'chunk' && file.isEntry,
+          (file): file is OutputChunk =>
+            file.type === 'chunk' && file.isEntry && file.name === 'index',
         )!
       const getImportMap = (output: RolldownOutput) =>
         JSON.parse(
@@ -125,3 +133,19 @@ for (const cssFileName of ['dynamic.css', 'direct-dynamic.css']) {
     },
   )
 }
+
+describe('page without module script', () => {
+  beforeAll(async () => {
+    await page.goto(viteTestUrl + '/no-module-script.html')
+  })
+
+  test('renders in standards mode', async () => {
+    expect(await page.evaluate(() => document.compatMode)).toBe('CSS1Compat')
+  })
+
+  test.runIf(isBuild)('has the import map at the end of head', async () => {
+    expect(
+      await page.locator('head > title + script[type="importmap"]').count(),
+    ).toBe(1)
+  })
+})
