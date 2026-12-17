@@ -60,7 +60,7 @@
     "oxlint": "^1.97.0",
     "picocolors": "^1.1.1",
     "playwright-chromium": "^1.66.0",
-    "rolldown": "~1.4.0",
+    "rolldown": "~1.5.1",
     "rollup": "^4.59.0",
     "simple-git-hooks": "^2.14.0",
     "tsrs": "7.1.0-rc.4",
