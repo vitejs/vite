@@ -20,13 +20,8 @@
     },
     {
       "groupName": "rolldown-related dependencies",
-      "matchDepNames": [
-        "rolldown",
-        "rolldown-plugin-dts",
-        "tsdown",
-        "@oxc-project/*",
-        "oxc-*",
-      ],
+      "minimumReleaseAge": null,
+      "matchDepNames": ["rolldown", "rolldown-plugin-dts", "tsdown"],
     },
   ],
   "ignoreDeps": [

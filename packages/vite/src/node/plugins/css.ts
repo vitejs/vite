@@ -1134,7 +1134,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       ) {
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
-        // with `experimentalInlineCommonChunks`, a module can be in more than one chunk
+        // with `inlineChunks`, a module can be in more than one chunk
         const collectedStyleIds = new Set<string>()
         // will be populated in order they are used by entry points
         const dynamicImports = new Set<string>()
