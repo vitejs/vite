@@ -75,21 +75,21 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
 
 ## Cloudflare
 
-You can deploy your site to Cloudflare Workers with Void or the Cloudflare CLI without changing your Vite config. Run the commands from your project root with the latest LTS release of Node.js.
-
 ### Void
 
 1. Build your site with `npm run build`.
-2. Deploy the contents of `dist` with [Void](https://void.cloud/). If your app uses client-side routing, add [`--spa`](https://void.cloud/reference/cli/deploy) to serve `index.html` for paths that don't match a file.
+2. Deploy the contents of `dist` with [Void](https://void.cloud/). If the Void CLI isn't installed, `npx` will download it for you.
 
    ```bash
    $ npx void deploy --dir dist --platform cloudflare
    ```
 
+   If your app uses client-side routing, add [`--spa`](https://void.cloud/reference/cli/deploy) to serve `index.html` for paths that don't match a file.
+
 3. If prompted, sign in to Cloudflare and select your account.
 4. Open the URL that Void prints in your terminal.
 
-### Cloudflare Workers
+### Cloudflare Workers CLI {#cloudflare-workers}
 
 1. Install the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) with `npm install --save-dev cf`.
 2. Run `npx cf auth login` and sign in to Cloudflare in your browser.
@@ -97,6 +97,15 @@ You can deploy your site to Cloudflare Workers with Void or the Cloudflare CLI w
 4. Run `npx cf deploy ./dist` to [deploy the static files](https://developers.cloudflare.com/cf/projects/#deploy-a-static-assets-directory) to Cloudflare Workers.
 
 If your app also needs a backend API, use the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) to run your Worker locally and deploy it alongside your frontend.
+
+### Cloudflare Workers with Git
+
+1. Push your project to GitHub or GitLab.
+2. In the [Cloudflare dashboard](https://dash.cloudflare.com/), go to **Workers & Pages** and select **Create application**.
+3. Choose your Git provider, authorize Cloudflare if prompted, and select your repository.
+4. Review the build settings and select **Save and Deploy**.
+
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) automatically builds and deploys your site when you push to the production branch. To connect an existing Worker, go to **Settings > Builds** and select **Connect**.
 
 ## Netlify
 
