@@ -113,7 +113,7 @@ composes: bar from '@/css/bar.module.css';
       configFile: false,
       css: {
         modules: {
-          generateScopedName: 'custom__[hash:base64:5]',
+          generateScopedName: '[name]_[ext]__[local]___[hash:base64:5]',
         },
       },
     })
@@ -121,17 +121,121 @@ composes: bar from '@/css/bar.module.css';
 .foo {
   color: red;
 }`
-    const result1 = await transform(css, '/foo.module.css') // server
-    const result2 = await transform(css, '/foo.module.css?direct') // client
-    expect(result1.code).toBe(result2.code)
+    const result1 = await transform(css, '/foo.module.css')
+    const result2 = await transform(css, '/foo.module.css?direct')
+    const result3 = await transform(css, '/foo.module.css?inline')
+    const result4 = await transform(css, '/foo.module.css?inline=true')
+    const result5 = await transform(css, '/foo.module.css?direct&inline')
+    const result6 = await transform(css, '/foo.module.css?inline&direct')
+    expect(result2.code).toBe(result1.code)
+    expect(result3.code).toBe(result1.code)
+    expect(result4.code).toBe(result1.code)
+    expect(result5.code).toBe(result1.code)
+    expect(result6.code).toBe(result1.code)
+  })
+
+  test('custom generateScopedName with hashPrefix and ?inline', async () => {
+    const { transform: transformWithPrefix } = await createCssPluginTransform({
+      configFile: false,
+      css: {
+        modules: {
+          generateScopedName: '[local]_[hash:base64:5]',
+          hashPrefix: 'prefix',
+        },
+      },
+    })
+    const { transform: transformWithoutPrefix } =
+      await createCssPluginTransform({
+        configFile: false,
+        css: {
+          modules: {
+            generateScopedName: '[local]_[hash:base64:5]',
+          },
+        },
+      })
+    const css = `.foo { color: red; }`
+    const normal = await transformWithPrefix(css, '/foo.module.css')
+    const inlined = await transformWithPrefix(css, '/foo.module.css?inline')
+    const unprefixed = await transformWithoutPrefix(css, '/foo.module.css')
+    expect(inlined.code).toBe(normal.code)
+    expect(normal.code).not.toBe(unprefixed.code)
+  })
+
+  test('custom function generateScopedName receives filename without ?inline', async () => {
+    const seenFilenames: string[] = []
+    const { transform } = await createCssPluginTransform({
+      configFile: false,
+      css: {
+        modules: {
+          generateScopedName(name, filename) {
+            seenFilenames.push(filename)
+            return `${name}_${path.basename(filename)}`
+          },
+        },
+      },
+    })
+    const css = `.foo { color: red; }`
+    const normal = await transform(css, '/foo.module.css')
+    const inlined = await transform(css, '/foo.module.css?inline')
+    expect(inlined.code).toBe(normal.code)
+    expect(seenFilenames).toStrictEqual(['/foo.module.css', '/foo.module.css'])
+  })
+
+  test('Vue SFC <style module> blocks stay distinct while matching ?inline', async () => {
+    const { transform } = await createCssPluginTransform({
+      configFile: false,
+      css: {
+        modules: {
+          generateScopedName: '[local]_[hash:base64:5]',
+        },
+      },
+    })
+    const css = `.foo { color: red; }`
+    const block0 = await transform(
+      css,
+      '/App.vue?vue&type=style&index=0&lang.module.css',
+    )
+    const block0Inline = await transform(
+      css,
+      '/App.vue?vue&type=style&index=0&inline&lang.module.css',
+    )
+    const block1 = await transform(
+      css,
+      '/App.vue?vue&type=style&index=1&lang.module.css',
+    )
+    expect(block0Inline.code).toBe(block0.code)
+    expect(block1.code).not.toBe(block0.code)
+  })
+
+  test('non-module CSS preserves ?inline on PostCSS source.input.from', async () => {
+    let seenFrom: string | undefined
+    const { transform } = await createCssPluginTransform({
+      configFile: false,
+      css: {
+        postcss: {
+          plugins: [
+            {
+              postcssPlugin: 'record-from',
+              Once(root) {
+                seenFrom = root.source?.input.from
+              },
+            },
+          ],
+        },
+      },
+    })
+    await transform(`.foo { color: red; }`, '/foo.css?inline&query=1')
+    expect(seenFrom).toBe('/foo.css?inline&query=1')
   })
 
   test('custom generateScopedName with lightningcss', async () => {
     const { transform } = await createCssPluginTransform({
       configFile: false,
       css: {
-        modules: {
-          generateScopedName: 'custom__[hash:base64:5]',
+        lightningcss: {
+          cssModules: {
+            pattern: '[name]__[local]___[hash]',
+          },
         },
         transformer: 'lightningcss',
       },
@@ -140,9 +244,28 @@ composes: bar from '@/css/bar.module.css';
 .foo {
   color: red;
 }`
-    const result1 = await transform(css, '/foo.module.css') // server
-    const result2 = await transform(css, '/foo.module.css?direct') // client
-    expect(result1.code).toBe(result2.code)
+    const result1 = await transform(css, '/foo.module.css')
+    const result2 = await transform(css, '/foo.module.css?direct')
+    const result3 = await transform(css, '/foo.module.css?inline')
+    const result4 = await transform(css, '/foo.module.css?direct&inline')
+    expect(result2.code).toBe(result1.code)
+    expect(result3.code).toBe(result1.code)
+    expect(result4.code).toBe(result1.code)
+
+    const block0 = await transform(
+      css,
+      '/App.vue?vue&type=style&index=0&lang.module.css',
+    )
+    const block0Inline = await transform(
+      css,
+      '/App.vue?vue&type=style&index=0&inline&lang.module.css',
+    )
+    const block1 = await transform(
+      css,
+      '/App.vue?vue&type=style&index=1&lang.module.css',
+    )
+    expect(block0Inline.code).toBe(block0.code)
+    expect(block1.code).not.toBe(block0.code)
   })
 })
 
