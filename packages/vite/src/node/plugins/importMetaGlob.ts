@@ -42,6 +42,7 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
 
   return {
     name: 'vite:import-glob',
+    perEnvironmentStartEndDuringDev: true,
     applyToEnvironment(environment) {
       if (environment.config.isBundled) {
         return nativeImportGlobPlugin({
