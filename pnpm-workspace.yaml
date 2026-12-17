@@ -68,8 +68,11 @@ allowBuilds:
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
+  # rolldown-related dependencies
   - rolldown
   - '@rolldown/binding-*'
+  - rolldown-plugin-dts
+  - tsdown
   - '@vitejs/devtools'
   - '@vitejs/devtools-*'
   - napi-windows-process-start-time@0.1.0
