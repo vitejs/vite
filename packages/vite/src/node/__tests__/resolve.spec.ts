@@ -1,7 +1,11 @@
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { OutputAsset, RolldownOutput } from 'rolldown'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
 import type { EnvironmentOptions, InlineConfig } from '../config'
+import { createIdResolver } from '../idResolver'
+import { getAliasPatternMatcher } from '../plugins/preAlias'
 import { resolveSubpathImports } from '../plugins/resolve'
 import { createServer } from '../server'
 import { createServerModuleRunner } from '../ssr/runtime/serverModuleRunner'
@@ -376,6 +380,16 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(normalizePath(join(fixtureDir, '$&/index.js')))
   })
 
+  test('$& in a string alias with a query is inserted literally', async () => {
+    const resolved = await resolveWithAlias(
+      { '@dollar-ampersand': join(fixtureDir, '$&/index.js') },
+      '@dollar-ampersand?raw',
+    )
+    expect(resolved?.id).toBe(
+      normalizePath(join(fixtureDir, '$&/index.js')) + '?raw',
+    )
+  })
+
   test('capture groups in regex replacement still work', async () => {
     const resolved = await resolveWithAlias(
       [
@@ -389,5 +403,95 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(
       normalizePath(join(fixtureDir, 'regex-target/file.js')),
     )
+  })
+})
+
+describe('string alias with a query', () => {
+  const root = join(import.meta.dirname, 'fixtures/alias-query')
+  const config: InlineConfig = {
+    root,
+    configFile: false,
+    logLevel: 'error',
+    resolve: {
+      alias: {
+        'pkg/css/sub': join(root, 'sub.css'),
+        'pkg/css': join(root, 'all.css'),
+        'asset.css': join(root, 'sub.css'),
+      },
+    },
+  }
+
+  test('dev and internal resolvers match the exact alias before its prefix', async () => {
+    const server = await createServer({
+      ...config,
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { middlewareMode: true, ws: false },
+    })
+    onTestFinished(() => server.close())
+
+    const environment = server.environments.client
+    const resolve = createIdResolver(server.config)
+    for (const query of ['', '?url', '?raw&other=true']) {
+      const id = `pkg/css/sub${query}`
+      const expected = normalizePath(join(root, 'sub.css')) + query
+      expect((await environment.pluginContainer.resolveId(id))?.id).toBe(
+        expected,
+      )
+      expect(await resolve(environment, id)).toBe(expected)
+      expect(await resolve(environment, id, undefined, true)).toBe(expected)
+    }
+
+    const matchAlias = getAliasPatternMatcher(server.config.resolve.alias)
+    expect(matchAlias('asset.css?url')).toBe(true)
+    expect(matchAlias('asset-css?url')).toBe(false)
+    expect(matchAlias('asset.cssx?url')).toBe(false)
+    expect(await resolve(environment, 'asset.css?url', undefined, true)).toBe(
+      normalizePath(join(root, 'sub.css')) + '?url',
+    )
+    expect(
+      await resolve(environment, 'asset-css?url', undefined, true),
+    ).toBeUndefined()
+    expect(
+      await resolve(environment, 'asset.cssx?url', undefined, true),
+    ).toBeUndefined()
+  })
+
+  test('raw imports of aliased dependencies are not optimized', async () => {
+    const dependency = fileURLToPath(import.meta.resolve('picocolors'))
+    const server = await createServer({
+      ...config,
+      resolve: { alias: { 'color-source': dependency } },
+      optimizeDeps: { entries: [] },
+      server: { middlewareMode: true, ws: false },
+    })
+    onTestFinished(() => server.close())
+
+    const environment = server.environments.client
+    const resolved = await environment.pluginContainer.resolveId(
+      'color-source?raw',
+      join(root, 'entry.js'),
+    )
+    expect(resolved?.id).toMatch(/\/picocolors(?:\.browser)?\.js\?raw(?:&|$)/)
+    expect(environment.depsOptimizer).toBeDefined()
+    expect(
+      environment.depsOptimizer?.metadata.discovered['color-source?raw'],
+    ).toBeUndefined()
+  })
+
+  test('build resolves the asset through the exact alias', async () => {
+    const result = (await build({
+      ...config,
+      build: {
+        write: false,
+        assetsInlineLimit: 0,
+        rolldownOptions: { input: join(root, 'entry.js') },
+      },
+    })) as RolldownOutput
+
+    const assets = result.output.filter(
+      (o): o is OutputAsset => o.type === 'asset',
+    )
+    expect(assets).toHaveLength(1)
+    expect(assets[0].names).toContain('sub.css')
   })
 })

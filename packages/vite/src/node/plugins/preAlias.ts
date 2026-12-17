@@ -7,7 +7,8 @@ import type {
   DevEnvironment,
   ResolvedConfig,
 } from '..'
-import { cleanUrl, withTrailingSlash } from '../../shared/utils'
+import { cleanUrl } from '../../shared/utils'
+import { SPECIAL_QUERY_RE } from '../constants'
 import { isDepOptimizationDisabled } from '../optimizer'
 import type { Plugin } from '../plugin'
 import {
@@ -69,6 +70,7 @@ export function preAliasPlugin(config: ResolvedConfig): Plugin {
               path.isAbsolute(resolvedId) &&
               (isInNodeModules(resolvedId) ||
                 optimizeDeps.include?.includes(id)) &&
+              !SPECIAL_QUERY_RE.test(resolved.id) &&
               isOptimizable(resolvedId, optimizeDeps) &&
               (!ssr || optimizeAliasReplacementForSSR(resolvedId, optimizeDeps))
             ) {
@@ -103,7 +105,7 @@ function optimizeAliasReplacementForSSR(
   return false
 }
 
-// In sync with rollup plugin alias logic
+// In sync with getAliasPluginEntries
 function matches(pattern: string | RegExp, importee: string) {
   if (pattern instanceof RegExp) {
     return pattern.test(importee)
@@ -114,7 +116,9 @@ function matches(pattern: string | RegExp, importee: string) {
   if (importee === pattern) {
     return true
   }
-  return importee.startsWith(withTrailingSlash(pattern))
+  return (
+    importee.startsWith(`${pattern}/`) || importee.startsWith(`${pattern}?`)
+  )
 }
 
 function getAliasPatterns(

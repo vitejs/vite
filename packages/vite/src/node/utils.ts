@@ -1849,6 +1849,21 @@ export function normalizeAlias(o: AliasOptions = []): Alias[] {
       )
 }
 
+export function getAliasPluginEntries(aliases: Alias[]): Alias[] {
+  return aliases.map((alias) => {
+    if (typeof alias.find !== 'string') return alias
+
+    // Both alias plugins match string entries only at the end of the ID or
+    // before a slash. Also match query suffixes, preserving the delimiter and
+    // the literal replacement semantics of string aliases.
+    return {
+      ...alias,
+      find: new RegExp(`^${escapeRegex(alias.find)}($|[/?])`),
+      replacement: alias.replacement.replaceAll('$', '$$$$') + '$1',
+    }
+  })
+}
+
 // https://github.com/vitejs/vite/issues/1363
 // work around https://github.com/rollup/plugins/issues/759
 function normalizeSingleAlias({

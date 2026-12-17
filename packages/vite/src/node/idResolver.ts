@@ -7,6 +7,7 @@ import { oxcResolvePlugin } from './plugins/resolve'
 import type { InternalResolveOptions } from './plugins/resolve'
 import type { EnvironmentPluginContainer } from './server/pluginContainer'
 import { createEnvironmentPluginContainer } from './server/pluginContainer'
+import { getAliasPluginEntries } from './utils'
 
 export type ResolveIdFn = (
   environment: PartialEnvironment,
@@ -56,11 +57,12 @@ export function createIdResolver(
   ): Promise<PartialResolvedId | null> {
     let pluginContainer = pluginContainerMap.get(environment)
     if (!pluginContainer) {
+      const entries = getAliasPluginEntries(environment.config.resolve.alias)
       pluginContainer = await createEnvironmentPluginContainer(
         environment as Environment,
         [
           // @ts-expect-error  the aliasPlugin uses rollup types
-          aliasPlugin({ entries: environment.config.resolve.alias }),
+          aliasPlugin({ entries }),
           ...oxcResolvePlugin(
             {
               root: config.root,
@@ -96,10 +98,11 @@ export function createIdResolver(
   ): Promise<PartialResolvedId | null> {
     let pluginContainer = aliasOnlyPluginContainerMap.get(environment)
     if (!pluginContainer) {
+      const entries = getAliasPluginEntries(environment.config.resolve.alias)
       pluginContainer = await createEnvironmentPluginContainer(
         environment as Environment,
         // @ts-expect-error  the aliasPlugin uses rollup types
-        [aliasPlugin({ entries: environment.config.resolve.alias })],
+        [aliasPlugin({ entries })],
         undefined,
         false,
       )
