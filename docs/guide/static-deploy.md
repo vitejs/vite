@@ -77,7 +77,7 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
 
 ### Void
 
-1. [Void](https://void.cloud/) detects your Vite project and deploys the contents of `dist` to Cloudflare Workers. Run the following command from your project root.
+1. [Void](https://void.cloud/) detects your Vite project, runs your build script, and deploys the contents of `dist` to Cloudflare Workers. Run the following command from your project root.
 
    ```bash
    $ npx void deploy --platform cloudflare
