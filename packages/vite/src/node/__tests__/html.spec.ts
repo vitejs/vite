@@ -1,9 +1,16 @@
+import { parse } from 'parse5'
 import type { OutputBundle, OutputChunk } from 'rolldown'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
-import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
+import type { MinimalPluginContextWithoutEnvironment } from '../plugin'
+import {
+  applyHtmlTransforms,
+  buildHtmlPlugin,
+  getCssFilesForChunk,
+  postImportMapHook,
+} from '../plugins/html'
 import { normalizePath } from '../utils'
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
@@ -295,4 +302,112 @@ describe('getCssFilesForChunk', () => {
       'a.css',
     ])
   })
+})
+
+describe('postImportMapHook with build.chunkImportMap', () => {
+  const importMapTag = '<script type="importmap">{"imports":{}}</script>'
+
+  async function transform(
+    html: string,
+    {
+      cspNonce,
+      importMap = '{"imports":{}}',
+      warn = vi.fn(),
+    }: { cspNonce?: string; importMap?: string; warn?: () => void } = {},
+  ) {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        html: { cspNonce },
+        build: { chunkImportMap: true },
+      },
+      'build',
+    )
+    const bundle = {
+      'importmap.json': {
+        type: 'asset',
+        fileName: 'importmap.json',
+        source: importMap,
+      },
+    } as unknown as OutputBundle
+    return postImportMapHook(config).call(
+      { warn } as unknown as MinimalPluginContextWithoutEnvironment,
+      html,
+      { path: '/index.html', filename: '/index.html', bundle },
+    ) as string
+  }
+
+  test('injects at the end of head when there is no module script', async () => {
+    const html = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Classic</title>
+  </head>
+</html>`
+    expect(await transform(html)).toBe(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Classic</title>
+    ${importMapTag}
+  </head>
+</html>`)
+  })
+
+  for (const html of [
+    '<!-- generated -->\n<!DOCTYPE html>\n<head><title>Classic</title></head>',
+    '<!doctype html>\n<title>Classic</title>\n<body><p>Classic</p></body>',
+    '<!doctype html>\n<html lang="en">\n<p>Classic</p>\n</html>',
+    '<!doctype html>\n<p>Classic</p>',
+    '<!DOCTYPE html SYSTEM "about:legacy-compat">\n<p>Classic</p>',
+  ]) {
+    test(`keeps standards mode: ${JSON.stringify(html)}`, async () => {
+      const result = await transform(html)
+      expect(result).toContain(importMapTag)
+      expect(parse(result).mode).toBe('no-quirks')
+    })
+  }
+
+  test('keeps $ patterns in the import map and nonce', async () => {
+    const importMap = `{"imports":{"/$'$&/a-1.js":"/$'$&/a-2.js"}}`
+    const tag = `<script type="importmap" nonce="$$CSP_NONCE$$">${importMap}</script>`
+    for (const html of ['<html><p>Classic</p></html>', '<!doctype html>']) {
+      expect(
+        await transform(html, { cspNonce: '$$CSP_NONCE$$', importMap }),
+      ).toContain(tag)
+    }
+  })
+
+  test('warns when the page has its own import map and no module script', async () => {
+    const warn = vi.fn()
+    const html = `<head>
+  <script type="importmap">{"imports":{"/foo":"/bar"}}</script>
+</head>`
+    expect(await transform(html, { warn })).toBe(`<head>
+  <script type="importmap">{"imports":{"/foo":"/bar"}}</script>
+  ${importMapTag}
+</head>`)
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  test('injects before a modulepreload link without a module script', async () => {
+    const html = `<head>
+  <link rel="modulepreload" href="/index.js">
+</head>`
+    expect(await transform(html)).toBe(`<head>
+${importMapTag}
+  <link rel="modulepreload" href="/index.js">
+</head>`)
+  })
+})
+
+test('applyHtmlTransforms keeps $ patterns in tags injected without body', async () => {
+  const html = await applyHtmlTransforms(
+    '<html><p>Classic</p></html>',
+    [() => [{ tag: 'script', children: "$'$&", injectTo: 'body' }]],
+    {} as MinimalPluginContextWithoutEnvironment,
+    { path: '/index.html', filename: '/index.html' },
+  )
+  expect(html).toContain("<script>$'$&</script>")
 })
