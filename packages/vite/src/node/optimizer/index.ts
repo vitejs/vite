@@ -370,7 +370,6 @@ export function addOptimizedDepInfo(
 ): OptimizedDepInfo {
   metadata[type][depInfo.id] = depInfo
   metadata.depInfoList.push(depInfo)
-  // keep the first entry for a file, matching the previous linear lookup
   if (!metadata.depInfoFileMap.has(depInfo.file)) {
     metadata.depInfoFileMap.set(depInfo.file, depInfo)
   }
