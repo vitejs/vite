@@ -73,6 +73,87 @@ You may configure the port of the server by passing the `--port` flag as an argu
 
 Now the `preview` command will launch the server at `http://localhost:8080`.
 
+## Cloudflare
+
+### Void
+
+You can use [Void](https://void.cloud/) to deploy the contents of `dist` to your Cloudflare account without changing your Vite config.
+
+```bash
+$ npm run build
+$ npx void deploy --dir dist --platform cloudflare
+```
+
+If your app uses client-side routing, add `--spa` to the [deploy command](https://void.cloud/reference/cli/deploy) to serve `index.html` for paths that don't match a file.
+
+### Cloudflare Workers
+
+The [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) provides integration with Cloudflare Workers and uses Vite's Environment API to run your server-side code in the Cloudflare Workers runtime during development.
+
+To add Cloudflare Workers to an existing Vite project, install the plugin and add it to your config:
+
+```bash
+$ npm install --save-dev @cloudflare/vite-plugin
+```
+
+```js [vite.config.js]
+import { cloudflare } from '@cloudflare/vite-plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [cloudflare()],
+})
+```
+
+```jsonc [wrangler.jsonc]
+{
+  "name": "my-vite-app",
+}
+```
+
+After running `npm run build`, your application can now be deployed with `npx wrangler deploy`.
+
+You can also easily add backend APIs to your Vite application to securely communicate with Cloudflare resources. This runs in the Workers runtime during development and deploys alongside your frontend. See the [Cloudflare Vite plugin tutorial](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) for a complete walkthrough.
+
+## Netlify
+
+### Netlify CLI
+
+1. Install the [Netlify CLI](https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli/) via `npm install -g netlify-cli`.
+2. Create a new site using `netlify init`.
+3. Deploy using `netlify deploy`.
+
+The Netlify CLI will share with you a preview URL to inspect. When you are ready to go into production, use the `prod` flag: `netlify deploy --prod`.
+
+### Netlify with Git
+
+1. Push your code to a git repository (GitHub, GitLab, BitBucket, Azure DevOps).
+2. [Import the project](https://app.netlify.com/start) to Netlify.
+3. Choose the branch, output directory, and set up environment variables if applicable.
+4. Click on **Deploy**.
+5. Your Vite app is deployed!
+
+After your project has been imported and deployed, all subsequent pushes to branches other than the production branch along with pull requests will generate [Preview Deployments](https://docs.netlify.com/deploy/deploy-types/deploy-previews/), and all changes made to the Production Branch (commonly “main”) will result in a [Production Deployment](https://docs.netlify.com/deploy/deploy-overview/#definitions).
+
+## Vercel
+
+### Vercel CLI
+
+1. Install the [Vercel CLI](https://vercel.com/cli) via `npm i -g vercel` and run `vercel` to deploy.
+2. Vercel will detect that you are using Vite and will enable the correct settings for your deployment.
+3. Your application is deployed! (e.g. [vite-vue-template.vercel.app](https://vite-vue-template.vercel.app/))
+
+### Vercel with Git
+
+1. Push your code to your git repository (GitHub, GitLab, Bitbucket).
+2. [Import your Vite project](https://vercel.com/new) into Vercel.
+3. Vercel will detect that you are using Vite and will enable the correct settings for your deployment.
+4. Your application is deployed! (e.g. [vite-vue-template.vercel.app](https://vite-vue-template.vercel.app/))
+
+After your project has been imported and deployed, all subsequent pushes to branches will generate [Preview Deployments](https://vercel.com/docs/deployments/environments#preview-environment-pre-production), and all changes made to the Production Branch (commonly “main”) will result in a [Production Deployment](https://vercel.com/docs/deployments/environments#production-environment).
+
+Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/git).
+
 ## GitHub Pages
 
 1. **Update Vite Config**
@@ -128,105 +209,6 @@ Now the `preview` command will launch the server at `http://localhost:8080`.
      rules:
        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
    ```
-
-## Netlify
-
-### Netlify CLI
-
-1. Install the [Netlify CLI](https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli/) via `npm install -g netlify-cli`.
-2. Create a new site using `netlify init`.
-3. Deploy using `netlify deploy`.
-
-The Netlify CLI will share with you a preview URL to inspect. When you are ready to go into production, use the `prod` flag: `netlify deploy --prod`.
-
-### Netlify with Git
-
-1. Push your code to a git repository (GitHub, GitLab, BitBucket, Azure DevOps).
-2. [Import the project](https://app.netlify.com/start) to Netlify.
-3. Choose the branch, output directory, and set up environment variables if applicable.
-4. Click on **Deploy**.
-5. Your Vite app is deployed!
-
-After your project has been imported and deployed, all subsequent pushes to branches other than the production branch along with pull requests will generate [Preview Deployments](https://docs.netlify.com/deploy/deploy-types/deploy-previews/), and all changes made to the Production Branch (commonly “main”) will result in a [Production Deployment](https://docs.netlify.com/deploy/deploy-overview/#definitions).
-
-## Vercel
-
-### Vercel CLI
-
-1. Install the [Vercel CLI](https://vercel.com/cli) via `npm i -g vercel` and run `vercel` to deploy.
-2. Vercel will detect that you are using Vite and will enable the correct settings for your deployment.
-3. Your application is deployed! (e.g. [vite-vue-template.vercel.app](https://vite-vue-template.vercel.app/))
-
-### Vercel with Git
-
-1. Push your code to your git repository (GitHub, GitLab, Bitbucket).
-2. [Import your Vite project](https://vercel.com/new) into Vercel.
-3. Vercel will detect that you are using Vite and will enable the correct settings for your deployment.
-4. Your application is deployed! (e.g. [vite-vue-template.vercel.app](https://vite-vue-template.vercel.app/))
-
-After your project has been imported and deployed, all subsequent pushes to branches will generate [Preview Deployments](https://vercel.com/docs/deployments/environments#preview-environment-pre-production), and all changes made to the Production Branch (commonly “main”) will result in a [Production Deployment](https://vercel.com/docs/deployments/environments#production-environment).
-
-Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/git).
-
-## Cloudflare
-
-### Cloudflare Workers
-
-The [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) provides integration with Cloudflare Workers and uses Vite's Environment API to run your server-side code in the Cloudflare Workers runtime during development.
-
-To add Cloudflare Workers to an existing Vite project, install the plugin and add it to your config:
-
-```bash
-$ npm install --save-dev @cloudflare/vite-plugin
-```
-
-```js [vite.config.js]
-import { cloudflare } from '@cloudflare/vite-plugin'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [cloudflare()],
-})
-```
-
-```jsonc [wrangler.jsonc]
-{
-  "name": "my-vite-app",
-}
-```
-
-After running `npm run build`, your application can now be deployed with `npx wrangler deploy`.
-
-You can also easily add backend APIs to your Vite application to securely communicate with Cloudflare resources. This runs in the Workers runtime during development and deploys alongside your frontend. See the [Cloudflare Vite plugin tutorial](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) for a complete walkthrough.
-
-### Cloudflare Pages
-
-#### Cloudflare Pages with Git
-
-Cloudflare Pages gives you a way to deploy directly to Cloudflare without having to manage a Wrangler file.
-
-1. Push your code to your git repository (GitHub, GitLab).
-2. Log in to the Cloudflare dashboard and select your account in **Account Home** > **Workers & Pages**.
-3. Select **Create a new Project** and the **Pages** option, then select Git.
-4. Select the git project you want to deploy and click **Begin setup**
-5. Select the corresponding framework preset in the build setting depending on the Vite framework you have selected. Otherwise enter your build commands for your project and your expected output directory.
-6. Then save and deploy!
-7. Your application is deployed! (e.g `https://<PROJECTNAME>.pages.dev/`)
-
-After your project has been imported and deployed, all subsequent pushes to branches will generate [Preview Deployments](https://developers.cloudflare.com/pages/platform/preview-deployments/) unless specified not to in your [branch build controls](https://developers.cloudflare.com/pages/platform/branch-build-controls/). All changes to the Production Branch (commonly "main") will result in a Production Deployment.
-
-You can also add custom domains and handle custom build settings on Pages. Learn more about [Cloudflare Pages Git Integration](https://developers.cloudflare.com/pages/configuration/git-integration/).
-
-### Void
-
-You can use [Void](https://void.cloud/) to deploy the contents of `dist` to your Cloudflare account without changing your Vite config.
-
-```bash
-$ npm run build
-$ npx void deploy --dir dist --platform cloudflare
-```
-
-If your app uses client-side routing, add `--spa` to the [deploy command](https://void.cloud/reference/cli/deploy) to serve `index.html` for paths that don't match a file.
 
 ## Google Firebase
 
