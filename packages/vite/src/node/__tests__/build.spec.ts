@@ -671,7 +671,7 @@ describe('build', () => {
             input: { a: join(root, 'a.js'), b: join(root, 'b.js') },
             output: {
               codeSplitting: {
-                experimentalInlineCommonChunks: { maxSize: 256 },
+                inlineChunks: { maxSize: 256 },
               },
             },
           },
@@ -783,7 +783,7 @@ describe('build', () => {
           input: [resolve(root, 'a.js'), resolve(root, 'b.js')],
           output: {
             codeSplitting: {
-              experimentalInlineCommonChunks: { maxSize: 10_000 },
+              inlineChunks: { maxSize: 10_000 },
             },
           },
         },
