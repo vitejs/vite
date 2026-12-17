@@ -942,7 +942,6 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           output.facadeModuleId
         ) {
           const key = normalizePath(output.facadeModuleId)
-          // keep the first match, same as `find`
           if (!entryChunkMap.has(key)) {
             entryChunkMap.set(key, output)
           }
