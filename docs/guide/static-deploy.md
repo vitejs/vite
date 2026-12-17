@@ -217,6 +217,17 @@ After your project has been imported and deployed, all subsequent pushes to bran
 
 You can also add custom domains and handle custom build settings on Pages. Learn more about [Cloudflare Pages Git Integration](https://developers.cloudflare.com/pages/configuration/git-integration/).
 
+### Void
+
+You can use [Void](https://void.cloud/) to deploy the contents of `dist` to your Cloudflare account without changing your Vite config.
+
+```bash
+$ npm run build
+$ npx void deploy --dir dist --platform cloudflare
+```
+
+If your app uses client-side routing, add `--spa` to the [deploy command](https://void.cloud/reference/cli/deploy) to serve `index.html` for paths that don't match a file.
+
 ## Google Firebase
 
 1. Install [firebase-tools](https://www.npmjs.com/package/firebase-tools) via `npm i -g firebase-tools`.
