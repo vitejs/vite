@@ -94,14 +94,38 @@ export function resolveChokidarOptions(
   return resolvedWatchOptions
 }
 
-export function convertToWatcherOptions(
-  options: WatchOptions | undefined,
-): WatcherOptions['watcher'] {
-  if (!options) return
+// `chokidar` is accepted for backwards compatibility with Rollup.
+type BuildWatchOptions = WatcherOptions & { chokidar?: WatchOptions }
+
+export function resolveBuildWatchOptions(
+  { chokidar: rolldownChokidar, ...rolldownWatch }: BuildWatchOptions,
+  { chokidar: buildChokidar, ...buildWatch }: BuildWatchOptions,
+  logger: Logger,
+): WatcherOptions {
+  const { usePolling, interval, ...unsupported } = {
+    ...rolldownChokidar,
+    ...buildChokidar,
+  }
+  const keys = Object.keys(unsupported)
+  if (keys.length) {
+    logger.warn(
+      `Unsupported build.watch.chokidar options: ${keys.join(', ')}. ` +
+        `Only usePolling and interval are forwarded to Rolldown.` +
+        (keys.includes('ignored')
+          ? ' Use build.watch.exclude for string or RegExp ignore patterns.'
+          : ''),
+    )
+  }
 
   return {
-    usePolling: options.usePolling,
-    pollInterval: options.interval,
+    ...rolldownWatch,
+    ...buildWatch,
+    watcher: {
+      usePolling,
+      pollInterval: interval,
+      ...rolldownWatch.watcher,
+      ...buildWatch.watcher,
+    },
   }
 }
 
