@@ -51,7 +51,7 @@ export function getNodeModulesPackageRoot(
 const virtualSourceRE = /^(?:dep:|browser-external:|virtual:)|\0/
 
 export interface SourceMapLike {
-  sources: string[]
+  sources: (string | null)[]
   sourcesContent?: (string | null)[]
   sourceRoot?: string
 }
@@ -174,6 +174,14 @@ export function applySourcemapIgnoreList(
   if (x_google_ignoreList === undefined) {
     x_google_ignoreList = []
   }
+  // `ignoreList` is the standardized field and Chrome prefers it over the
+  // deprecated `x_google_ignoreList` extension when both are present, so
+  // the matched indexes are added to both to keep them in sync.
+  // https://github.com/vitejs/vite/issues/24440
+  let { ignoreList } = map
+  if (ignoreList === undefined) {
+    ignoreList = []
+  }
   if (map.sources) {
     for (
       let sourcesIndex = 0;
@@ -183,24 +191,30 @@ export function applySourcemapIgnoreList(
       const sourcePath = map.sources[sourcesIndex]
       if (!sourcePath) continue
 
-      const ignoreList = sourcemapIgnoreList(
+      const shouldIgnore = sourcemapIgnoreList(
         path.isAbsolute(sourcePath)
           ? sourcePath
           : path.resolve(path.dirname(sourcemapPath), sourcePath),
         sourcemapPath,
       )
-      if (logger && typeof ignoreList !== 'boolean') {
+      if (logger && typeof shouldIgnore !== 'boolean') {
         logger.warn('sourcemapIgnoreList function must return a boolean.')
       }
 
-      if (ignoreList && !x_google_ignoreList.includes(sourcesIndex)) {
-        x_google_ignoreList.push(sourcesIndex)
+      if (shouldIgnore) {
+        if (!x_google_ignoreList.includes(sourcesIndex)) {
+          x_google_ignoreList.push(sourcesIndex)
+        }
+        if (!ignoreList.includes(sourcesIndex)) {
+          ignoreList.push(sourcesIndex)
+        }
       }
     }
 
     if (x_google_ignoreList.length > 0) {
       if (!map.x_google_ignoreList)
         map.x_google_ignoreList = x_google_ignoreList
+      if (!map.ignoreList) map.ignoreList = ignoreList
     }
   }
 }

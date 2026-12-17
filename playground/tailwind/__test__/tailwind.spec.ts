@@ -12,6 +12,13 @@ test('should render', async () => {
   expect(await page.textContent('#pagetitle')).toBe('Page title')
 })
 
+test('transforms Tailwind in CSS ?url imports', async () => {
+  const element = page.locator('.url-import')
+  await expect
+    .poll(() => element.evaluate((el) => getComputedStyle(el).display))
+    .toBe('flex')
+})
+
 test.runIf(isServe && !isBundledDev)(
   'full reload happens when the HTML is changed',
   async () => {

@@ -126,6 +126,7 @@ export type {
   DevEnvironmentOptions,
   ResolvedDevEnvironmentOptions,
   ResolvedDevToolsConfig,
+  ResolvedEnvironmentOptions,
 } from './config'
 export type { HtmlAssetSource } from './assetSource'
 export type {

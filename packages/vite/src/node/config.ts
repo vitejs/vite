@@ -223,7 +223,8 @@ export interface DevEnvironmentOptions {
   sourcemap?: boolean | { js?: boolean; css?: boolean }
   /**
    * Whether or not to ignore-list source files in the dev server sourcemap, used to populate
-   * the [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension).
+   * the `ignoreList` source map field (formerly known as the
+   * [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension)).
    *
    * By default, it excludes all paths containing `node_modules`. You can pass `false` to
    * disable this behavior, or, for full control, a function that takes the source path and
@@ -1404,14 +1405,14 @@ function resolveDepOptimizationOptions(
 
     // NOTE: the following options can be converted but probably not worth it
     // - sourceRoot
-    // - sourcesContent (`output.sourcemapExcludeSources` is not supported by rolldown)
+    // - sourcesContent
     // - drop
     // - dropLabels
     // - mangleProps, reserveProps, mangleQuoted, mangleCache
     // - minifyWhitespace, minifyIdentifiers, minifySyntax
     // - lineLimit
     // - charset
-    // - pure (`treeshake.manualPureFunctions` is not supported by rolldown)
+    // - pure
     // - alias (it probably does not work the same with `resolve.alias`)
     // - inject
     // - banner, footer
