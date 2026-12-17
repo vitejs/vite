@@ -105,6 +105,7 @@ export function manifestPlugin(): Plugin {
       nativeManifestPlugin({
         root,
         outPath,
+        keepVirtualIds: true,
         isOutputOptionsForLegacyChunks:
           environment.config.isOutputOptionsForLegacyChunks,
         cssEntries() {
