@@ -90,6 +90,8 @@ async function ssrTransformScript(
   const dynamicDeps = new Set<string>()
   const idToImportMap = new Map<string, string>()
   const declaredConst = new Set<string>()
+  const topLevelDeclarations = new Set<string>()
+  const localExports: ESTree.IdentifierReference[] = []
 
   const fileStartIndex = getFileStartIndex(code)
   let hoistIndex = fileStartIndex
@@ -278,7 +280,9 @@ async function ssrTransformScript(
           // export { foo, bar }
           for (const spec of node.specifiers) {
             // spec.local can be Literal only when it has "from 'something'"
-            const local = (spec.local as ESTree.IdentifierReference).name
+            const localNode = spec.local as ESTree.IdentifierReference
+            localExports.push(localNode)
+            const local = localNode.name
             const binding = idToImportMap.get(local)
             const exportedAs = getIdentifierNameOrLiteralValue(spec.exported)
 
@@ -408,7 +412,24 @@ async function ssrTransformScript(
         dynamicDeps.add(node.source.value as string)
       }
     },
+    onTopLevelDeclaration(name) {
+      topLevelDeclarations.add(name)
+    },
   })
+
+  for (const local of localExports) {
+    if (
+      !idToImportMap.has(local.name) &&
+      !topLevelDeclarations.has(local.name)
+    ) {
+      throw createParseError(
+        `Export '${local.name}' is not defined`,
+        code,
+        url,
+        local.start,
+      )
+    }
+  }
 
   let map: TransformResult['map']
   if (inMap?.mappings === '') {
@@ -447,6 +468,30 @@ async function ssrTransformScript(
   }
 }
 
+function createParseError(
+  message: string,
+  code: string,
+  url: string,
+  pos: number,
+) {
+  const loc = numberToPos(code, pos)
+  const err = new SyntaxError(
+    `Parse failure: ${message}\nAt file: ${url}:${loc.line}:${loc.column}`,
+  ) as SyntaxError & {
+    code: string
+    id: string
+    pos: number
+    loc: { line: number; column: number; file: string }
+    frame: string
+  }
+  err.code = 'PARSE_ERROR'
+  err.id = url
+  err.pos = pos
+  err.loc = { ...loc, file: url }
+  err.frame = generateCodeFrame(code, pos)
+  return err
+}
+
 function getIdentifierNameOrLiteralValue(node: ESTree.ModuleExportName) {
   return node.type === 'Identifier' ? node.name : node.value
 }
@@ -460,6 +505,7 @@ interface Visitors {
   onImportMeta: (node: ESTree.Node) => void
   onDynamicImport: (node: ESTree.Node) => void
   onStatements: (statements: ESTree.Node[]) => void
+  onTopLevelDeclaration: (name: string) => void
 }
 
 type ESTreeProperty = ESTree.Node & { type: 'Property' }
@@ -475,7 +521,13 @@ const isNodeInPattern = (node: ESTree.Node): node is ESTreeProperty =>
  */
 function walk(
   root: ESTree.Node,
-  { onIdentifier, onImportMeta, onDynamicImport, onStatements }: Visitors,
+  {
+    onIdentifier,
+    onImportMeta,
+    onDynamicImport,
+    onStatements,
+    onTopLevelDeclaration,
+  }: Visitors,
 ) {
   const parentStack: ESTree.Node[] = []
   const varKindStack: ESTree.VariableDeclaration['kind'][] = []
@@ -497,33 +549,37 @@ function walk(
   function isInScope(name: string, parents: ESTree.Node[]) {
     return parents.some((node) => scopeMap.get(node)?.has(name))
   }
-  function handlePattern(p: ESTree.ParamPattern, parentScope: ESTree.Node) {
+  function forEachPatternIdentifier(
+    p: ESTree.ParamPattern,
+    cb: (name: string) => void,
+  ) {
     if (p.type === 'Identifier') {
-      setScope(parentScope, p.name)
+      cb(p.name)
     } else if (p.type === 'RestElement') {
-      handlePattern(p.argument, parentScope)
+      forEachPatternIdentifier(p.argument, cb)
     } else if (p.type === 'ObjectPattern') {
       p.properties.forEach((property) => {
         if (property.type === 'RestElement') {
-          setScope(
-            parentScope,
-            (property.argument as ESTree.IdentifierName).name,
-          )
+          forEachPatternIdentifier(property.argument, cb)
         } else {
-          handlePattern(property.value, parentScope)
+          forEachPatternIdentifier(property.value, cb)
         }
       })
     } else if (p.type === 'ArrayPattern') {
       p.elements.forEach((element) => {
         if (element) {
-          handlePattern(element, parentScope)
+          forEachPatternIdentifier(element, cb)
         }
       })
     } else if (p.type === 'AssignmentPattern') {
-      handlePattern(p.left, parentScope)
+      forEachPatternIdentifier(p.left, cb)
     } else {
-      setScope(parentScope, (p as any).name)
+      cb((p as any).name)
     }
+  }
+
+  function handlePattern(p: ESTree.ParamPattern, parentScope: ESTree.Node) {
+    forEachPatternIdentifier(p, (name) => setScope(parentScope, name))
   }
 
   ;(eswalk as any)(root, {
@@ -570,10 +626,12 @@ function walk(
       } else if (isFunction(node)) {
         // If it is a function declaration, it could be shadowing an import
         // Add its name to the scope so it won't get replaced
-        if (node.type === 'FunctionDeclaration') {
+        if (node.type === 'FunctionDeclaration' && node.id) {
           const parentScope = findParentScope(parentStack)
           if (parentScope) {
-            setScope(parentScope, node.id!.name)
+            setScope(parentScope, node.id.name)
+          } else {
+            onTopLevelDeclaration(node.id.name)
           }
         }
         // If it is a function expression, its name (if exist) could also be
@@ -583,11 +641,13 @@ function walk(
         }
         // add function arguments to known identifiers so that we don't prefix them
         node.params.forEach((p) => handlePattern(p, node))
-      } else if (node.type === 'ClassDeclaration') {
+      } else if (node.type === 'ClassDeclaration' && node.id) {
         // A class declaration name could shadow an import, so add its name to the parent scope
         const parentScope = findParentScope(parentStack)
         if (parentScope) {
-          setScope(parentScope, node.id!.name)
+          setScope(parentScope, node.id.name)
+        } else {
+          onTopLevelDeclaration(node.id.name)
         }
       } else if (node.type === 'ClassExpression' && node.id) {
         // A class expression name could shadow an import, so add its name to the scope
@@ -596,12 +656,14 @@ function walk(
         // mark property in destructuring pattern
         setIsNodeInPattern(node)
       } else if (node.type === 'VariableDeclarator') {
-        const parentFunction = findParentScope(
+        const parentScope = findParentScope(
           parentStack,
           varKindStack[0] === 'var',
         )
-        if (parentFunction) {
-          handlePattern(node.id, parentFunction)
+        if (parentScope) {
+          handlePattern(node.id, parentScope)
+        } else {
+          forEachPatternIdentifier(node.id, onTopLevelDeclaration)
         }
       } else if (node.type === 'CatchClause' && node.param) {
         handlePattern(node.param, node)
@@ -767,16 +829,20 @@ function isFunction(node: ESTree.Node): node is FunctionNodes {
 }
 
 const blockNodeTypeRE =
-  /^BlockStatement$|^SwitchStatement$|^For(?:In|Of)?Statement$/
+  /^BlockStatement$|^StaticBlock$|^SwitchStatement$|^For(?:In|Of)?Statement$/
 function isBlock(node: ESTree.Node) {
   return blockNodeTypeRE.test(node.type)
+}
+
+function isVarScope(node: ESTree.Node) {
+  return isFunction(node) || node.type === 'StaticBlock'
 }
 
 function findParentScope(
   parentStack: ESTree.Node[],
   isVar = false,
 ): ESTree.Node | undefined {
-  return parentStack.find(isVar ? isFunction : isBlock)
+  return parentStack.find(isVar ? isVarScope : isBlock)
 }
 
 function isInDestructuringAssignment(
