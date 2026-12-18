@@ -1,4 +1,8 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import MagicString from 'magic-string'
+import { parseAst } from 'rolldown/parseAst'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   initEsModuleLexer,
@@ -8,6 +12,8 @@ import {
   interopNamedImports,
   transformCjsImport,
 } from '../../plugins/importAnalysis'
+import { createServer } from '../../server'
+import { rewriteIdentifierReferences } from '../../ssr/ssrTransform'
 
 describe('runTransform', () => {
   const config: any = {
@@ -230,5 +236,90 @@ describe('runTransform', () => {
        export default __vite__cjsExportDefault_0;
        import __vite__cjsImport0_react from "./node_modules/.vite/deps/react.js""
     `)
+  })
+
+  test('rewrites CJS named import references for live bindings', () => {
+    const source = [
+      'import { count, inc } from "counter"',
+      'export function run() {',
+      '  inc()',
+      '  const fn = (count) => count',
+      '  return { count, shadowed: fn(42) }',
+      '}',
+    ].join('\n')
+    const str = new MagicString(source)
+    const [imports] = parseWithEsModuleLexer(source)
+    const cjsIdToImportMap = new Map<string, string>()
+    interopNamedImports(
+      str,
+      imports[0],
+      '/@id/counter',
+      0,
+      'entry.js',
+      false,
+      config,
+      cjsIdToImportMap,
+    )
+    rewriteIdentifierReferences(source, str, parseAst(source), cjsIdToImportMap)
+    const output = str.toString()
+    expect(output).not.toContain('const count =')
+    expect(output).not.toContain('const inc =')
+    expect(output).toContain('(0,__vite__cjsImport0_counter["inc"])()')
+    expect(output).toContain('count: __vite__cjsImport0_counter["count"]')
+    expect(output).toContain('const fn = (count) => count')
+  })
+
+  test('live-binding updates from optimized CJS dep with delayed initialization', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-14353-'))
+    try {
+      const pkgDir = path.join(tmpDir, 'node_modules', 'cjs-live-dep')
+      fs.mkdirSync(pkgDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({ name: 'cjs-live-dep', main: 'index.js' }),
+      )
+      fs.writeFileSync(
+        path.join(pkgDir, 'index.js'),
+        [
+          'let value = null;',
+          'exports.init = function() { value = "initialized"; };',
+          'Object.defineProperty(exports, "value", {',
+          '  enumerable: true,',
+          '  get: function() { return value; }',
+          '});',
+        ].join('\n'),
+      )
+      fs.writeFileSync(
+        path.join(tmpDir, 'entry.js'),
+        [
+          'import { value, init } from "cjs-live-dep";',
+          'export function getBeforeAndAfter() {',
+          '  const before = value;',
+          '  init();',
+          '  return [before, value];',
+          '}',
+        ].join('\n'),
+      )
+
+      const server = await createServer({
+        root: tmpDir,
+        logLevel: 'silent',
+        server: { middlewareMode: true },
+        optimizeDeps: { include: ['cjs-live-dep'] },
+      })
+      try {
+        const res = await server.transformRequest('/entry.js')
+        expect(res?.code).toBeDefined()
+        expect(res!.code).not.toContain('const value =')
+        expect(res!.code).toContain('__vite__cjsImport0_cjsLiveDep["value"]')
+        expect(res!.code).toContain(
+          '(0,__vite__cjsImport0_cjsLiveDep["init"])()',
+        )
+      } finally {
+        await server.close()
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

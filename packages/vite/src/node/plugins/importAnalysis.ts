@@ -46,6 +46,7 @@ import {
   resolvedIdToModuleUrl,
 } from '../server/moduleUrl'
 import type { TransformPluginContext } from '../server/pluginContainer'
+import { rewriteIdentifierReferences } from '../ssr/ssrTransform'
 import {
   createDebugger,
   generateCodeFrame,
@@ -296,6 +297,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       const importedBindings = enablePartialAccept
         ? new Map<string, Set<string>>()
         : null
+      const cjsIdToImportMap = new Map<string, string>()
 
       const resolveId = async (
         specifier: string,
@@ -648,6 +650,38 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                     )
                   }
                 } else if (needsInterop) {
+                  if (cjsIdToImportMap.size > 0 && s) {
+                    const ast = parseAst(source)
+                    const fileStart = getFileStartIndex(source)
+                    const emittedLocalExports = new Set<string>()
+                    for (const node of ast.body) {
+                      if (
+                        node.type === 'ExportNamedDeclaration' &&
+                        !node.source
+                      ) {
+                        for (const spec of node.specifiers) {
+                          if (spec.local.type === 'Identifier') {
+                            const name = spec.local.name
+                            const binding = cjsIdToImportMap.get(name)
+                            if (binding && !emittedLocalExports.has(name)) {
+                              emittedLocalExports.add(name)
+                              s.appendLeft(
+                                fileStart,
+                                `const ${name} = ${binding};`,
+                              )
+                            }
+                          }
+                        }
+                      }
+                    }
+                    rewriteIdentifierReferences(
+                      source,
+                      s,
+                      ast,
+                      cjsIdToImportMap,
+                    )
+                  }
+
                   debug?.(`${browserUrl} needs interop`)
                   interopNamedImports(
                     str(),
@@ -659,6 +693,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                       ? isNodeModeForDynamicImport()
                       : isNodeMode(),
                     config,
+                    cjsIdToImportMap,
                   )
                   rewriteDone = true
                 }
@@ -678,6 +713,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                   importer,
                   isNodeMode(),
                   config,
+                  cjsIdToImportMap,
                 )
                 rewriteDone = true
               }
@@ -898,6 +934,27 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         }
       }
 
+      if (cjsIdToImportMap.size > 0 && s) {
+        const ast = parseAst(source)
+        const fileStart = getFileStartIndex(source)
+        const emittedLocalExports = new Set<string>()
+        for (const node of ast.body) {
+          if (node.type === 'ExportNamedDeclaration' && !node.source) {
+            for (const spec of node.specifiers) {
+              if (spec.local.type === 'Identifier') {
+                const name = spec.local.name
+                const binding = cjsIdToImportMap.get(name)
+                if (binding && !emittedLocalExports.has(name)) {
+                  emittedLocalExports.add(name)
+                  s.appendLeft(fileStart, `const ${name} = ${binding};`)
+                }
+              }
+            }
+          }
+        }
+        rewriteIdentifierReferences(source, s, ast, cjsIdToImportMap)
+      }
+
       debug?.(
         `${timeFrom(msAtStart)} ${colors.dim(
           `[${importedUrls.size} imports rewritten] ${prettifyUrl(
@@ -977,6 +1034,7 @@ export function interopNamedImports(
   importer: string,
   isNodeMode: boolean,
   config: ResolvedConfig,
+  cjsIdToImportMap?: Map<string, string>,
 ): void {
   const source = str.original
   const {
@@ -1005,6 +1063,7 @@ export function interopNamedImports(
       importer,
       isNodeMode,
       config,
+      cjsIdToImportMap,
     )
     if (rewritten) {
       str.overwrite(
@@ -1061,6 +1120,7 @@ export function transformCjsImport(
   importer: string,
   isNodeMode: boolean,
   config: ResolvedConfig,
+  cjsIdToImportMap?: Map<string, string>,
 ): { importLine: string; hoistedAssignments?: string } | undefined {
   const node = parseAst(importExp).body[0]
 
@@ -1144,9 +1204,12 @@ export function transformCjsImport(
           )
         }
       } else {
-        lines.push(
-          `const ${localName} = ${cjsModuleName}[${JSON.stringify(importedName)}]`,
-        )
+        const binding = `${cjsModuleName}[${JSON.stringify(importedName)}]`
+        if (cjsIdToImportMap && node.type === 'ImportDeclaration') {
+          cjsIdToImportMap.set(localName, binding)
+        } else {
+          lines.push(`const ${localName} = ${binding}`)
+        }
       }
     })
     if (defaultExports) {

@@ -89,7 +89,6 @@ async function ssrTransformScript(
   const deps = new Set<string>()
   const dynamicDeps = new Set<string>()
   const idToImportMap = new Map<string, string>()
-  const declaredConst = new Set<string>()
 
   const fileStartIndex = getFileStartIndex(code)
   let hoistIndex = fileStartIndex
@@ -327,7 +326,7 @@ async function ssrTransformScript(
   }
 
   // 3. convert references to import bindings & import.meta references
-  walk(ast, {
+  rewriteIdentifierReferences(code, s, ast, idToImportMap, {
     onStatements(statements) {
       // ensure ";" between statements
       for (let i = 0; i < statements.length - 1; i++) {
@@ -343,6 +342,74 @@ async function ssrTransformScript(
         }
       }
     },
+    onImportMeta(node) {
+      s.update(node.start, node.end, ssrImportMetaKey)
+    },
+    onDynamicImport(node) {
+      s.update(node.start, node.start + 6, ssrDynamicImportKey)
+      if (node.type === 'ImportExpression' && node.source.type === 'Literal') {
+        dynamicDeps.add(node.source.value as string)
+      }
+    },
+  })
+
+  let map: TransformResult['map']
+  if (inMap?.mappings === '') {
+    map = inMap
+  } else {
+    const shouldCombine = !!(
+      inMap &&
+      inMap.mappings &&
+      'sources' in inMap &&
+      inMap.sources.length > 0
+    )
+    const mapOptions = { hires: 'boundary' as const }
+    const nextMap = shouldCombine
+      ? s.generateDecodedMap(mapOptions)
+      : s.generateMap(mapOptions)
+    nextMap.sources = [path.basename(url)]
+    // needs to use originalCode instead of code
+    // because code might be already transformed even if map is null
+    nextMap.sourcesContent = [originalCode]
+    if (shouldCombine) {
+      map = combineSourcemaps(url, [
+        nextMap as DecodedSourceMap,
+        inMap as RawSourceMap,
+      ]) as SourceMap
+    } else {
+      map = nextMap as SourceMap
+    }
+  }
+
+  return {
+    code: s.toString(),
+    map,
+    ssr: true,
+    deps: [...deps],
+    dynamicDeps: [...dynamicDeps],
+  }
+}
+
+function getIdentifierNameOrLiteralValue(node: ESTree.ModuleExportName) {
+  return node.type === 'Identifier' ? node.name : node.value
+}
+
+export function rewriteIdentifierReferences(
+  code: string,
+  s: MagicString,
+  ast: ESTree.Program,
+  idToImportMap: Map<string, string>,
+  options?: {
+    onStatements?: (statements: ESTree.Node[]) => void
+    onImportMeta?: (node: ESTree.Node) => void
+    onDynamicImport?: (node: ESTree.Node) => void
+  },
+): void {
+  const declaredConst = new Set<string>()
+  walk(ast, {
+    onStatements: options?.onStatements,
+    onImportMeta: options?.onImportMeta,
+    onDynamicImport: options?.onDynamicImport,
     onIdentifier(id, parent, parentStack) {
       const binding = idToImportMap.get(id.name)
       if (!binding) {
@@ -399,56 +466,7 @@ async function ssrTransformScript(
         s.update(id.start, id.end, binding)
       }
     },
-    onImportMeta(node) {
-      s.update(node.start, node.end, ssrImportMetaKey)
-    },
-    onDynamicImport(node) {
-      s.update(node.start, node.start + 6, ssrDynamicImportKey)
-      if (node.type === 'ImportExpression' && node.source.type === 'Literal') {
-        dynamicDeps.add(node.source.value as string)
-      }
-    },
   })
-
-  let map: TransformResult['map']
-  if (inMap?.mappings === '') {
-    map = inMap
-  } else {
-    const shouldCombine = !!(
-      inMap &&
-      inMap.mappings &&
-      'sources' in inMap &&
-      inMap.sources.length > 0
-    )
-    const mapOptions = { hires: 'boundary' as const }
-    const nextMap = shouldCombine
-      ? s.generateDecodedMap(mapOptions)
-      : s.generateMap(mapOptions)
-    nextMap.sources = [path.basename(url)]
-    // needs to use originalCode instead of code
-    // because code might be already transformed even if map is null
-    nextMap.sourcesContent = [originalCode]
-    if (shouldCombine) {
-      map = combineSourcemaps(url, [
-        nextMap as DecodedSourceMap,
-        inMap as RawSourceMap,
-      ]) as SourceMap
-    } else {
-      map = nextMap as SourceMap
-    }
-  }
-
-  return {
-    code: s.toString(),
-    map,
-    ssr: true,
-    deps: [...deps],
-    dynamicDeps: [...dynamicDeps],
-  }
-}
-
-function getIdentifierNameOrLiteralValue(node: ESTree.ModuleExportName) {
-  return node.type === 'Identifier' ? node.name : node.value
 }
 
 interface Visitors {
@@ -457,9 +475,9 @@ interface Visitors {
     parent: ESTree.Node,
     parentStack: ESTree.Node[],
   ) => void
-  onImportMeta: (node: ESTree.Node) => void
-  onDynamicImport: (node: ESTree.Node) => void
-  onStatements: (statements: ESTree.Node[]) => void
+  onImportMeta?: (node: ESTree.Node) => void
+  onDynamicImport?: (node: ESTree.Node) => void
+  onStatements?: (statements: ESTree.Node[]) => void
 }
 
 type ESTreeProperty = ESTree.Node & { type: 'Property' }
@@ -538,9 +556,9 @@ function walk(
         node.type === 'BlockStatement' ||
         node.type === 'StaticBlock'
       ) {
-        onStatements(node.body)
+        onStatements?.(node.body)
       } else if (node.type === 'SwitchCase') {
-        onStatements(node.consequent)
+        onStatements?.(node.consequent)
       }
 
       // track parent stack
@@ -554,9 +572,9 @@ function walk(
       }
 
       if (node.type === 'MetaProperty' && node.meta.name === 'import') {
-        onImportMeta(node)
+        onImportMeta?.(node)
       } else if (node.type === 'ImportExpression') {
-        onDynamicImport(node)
+        onDynamicImport?.(node)
       }
 
       if (node.type === 'Identifier') {
