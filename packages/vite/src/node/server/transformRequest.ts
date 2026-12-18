@@ -187,6 +187,15 @@ async function doTransform(
     if (cached) return cached
   }
 
+  const pending = environment._pendingRequests.get(url)
+  const file = !module && pending ? cleanUrl(id) : undefined
+  const loads = environment.moduleGraph._pendingLoads
+  if (file !== undefined && pending) {
+    let requests = loads.get(file)
+    if (!requests) loads.set(file, (requests = new Set()))
+    requests.add(pending.abort)
+  }
+
   const result = loadAndTransform(
     environment,
     id,
@@ -202,7 +211,14 @@ async function doTransform(
     environment._registerRequestProcessing(id, () => result)
   }
 
-  return result
+  if (file === undefined || !pending) return result
+  try {
+    return await result
+  } finally {
+    const requests = loads.get(file)
+    requests?.delete(pending.abort)
+    if (requests?.size === 0) loads.delete(file)
+  }
 }
 
 async function getCachedTransformResult(
@@ -242,6 +258,7 @@ async function loadAndTransform(
   mod?: EnvironmentModuleNode,
   resolved?: PartialResolvedId,
 ) {
+  const pending = environment._pendingRequests.get(url)
   const { config, pluginContainer, logger } = environment
   const prettyUrl =
     debugLoad || debugTransform ? prettifyUrl(url, config.root) : ''
@@ -342,6 +359,12 @@ async function loadAndTransform(
   if (environment._closing && environment.config.dev.recoverable)
     throwClosedServerError()
 
+  // An invalidated first load must not run import analysis and overwrite
+  // the replacement request's dependency graph.
+  if (!mod && pending && pending !== environment._pendingRequests.get(url)) {
+    return null
+  }
+
   // ensure module in graph after successful load
   mod ??= await moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
   pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
@@ -430,7 +453,10 @@ async function loadAndTransform(
 
   // Only cache the result if the module wasn't invalidated while it was
   // being processed, so it is re-processed next time if it is stale
-  if (timestamp > mod.lastInvalidationTimestamp)
+  if (
+    timestamp > mod.lastInvalidationTimestamp &&
+    pending === environment._pendingRequests.get(url)
+  )
     moduleGraph.updateModuleTransformResult(mod, result)
 
   return result

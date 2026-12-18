@@ -31,6 +31,65 @@ describe('resolveBuildEnvironmentOptions in dev', () => {
 })
 
 describe('the dev server', () => {
+  for (const event of ['onFileChange', 'onFileDelete'] as const) {
+    test(`does not reuse an initial load invalidated by ${event}`, async () => {
+      const id = '/deleted.js'
+      const started = promiseWithResolvers<void>()
+      const first = promiseWithResolvers<string>()
+      let loads = 0
+      const server = await createTestServer({
+        configFile: false,
+        optimizeDeps: { noDiscovery: true },
+        server: { middlewareMode: true, ws: false, hmr: false },
+        plugins: [
+          {
+            name: 'unlink-during-load',
+            resolveId(source) {
+              if ([id, '/old.js', '/fresh.js'].includes(source)) return source
+            },
+            load(source) {
+              if (source === '/old.js' || source === '/fresh.js')
+                return 'export {}'
+              if (source !== id) return
+              started.resolve()
+              return ++loads === 1
+                ? first.promise
+                : 'import "/fresh.js"; export default 2'
+            },
+          },
+        ],
+      })
+
+      const { client } = server.environments
+      const pending = client.transformRequest(id)
+      await started.promise
+      client.moduleGraph[event](id)
+      try {
+        expect(client._pendingRequests.has(id)).toBe(false)
+        expect((await client.transformRequest(id))?.code).toContain(
+          'export default 2',
+        )
+      } finally {
+        first.resolve('import "/old.js"; export default 1')
+        await pending
+      }
+      expect(client.moduleGraph._pendingLoads.size).toBe(0)
+      expect((await client.transformRequest(id))?.code).toContain(
+        'export default 2',
+      )
+      expect(loads).toBe(2)
+      const graph = client.moduleGraph
+      const entry = graph.getModuleById(id)!
+      const fresh = graph.getModuleById('/fresh.js')!
+      expect([...entry.importedModules].map((dep) => dep.id)).toStrictEqual([
+        '/fresh.js',
+      ])
+      expect(fresh.importers.has(entry)).toBe(true)
+      graph.onFileChange('/fresh.js')
+      expect(entry.transformResult).toBeNull()
+    })
+  }
+
   test('retains a successful load when an overlapping load fails', async () => {
     const id = '\0overlapping-load.js'
     const loadStarted = promiseWithResolvers<void>()
@@ -68,6 +127,7 @@ describe('the dev server', () => {
       await expect(firstRequest).rejects.toThrow('stale load failed')
     }
 
+    expect(environment.moduleGraph._pendingLoads.size).toBe(0)
     expect(environment.moduleGraph.getModuleById(id)).toBeDefined()
   })
 
