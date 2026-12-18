@@ -7,6 +7,10 @@
 <pre class="result-node_modules"></pre>
 <h2>Raw</h2>
 <pre class="globraw"></pre>
+<h2>Import attributes</h2>
+<pre class="glob-with-eager"></pre>
+<button class="load-glob-with-lazy">Load lazy glob</button>
+<pre class="glob-with-lazy"></pre>
 <h2>Property access</h2>
 <pre class="property-access"></pre>
 <h2>Relative raw</h2>
@@ -85,6 +89,27 @@
     null,
     2,
   )
+</script>
+
+<script type="module">
+  const modules = import.meta.glob('/dir/*.json', {
+    eager: true,
+    import: 'default',
+    with: { type: 'text' },
+  })
+  document.querySelector('.glob-with-eager').textContent =
+    modules['/dir/baz.json']
+
+  const loaders = import.meta.glob('/dir/*.json', {
+    import: 'default',
+    with: { type: 'text' },
+  })
+  document
+    .querySelector('.load-glob-with-lazy')
+    .addEventListener('click', async () => {
+      document.querySelector('.glob-with-lazy').textContent =
+        await loaders['/dir/baz.json']()
+    })
 </script>
 
 <script type="module">
