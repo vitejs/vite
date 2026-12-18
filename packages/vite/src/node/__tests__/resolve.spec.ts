@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
@@ -389,5 +391,243 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(
       normalizePath(join(fixtureDir, 'regex-target/file.js')),
     )
+  })
+})
+
+describe('resolve.tsconfigPaths precedence over package.json imports (#24426)', () => {
+  function createFixture() {
+    const dir = mkdtempSync(join(tmpdir(), 'vite-tsconfig-paths-imports-'))
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    mkdirSync(join(dir, 'override'), { recursive: true })
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'tsconfig-paths-imports-repro',
+        type: 'module',
+        imports: {
+          '#x/*': './shared/*',
+          '#virt': 'virtual:subpath-target',
+          '#aliased': '@subpath-alias/target.js',
+          '#cond': {
+            browser: './shared/browser.js',
+            node: './shared/node.js',
+            default: './shared/default.js',
+          },
+        },
+      }),
+    )
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          module: 'nodenext',
+          allowImportingTsExtensions: true,
+          noEmit: true,
+          paths: {
+            '#x/*': ['./override/*', './shared/*'],
+          },
+        },
+        include: ['src/**/*.ts', 'src/**/*.css'],
+      }),
+    )
+
+    writeFileSync(join(dir, 'override/a.ts'), 'export default "override-a"\n')
+    writeFileSync(join(dir, 'override/c.ts'), 'export default "override-c"\n')
+    writeFileSync(join(dir, 'shared/a.ts'), 'export default "shared-a"\n')
+    writeFileSync(join(dir, 'shared/b.ts'), 'export default "shared-b"\n')
+    writeFileSync(
+      join(dir, 'shared/target.js'),
+      'export default "aliased-target"\n',
+    )
+    writeFileSync(join(dir, 'shared/browser.js'), 'export default "browser"\n')
+    writeFileSync(join(dir, 'shared/node.js'), 'export default "node"\n')
+    writeFileSync(join(dir, 'shared/default.js'), 'export default "default"\n')
+    writeFileSync(join(dir, 'override/a.svg'), '<svg id="override-a"/>')
+    writeFileSync(join(dir, 'override/c.svg'), '<svg id="override-c"/>')
+    writeFileSync(join(dir, 'shared/a.svg'), '<svg id="shared-a"/>')
+    writeFileSync(join(dir, 'shared/b.svg'), '<svg id="shared-b"/>')
+
+    writeFileSync(
+      join(dir, 'src/main.ts'),
+      `import a from '#x/a.ts'
+import b from '#x/b.ts'
+import c from '#x/c.ts'
+import virt from '#virt'
+import aliased from '#aliased'
+import './style.css'
+console.log(a, b, c, virt, aliased)
+`,
+    )
+    writeFileSync(
+      join(dir, 'src/style.css'),
+      `.a { background: url(#x/a.svg); }
+.b { background: url(#x/b.svg); }
+.c { background: url(#x/c.svg); }
+`,
+    )
+
+    return dir
+  }
+
+  test('resolves tsconfig paths before package.json imports in dev client and SSR', async () => {
+    const dir = createFixture()
+    const server = await createServer({
+      root: dir,
+      configFile: false,
+      logLevel: 'error',
+      resolve: {
+        tsconfigPaths: true,
+        alias: { '@subpath-alias': join(dir, 'shared') },
+      },
+      optimizeDeps: {
+        noDiscovery: true,
+        include: [],
+      },
+      plugins: [
+        {
+          name: 'test-virtual-subpath',
+          resolveId(id) {
+            if (id === 'virtual:subpath-target') {
+              return '\0virtual:subpath-target'
+            }
+          },
+          load(id) {
+            if (id === '\0virtual:subpath-target') {
+              return 'export default "virtual"'
+            }
+          },
+        },
+      ],
+      server: {
+        middlewareMode: true,
+        ws: false,
+      },
+    })
+    onTestFinished(() => server.close())
+
+    const importer = join(dir, 'src/main.ts')
+    const expectResolved = async (
+      env: 'client' | 'ssr',
+      specifier: string,
+      expected: string,
+    ) => {
+      const resolved = await server.environments[env].pluginContainer.resolveId(
+        specifier,
+        importer,
+      )
+      expect(resolved?.id).toBe(expected)
+    }
+
+    for (const env of ['client', 'ssr'] as const) {
+      await expectResolved(
+        env,
+        '#x/a.ts',
+        normalizePath(join(dir, 'override/a.ts')),
+      )
+      await expectResolved(
+        env,
+        '#x/b.ts',
+        normalizePath(join(dir, 'shared/b.ts')),
+      )
+      await expectResolved(
+        env,
+        '#x/c.ts',
+        normalizePath(join(dir, 'override/c.ts')),
+      )
+      await expectResolved(env, '#virt', '\0virtual:subpath-target')
+      await expectResolved(
+        env,
+        '#aliased',
+        normalizePath(join(dir, 'shared/target.js')),
+      )
+    }
+    await expectResolved(
+      'client',
+      '#cond',
+      normalizePath(join(dir, 'shared/browser.js')),
+    )
+    await expectResolved(
+      'ssr',
+      '#cond',
+      normalizePath(join(dir, 'shared/node.js')),
+    )
+
+    const cssResult = await server.transformRequest('/src/style.css')
+    expect(cssResult?.code).toContain('override-a')
+    expect(cssResult?.code).toContain('shared-b')
+    expect(cssResult?.code).toContain('override-c')
+    expect(cssResult?.code).not.toContain('shared-a')
+    expect(cssResult?.code).not.toContain('url(#x/')
+  })
+
+  test('resolves tsconfig paths before package.json imports in JS and CSS builds', async () => {
+    const dir = createFixture()
+    const output = await build({
+      root: dir,
+      configFile: false,
+      logLevel: 'silent',
+      resolve: {
+        tsconfigPaths: true,
+        alias: { '@subpath-alias': join(dir, 'shared') },
+      },
+      plugins: [
+        {
+          name: 'test-virtual-subpath',
+          resolveId(id) {
+            if (id === 'virtual:subpath-target') {
+              return '\0virtual:subpath-target'
+            }
+          },
+          load(id) {
+            if (id === '\0virtual:subpath-target') {
+              return 'export default "virtual"'
+            }
+          },
+        },
+      ],
+      build: {
+        write: false,
+        minify: false,
+        assetsInlineLimit: 0,
+        rolldownOptions: {
+          input: join(dir, 'src/main.ts'),
+        },
+      },
+    })
+
+    const bundle = Array.isArray(output) ? output[0] : output
+    if (!('output' in bundle)) {
+      throw new Error('Expected RolldownOutput')
+    }
+    const jsChunk = bundle.output.find((item) => item.type === 'chunk')
+    const cssAsset = bundle.output.find(
+      (item) => item.type === 'asset' && item.fileName.endsWith('.css'),
+    )
+    const svgAssets = bundle.output.filter(
+      (item) => item.type === 'asset' && item.fileName.endsWith('.svg'),
+    )
+
+    expect(jsChunk?.code).toContain('override-a')
+    expect(jsChunk?.code).toContain('shared-b')
+    expect(jsChunk?.code).toContain('override-c')
+    expect(jsChunk?.code).toContain('virtual')
+    expect(jsChunk?.code).toContain('aliased-target')
+    expect(jsChunk?.code).not.toContain('shared-a')
+
+    const cssSource =
+      cssAsset && cssAsset.type === 'asset' ? String(cssAsset.source) : ''
+    expect(cssSource).not.toContain('url(#x/')
+
+    const svgContents = svgAssets.map((a) =>
+      a.type === 'asset' ? String(a.source) : '',
+    )
+    expect(svgContents).toContain('<svg id="override-a"/>')
+    expect(svgContents).toContain('<svg id="shared-b"/>')
+    expect(svgContents).toContain('<svg id="override-c"/>')
+    expect(svgContents).not.toContain('<svg id="shared-a"/>')
   })
 })

@@ -356,6 +356,7 @@ export function oxcResolvePlugin(
                 return newResolvedId === resolvedId ? undefined : newResolvedId
               },
           resolveSubpathImports(id, importer, isRequire) {
+            if (options.tsconfigPaths) return undefined
             return resolveSubpathImports(id, importer, {
               ...options,
               isRequire: resolveOptions.isRequire ?? isRequire,
@@ -386,6 +387,65 @@ export function oxcResolvePlugin(
         return plugin
       },
     ),
+    ...subpathImportsFallbackPlugin(resolveOptions, overrideEnvConfig),
+  ]
+}
+
+// When `resolve.tsconfigPaths` is enabled, `resolveSubpathImports` is skipped inside
+// `vite:resolve-builtin` so oxc-resolver tries tsconfig `paths` before `package.json`
+// `imports` (matching TypeScript's resolution order). This fallback runs after
+// `vite:resolve-builtin` so subpath imports targeting Vite aliases or virtual modules
+// still resolve when oxc-resolver cannot resolve them directly.
+function subpathImportsFallbackPlugin(
+  resolveOptions: ResolvePluginOptionsWithOverrides,
+  overrideEnvConfig: (ResolvedConfig & ResolvedEnvironmentOptions) | undefined,
+): Plugin[] {
+  const createPlugin = (
+    envConfig: ResolvedConfig & ResolvedEnvironmentOptions,
+  ): Plugin | false => {
+    const options: InternalResolveOptions = {
+      ...envConfig.resolve,
+      ...resolveOptions,
+    }
+    if (!options.tsconfigPaths) return false
+    return {
+      name: 'vite:resolve-subpath-imports-fallback',
+      resolveId: {
+        filter: { id: /^#/ },
+        async handler(id, importer, resolveOpts) {
+          if (!importer) return
+          let importsPath: string | undefined
+          try {
+            importsPath = resolveSubpathImports(id, importer, {
+              ...options,
+              isRequire:
+                resolveOptions.isRequire ?? resolveOpts.kind === 'require-call',
+            })
+          } catch {
+            return
+          }
+          if (!importsPath || importsPath === id) return
+          return this.resolve(importsPath, importer, {
+            ...resolveOpts,
+            skipSelf: true,
+          })
+        },
+      },
+    }
+  }
+
+  if (overrideEnvConfig) {
+    const plugin = createPlugin(overrideEnvConfig)
+    return plugin ? [plugin] : []
+  }
+
+  return [
+    {
+      name: 'vite:resolve-subpath-imports-fallback',
+      applyToEnvironment(environment) {
+        return createPlugin(environment.config)
+      },
+    },
   ]
 }
 
