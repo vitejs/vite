@@ -130,6 +130,7 @@ vite preview [root]
 | `--strictPort`            | Exit if specified port is already in use (`boolean`)                                                              |
 | `--open [path]`           | Open browser on startup (`boolean \| string`)                                                                     |
 | `--outDir <dir>`          | Output directory (default: `dist`) (`string`)                                                                     |
+| `--watch`                 | [Reload pages when the build output changes](/config/preview-options#preview-watch) (`boolean`)                   |
 | `--bypass-lock`           | Allow running alongside another Vite process for this project (`boolean`)                                         |
 | `-c, --config <file>`     | Use specified config file (`string`)                                                                              |
 | `--base <path>`           | Public base path (default: `/`) (`string`)                                                                        |

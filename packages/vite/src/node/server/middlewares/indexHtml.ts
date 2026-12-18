@@ -12,7 +12,10 @@ import { cleanUrl, moduleUrlToBrowserUrl } from '../../../shared/utils'
 import { getNodeAssetAttributes } from '../../assetSource'
 import { CLIENT_PUBLIC_PATH, FS_PREFIX } from '../../constants'
 import { getHmrImplementation } from '../../plugins/clientInjections'
-import type { IndexHtmlTransformHook } from '../../plugins/html'
+import type {
+  HtmlTagDescriptor,
+  IndexHtmlTransformHook,
+} from '../../plugins/html'
 import {
   addToHTMLProxyCache,
   applyHtmlTransforms,
@@ -437,6 +440,7 @@ const devHtmlHook: IndexHtmlTransformHook = async (
 export function indexHtmlMiddleware(
   root: string,
   server: ViteDevServer | PreviewServer,
+  getPreviewScript?: () => HtmlTagDescriptor,
 ): Connect.NextHandleFunction {
   const isDev = isDevServer(server)
   const fullBundle = isDev && server.environments.client.bundledDev
@@ -559,11 +563,15 @@ export function indexHtmlMiddleware(
           : server.config.preview.headers
 
         try {
+          const previewScript = getPreviewScript?.()
           let html = await fsp.readFile(filePath, 'utf-8')
           if (isDev) {
             html = await server.transformIndexHtml(url, html, req.originalUrl)
+          } else if (previewScript) {
+            html = injectToHead(html, [previewScript])
           }
-          return send(req, res, html, 'html', { headers })
+          const type = previewScript ? 'text/html;charset=utf-8' : 'html'
+          return send(req, res, html, type, { headers })
         } catch (e) {
           return next(e)
         }
