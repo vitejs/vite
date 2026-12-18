@@ -72,13 +72,13 @@ export class EvaluatedModules {
     id = normalizeModuleId(id)
     if (this.idToModuleMap.has(id)) {
       const moduleNode = this.idToModuleMap.get(id)!
-      this.urlToIdModuleMap.set(url, moduleNode)
+      this.urlToIdModuleMap.set(unwrapId(url), moduleNode)
       return moduleNode
     }
     this.retainedSourceMaps.delete(id)
     const moduleNode = new EvaluatedModuleNode(id, url)
     this.idToModuleMap.set(id, moduleNode)
-    this.urlToIdModuleMap.set(url, moduleNode)
+    this.urlToIdModuleMap.set(unwrapId(url), moduleNode)
 
     const fileModules = this.fileToModulesMap.get(moduleNode.file) || new Set()
     fileModules.add(moduleNode)
@@ -110,9 +110,19 @@ export class EvaluatedModules {
     } else {
       this.retainedSourceMaps.delete(node.id)
     }
-    this.fileToModulesMap.delete(node.file)
+    const fileModules = this.fileToModulesMap.get(node.file)
+    if (fileModules) {
+      fileModules.delete(node)
+      if (!fileModules.size) {
+        this.fileToModulesMap.delete(node.file)
+      }
+    }
     this.idToModuleMap.delete(node.id)
-    this.urlToIdModuleMap.delete(node.url)
+    for (const [url, module] of this.urlToIdModuleMap) {
+      if (module === node) {
+        this.urlToIdModuleMap.delete(url)
+      }
+    }
   }
 
   /**
