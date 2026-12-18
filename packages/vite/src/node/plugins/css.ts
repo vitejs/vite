@@ -2965,7 +2965,9 @@ async function rebaseUrls(
   file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
   const fileDir = path.dirname(file)
-  const rootDir = path.dirname(rootFile)
+  // rootFile is a module id (normalized to posix slashes), so resolve it too
+  // to make the comparison below use os-specific slashes on both sides
+  const rootDir = path.dirname(path.resolve(rootFile))
   if (fileDir === rootDir) {
     return { file }
   }
