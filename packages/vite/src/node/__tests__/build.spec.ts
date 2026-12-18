@@ -2206,6 +2206,59 @@ test('sharedConfigBuild and emitAssets', async () => {
   ])
 })
 
+describe('build.target', () => {
+  for (const [target, expected] of [
+    [
+      'baseline 2023',
+      ['chrome120', 'edge120', 'firefox121', 'safari17.2', 'ios17.2'],
+    ],
+    [
+      'baseline widely available on 2023-12-31',
+      ['chrome89', 'edge89', 'firefox86', 'safari14.1', 'ios14.5'],
+    ],
+  ] as const) {
+    test(`resolves ${target} for both JS and CSS`, async () => {
+      const config = await resolveConfig(
+        { configFile: false, build: { target } },
+        'build',
+      )
+      expect(config.build.target).toStrictEqual(expected)
+      expect(config.environments.client.build.target).toStrictEqual(expected)
+      expect(config.build.cssTarget).toStrictEqual(expected)
+    })
+  }
+
+  test('respects environment targets and explicit CSS targets', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        build: { target: 'esnext' },
+        environments: {
+          client: { build: { target: 'baseline 2023', cssTarget: 'chrome90' } },
+        },
+      },
+      'build',
+    )
+    expect(config.build.target).toBe('esnext')
+    expect(config.environments.client.build.target).toContain('chrome120')
+    expect(config.environments.client.build.cssTarget).toBe('chrome90')
+  })
+
+  for (const target of [
+    'baseline 2014',
+    'baseline 202x',
+    'baseline widely available on 2018-01-01',
+    'baseline widely available on 2023-02-29',
+    'baseline widely available on 2023-13-01',
+  ]) {
+    test(`rejects an invalid target: ${target}`, async () => {
+      await expect(
+        resolveConfig({ configFile: false, build: { target } }, 'build'),
+      ).rejects.toThrow(/build\.target/)
+    })
+  }
+})
+
 test('resolving lib entry from the top-level input does not mutate the user config', async () => {
   const userLib: LibraryOptions = { formats: ['es'] }
   const config = await resolveConfig(
