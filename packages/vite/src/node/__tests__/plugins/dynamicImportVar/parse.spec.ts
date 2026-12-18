@@ -6,7 +6,7 @@ import { normalizePath } from '../../../utils'
 
 const dirname = import.meta.dirname
 
-async function run(input: string) {
+async function run(input: string, attributes?: Record<string, string>) {
   const { glob, rawPattern } =
     (await transformDynamicImport(
       input,
@@ -16,6 +16,7 @@ async function run(input: string) {
           .replace('@', resolve(dirname, './mods/'))
           .replace('#', resolve(dirname, '../../')),
       dirname,
+      attributes,
     )) || {}
   return `__variableDynamicImportRuntimeHelper(${glob}, \`${rawPattern}\`)`
 }
@@ -43,6 +44,19 @@ describe('parse positives', () => {
 
   it('with query url', async () => {
     expect(await run('`./mods/${base}.js?url`')).toMatchSnapshot()
+  })
+
+  it('with import attributes', async () => {
+    expect(await run('`./mods/${base}.js`', { type: 'text' })).toMatchSnapshot()
+  })
+
+  it('with import attributes and query', async () => {
+    expect(
+      await run('`@/${base}.js?raw`', {
+        type: 'text',
+        'custom-key': 'a"b\\c\n',
+      }),
+    ).toMatchSnapshot()
   })
 
   it('? in variables', async () => {

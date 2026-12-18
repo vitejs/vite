@@ -1,7 +1,63 @@
 import fsp from 'node:fs/promises'
+import { parseAst } from 'rolldown/parseAst'
+import type { ESTree } from 'rolldown/utils'
 import { cleanUrl } from '../../shared/utils'
 import type { Plugin } from '../plugin'
 import { stripBomTag } from '../utils'
+
+export function getStaticPropertyName({
+  computed,
+  key,
+  kind,
+}: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
+  if (computed || kind !== 'init') return
+  if (key.type === 'Identifier') return key.name
+  if (key.type === 'Literal' && typeof key.value === 'string') return key.value
+}
+
+// The es-module-lexer locates dynamic import options without parsing them.
+export function parseDynamicImportOptions(
+  source: string,
+): ESTree.ObjectExpression | undefined {
+  let ast: ESTree.Program
+  try {
+    ast = parseAst(source)
+  } catch {
+    return
+  }
+  const [statement] = ast.body
+  if (
+    statement?.type === 'ExpressionStatement' &&
+    statement.expression.type === 'ImportExpression' &&
+    statement.expression.options?.type === 'ObjectExpression'
+  ) {
+    return statement.expression.options
+  }
+}
+
+export function parseImportAttributeObject(
+  expression: ESTree.Expression,
+): Record<string, string> | undefined {
+  if (expression.type !== 'ObjectExpression') return
+
+  const entries: [string, string][] = []
+  for (const property of expression.properties) {
+    if (property.type !== 'Property') return
+    const name = getStaticPropertyName(property)
+    const { value } = property
+    // A non-computed __proto__ property sets the prototype of the object.
+    if (
+      name === undefined ||
+      name === '__proto__' ||
+      value.type !== 'Literal' ||
+      typeof value.value !== 'string'
+    ) {
+      return
+    }
+    entries.push([name, value.value])
+  }
+  return Object.fromEntries(entries)
+}
 
 export function importAttributeLoadersPlugin(): Plugin {
   return {
