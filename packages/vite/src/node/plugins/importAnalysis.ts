@@ -13,6 +13,7 @@ import colors from 'picocolors'
 import type { PartialResolvedId, RollupError } from 'rolldown'
 import { parseAst } from 'rolldown/parseAst'
 import type { ESTree } from 'rolldown/utils'
+import { stringifyModuleId } from 'rolldown/utils'
 import {
   cleanUrl,
   moduleUrlToBrowserUrl,
@@ -221,13 +222,17 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       return !environment.config.isBundled
     },
 
-    async transform(source, importer) {
+    async transform(
+      source,
+      importer,
+      { rawId: rawImporter, attributes: importerAttributes },
+    ) {
       const environment = this.environment as DevEnvironment
       const ssr = environment.config.consumer === 'server'
       const moduleGraph = environment.moduleGraph
 
-      if (canSkipImportAnalysis(importer)) {
-        debug?.(colors.dim(`[skipped] ${prettifyUrl(importer, root)}`))
+      if (canSkipImportAnalysis(rawImporter)) {
+        debug?.(colors.dim(`[skipped] ${prettifyUrl(rawImporter, root)}`))
         return null
       }
 
@@ -241,7 +246,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       } catch (_e: unknown) {
         const e = _e as EsModuleLexerParseError
         const { message, showCodeFrame } = createParseErrorInfo(
-          importer,
+          rawImporter,
           source,
         )
         this.error(message, showCodeFrame ? e.idx : undefined)
@@ -260,7 +265,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         // requests. A full reload is going to request this id again.
         // Throwing an outdated error so we properly finish the request with a
         // 504 sent to the browser.
-        throwOutdatedRequest(importer)
+        throwOutdatedRequest(rawImporter)
       }
 
       if (
@@ -280,7 +285,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         }
         debug?.(
           `${timeFrom(msAtStart)} ${colors.dim(
-            `[no imports] ${prettifyUrl(importer, root)}`,
+            `[no imports] ${prettifyUrl(rawImporter, root)}`,
           )}`,
         )
         return source
@@ -301,7 +306,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         specifier: string,
         pos: number,
       ): Promise<PartialResolvedId | null> => {
-        let importerFile = importer
+        let importerFile = rawImporter
 
         if (
           depsOptimizer &&
@@ -377,7 +382,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           return { id: specifier, external: true }
         }
         if (ssr && !matchAlias(specifier)) {
-          if (shouldExternalize(environment, specifier, importer)) {
+          if (shouldExternalize(environment, specifier, rawImporter)) {
             return { id: specifier, external: true }
           }
           if (isBuiltin(environment.config.resolve.builtins, specifier)) {
@@ -420,7 +425,11 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         if (!resolved) {
           return { moduleUrl: browserUrlToModuleUrl(specifier, base) }
         }
-        let moduleUrl = resolvedIdToModuleUrl(environment, resolved.id)
+        let moduleUrl = resolvedIdToModuleUrl(
+          environment,
+          resolved.id,
+          resolved.attributes,
+        )
 
         let depModule: EnvironmentModuleNode
         try {
@@ -453,7 +462,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         // make the URL browser-valid
         if (environment.config.consumer === 'client') {
           const isRelative = moduleUrl[0] === '.'
-          const isSelfImport = cleanUrl(resolved.id) === cleanUrl(importer)
+          const isSelfImport =
+            stringifyModuleId(cleanUrl(resolved.id), resolved.attributes) ===
+            stringifyModuleId(cleanUrl(rawImporter), importerAttributes)
 
           // mark non-js/css imports with `?import`
           if (isExplicitImportRequired(moduleUrl)) {
@@ -467,7 +478,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
             // (e.g. vue blocks), inherit importer's version query
             // do not do this for unknown type imports, otherwise the appended
             // query can break 3rd party plugin's extension checks.
-            const versionMatch = DEP_VERSION_RE.exec(importer)
+            const versionMatch = DEP_VERSION_RE.exec(rawImporter)
             if (versionMatch) {
               moduleUrl = injectQuery(moduleUrl, versionMatch[1])
             }
@@ -493,7 +504,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         ? false
         : undefined
       const isNodeMode = () => {
-        _isNodeModeResult ??= isFilePathESM(importer, config.packageCache)
+        _isNodeModeResult ??= isFilePathESM(rawImporter, config.packageCache)
         return _isNodeModeResult
       }
       let _isNodeModeForDynamicImportResult = config.legacy
@@ -502,7 +513,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         : undefined
       const isNodeModeForDynamicImport = () => {
         _isNodeModeForDynamicImportResult ??= isFilePathFormatExplicit(
-          importer,
+          rawImporter,
           config.packageCache,
         )
         return _isNodeModeForDynamicImportResult
@@ -593,7 +604,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               return
             }
             const id = resolved?.id
-            const { moduleUrl } = await getImportModule(
+            const { moduleUrl, module } = await getImportModule(
               specifier,
               resolved,
               start,
@@ -611,7 +622,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               // name; imports injected by plugins (e.g. @rollup/plugin-inject)
               // still need interop
               const isOptimizerEmittedImport =
-                depsOptimizer?.isOptimizedDepFile(importer) &&
+                depsOptimizer?.isOptimizedDepFile(rawImporter) &&
                 specifier[0] === '.'
               if (
                 !isOptimizerEmittedImport &&
@@ -654,7 +665,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                     importSpecifier,
                     browserUrl,
                     index,
-                    importer,
+                    rawImporter,
                     isDynamicImport
                       ? isNodeModeForDynamicImport()
                       : isNodeMode(),
@@ -675,7 +686,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                   importSpecifier,
                   browserUrl,
                   index,
-                  importer,
+                  rawImporter,
                   isNodeMode(),
                   config,
                 )
@@ -702,7 +713,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
 
             if (enablePartialAccept && importedBindings) {
               extractImportedBindings(
-                id ?? specifier,
+                module?.id ?? specifier,
                 source,
                 importSpecifier,
                 importedBindings,
@@ -720,8 +731,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               const url = removeImportQuery(moduleUrl)
               environment.warmupRequest(url)
             }
-          } else if (!importer.startsWith(withTrailingSlash(clientDir))) {
-            if (!isInNodeModules(importer)) {
+          } else if (!rawImporter.startsWith(withTrailingSlash(clientDir))) {
+            if (!isInNodeModules(rawImporter)) {
               const dynamicIndex = isDynamicImport
                 ? importSpecifier.dynamicStart
                 : -1
@@ -781,7 +792,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       // While we always expect to work with ESM, a classic worker is the only
       // case where it's not ESM and we need to avoid injecting ESM-specific code
       const isClassicWorker =
-        importer.includes(WORKER_FILE_ID) && importer.includes('type=classic')
+        rawImporter.includes(WORKER_FILE_ID) &&
+        rawImporter.includes('type=classic')
 
       if (hasEnv && !isClassicWorker) {
         // inject import.meta.env
@@ -798,7 +810,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 : acceptedUrls.size
                   ? `[accepts-deps]`
                   : `[detected api usage]`
-          } ${prettifyUrl(importer, root)}`,
+          } ${prettifyUrl(rawImporter, root)}`,
         )
         // inject hot context
         str().prepend(
@@ -825,7 +837,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         const resolved = await resolveId(url, start).catch(() => null)
         if (!resolved || resolved.external) {
           this.error({
-            message: `Failed to resolve ${JSON.stringify(url)} from ${importer}.`,
+            message: `Failed to resolve ${JSON.stringify(url)} from ${rawImporter}.`,
             pos: start,
           })
         }
@@ -846,7 +858,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       // node CSS imports does its own graph update in the css-analysis plugin so we
       // only handle js graph updates here.
       // note that we want to handle .css?raw and .css?url here
-      if (!isCSSRequest(importer) || SPECIAL_QUERY_RE.test(importer)) {
+      if (!isCSSRequest(rawImporter) || SPECIAL_QUERY_RE.test(rawImporter)) {
         // attached by pluginContainer.addWatchFile
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
@@ -901,7 +913,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       debug?.(
         `${timeFrom(msAtStart)} ${colors.dim(
           `[${importedUrls.size} imports rewritten] ${prettifyUrl(
-            importer,
+            rawImporter,
             root,
           )}`,
         )}`,

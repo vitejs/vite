@@ -13,6 +13,7 @@ import type {
   RenderedChunk,
 } from 'rolldown'
 import { makeIdFiltersToMatchWithQuery } from 'rolldown/filter'
+import { stringifyModuleId } from 'rolldown/utils'
 import {
   cleanUrl,
   joinUrlSegments,
@@ -240,11 +241,11 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           exclude: /^\0/,
         },
       },
-      async handler(id, { attributes }) {
+      async handler(id, { rawId, attributes }) {
         if (attributes.type !== undefined) return
         // raw requests, read from disk
-        if (rawRE.test(id)) {
-          const file = checkPublicFile(id, config) || cleanUrl(id)
+        if (rawRE.test(rawId)) {
+          const file = checkPublicFile(rawId, config) || cleanUrl(rawId)
           this.addWatchFile(file)
           // raw query, read file and return as string
           return {
@@ -256,23 +257,24 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           }
         }
 
-        if (!urlRE.test(id) && !config.assetsInclude(cleanUrl(id))) {
+        if (!urlRE.test(rawId) && !config.assetsInclude(cleanUrl(rawId))) {
           return
         }
 
-        id = removeUrlQuery(id)
-
-        const file = checkPublicFile(id, config) || cleanUrl(id)
+        const assetId = removeUrlQuery(rawId)
+        const assetModuleId =
+          assetId === rawId ? id : stringifyModuleId(assetId, attributes)
+        const file = checkPublicFile(assetId, config) || cleanUrl(assetId)
         this.addWatchFile(file)
 
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
           resolved = {
             type: 'string',
-            value: await fileToDevUrl(this.environment, id),
+            value: await fileToDevUrl(this.environment, assetId),
           }
         } else {
-          resolved = await resolveBuiltAsset(this, id)
+          resolved = await resolveBuiltAsset(this, assetModuleId)
         }
 
         // Inherit HMR timestamp if this asset was invalidated
@@ -281,7 +283,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           !resolved.value.startsWith('data:') &&
           this.environment.mode === 'dev'
         ) {
-          const mod = this.environment.moduleGraph.getModuleById(id)
+          const mod = this.environment.moduleGraph.getModuleById(assetModuleId)
           if (mod && mod.lastHMRTimestamp > 0) {
             resolved = {
               type: 'string',
@@ -299,7 +301,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           // Force rollup to keep this module from being shared between other entry points if it's an entrypoint.
           // If the resulting chunk is empty, it will be removed in generateBundle.
           moduleSideEffects:
-            config.command === 'build' && this.getModuleInfo(id)?.isEntry
+            config.command === 'build' &&
+            this.getModuleInfo(assetModuleId)?.isEntry
               ? 'no-treeshake'
               : false,
           meta: config.command === 'build' ? { 'vite:asset': true } : undefined,
