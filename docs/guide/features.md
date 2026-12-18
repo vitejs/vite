@@ -151,6 +151,10 @@ Alternatively, you can add a `d.ts` declaration file:
 - Types for the Vite-injected [constants](./env-and-mode#env-variables) on `import.meta.env`
 - Types for the [HMR API](./api-hmr) on `import.meta.hot`
 
+If you generate types for [CSS Modules](#css-modules), replace `vite/client` with `vite/client-bare` in `compilerOptions.types` or your triple-slash directive. This lets TypeScript report missing files such as `./button.module.css` while keeping the other client types.
+
+`vite/client-bare` also omits plain CSS and preprocessor declarations because patterns like `*.css` match `*.module.css` too. If you import global styles, make sure your project provides types for them as well.
+
 ::: tip
 To override the default typing, add a type definition file that contains your typings. Then, add the type reference before `vite/client`.
 

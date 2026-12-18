@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "include": ["./", "../types"],
+  "exclude": ["__tests_dts__"],
   "compilerOptions": {
     "types": [],
     "target": "es2020",
