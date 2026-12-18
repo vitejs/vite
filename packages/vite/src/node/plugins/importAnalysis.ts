@@ -187,6 +187,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
   const { root, base } = config
   const clientPublicPath = path.posix.join(base, CLIENT_PUBLIC_PATH)
   const enablePartialAccept = config.experimental.hmrPartialAccept
+  const enableImportAttributes = !!config.experimental.importAttributes
   const matchAlias = getAliasPatternMatcher(config.resolve.alias)
 
   let _env: string | undefined
@@ -305,6 +306,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       const resolveId = async (
         specifier: string,
         pos: number,
+        attributes?: Record<string, string>,
       ): Promise<PartialResolvedId | null> => {
         let importerFile = rawImporter
 
@@ -326,14 +328,16 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           }
         }
 
-        const resolved = await this.resolve(specifier, importerFile).catch(
-          (e) => {
-            if (e instanceof Error) {
-              ;(e as RollupError).pos ??= pos
-            }
-            throw e
-          },
-        )
+        const resolved = await this.resolve(
+          specifier,
+          { rawId: importerFile, attributes: importerAttributes },
+          { attributes },
+        ).catch((e) => {
+          if (e instanceof Error) {
+            ;(e as RollupError).pos ??= pos
+          }
+          throw e
+        })
 
         // NOTE: resolved.meta is undefined in dev
         if (!resolved || resolved.meta?.['vite:alias']?.noResolved) {
@@ -367,6 +371,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       const resolveImport = async (
         specifier: string,
         pos: number,
+        attributes?: Record<string, string>,
       ): Promise<PartialResolvedId | null> => {
         // Optimization: @vite/client already uses its BrowserURL
         if (specifier === clientPublicPath) {
@@ -410,7 +415,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           )
         }
 
-        return resolveId(specifier, pos)
+        return resolveId(specifier, pos, attributes)
       }
 
       const getImportModule = async (
@@ -582,16 +587,23 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           }
 
           const isDynamicImport = importSpecifier.type === 'dynamic'
-
-          // strip import attributes as we can process them ourselves
-          if (!isDynamicImport && importSpecifier.attributesStart > -1) {
-            str().remove(end + 1, expEnd)
-          }
+          const hasStaticAttributes =
+            !isDynamicImport && importSpecifier.attributesStart > -1
+          const attributes =
+            enableImportAttributes && importSpecifier.attributes
+              ? Object.fromEntries(importSpecifier.attributes)
+              : undefined
 
           // static import or valid string in dynamic import
           // If resolvable, let's resolve it
           if (specifier !== undefined) {
-            const resolved = await resolveImport(specifier, start)
+            const resolved = await resolveImport(specifier, start, attributes)
+            if (
+              hasStaticAttributes &&
+              (!enableImportAttributes || (resolved && !resolved.external))
+            ) {
+              str().remove(end + 1, expEnd)
+            }
             if (resolved?.external) {
               if (resolved.id !== specifier) {
                 str().overwrite(

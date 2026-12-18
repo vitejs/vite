@@ -8,7 +8,7 @@ import {
   createWebSocketModuleRunnerTransport,
   normalizeModuleRunnerTransport,
 } from '../shared/moduleRunnerTransport'
-import { moduleUrlToBrowserUrl } from '../shared/utils'
+import { moduleUrlToBrowserUrl, splitFileAndPostfix } from '../shared/utils'
 import { ErrorOverlay, cspNonce, overlayId } from './overlay'
 // @ts-expect-error internal virtual module
 import '@vite/env'
@@ -159,9 +159,9 @@ const hmrClient = new HMRClient(
     explicitImportRequired,
     isWithinCircularImport,
   }) {
-    const [acceptedPathWithoutQuery, query] = acceptedPath.split(`?`)
-    const moduleUrl = `${acceptedPathWithoutQuery}?${explicitImportRequired ? 'import&' : ''}t=${timestamp}${
-      query ? `&${query}` : ''
+    const { file, postfix } = splitFileAndPostfix(acceptedPath)
+    const moduleUrl = `${file}?${explicitImportRequired ? 'import&' : ''}t=${timestamp}${
+      postfix[0] === '?' ? `&${postfix.slice(1)}` : postfix
     }`
     const browserUrl = moduleUrlToBrowserUrl(moduleUrl, base)
     const importPromise = import(/* @vite-ignore */ browserUrl)

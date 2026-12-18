@@ -29,28 +29,35 @@ test('imports a stylesheet as text', async () => {
   expect(await page.textContent('.css')).toBe('.test {\n  color: red;\n}')
 })
 
+const lang = 'a&b?#=% 日本語'
+const attributeQuery = 'attributes'
+
 test.runIf(!isBundled)(
-  'updates both attribute variants after a file edit',
+  'serves static attribute variants and updates them after a file edit',
   async () => {
     await untilBrowserLogAfter(
       () => page.goto(viteTestUrl + '/attribute-variants.html'),
       '[vite] connected.',
     )
 
-    const lang = 'a&b?#=% 日本語'
-    const first = page.locator('.first')
-    const second = page.locator('.second')
-    await expect.poll(() => first.textContent()).toBe(`initial first ${lang}`)
-    await expect.poll(() => second.textContent()).toBe(`initial second ${lang}`)
+    await expect.poll(() => page.textContent('.plain')).toBe('initial')
+    for (const name of ['attributed', 'reexported', 'namespace']) {
+      expect(await page.textContent(`.${name}`)).toBe(`initial first ${lang}`)
+    }
+    expect(await page.textContent('.virtual')).toBe(`virtual ${lang}`)
+    expect(await page.textContent('.external')).toBe('native')
+    expect(await page.textContent('.bare')).toBe('source bare')
+    expect(await page.textContent('.alias')).toBe('source alias')
+    expect(await page.textContent('.forwarded')).toBe('source forwarded')
 
     editFile('variant.js', (code) => code.replace('initial', 'updated value'))
 
-    await expect
-      .poll(() => first.textContent())
-      .toBe(`updated value first ${lang}`)
-    await expect
-      .poll(() => second.textContent())
-      .toBe(`updated value second ${lang}`)
+    await expect.poll(() => page.textContent('.plain')).toBe('updated value')
+    for (const name of ['attributed', 'reexported', 'namespace']) {
+      await expect
+        .poll(() => page.textContent(`.${name}`))
+        .toBe(`updated value first ${lang}`)
+    }
   },
 )
 
@@ -68,7 +75,12 @@ test.runIf(!isBundled)(
       return {
         pathname,
         variant: searchParams.has('variant'),
-        attributes: JSON.parse(searchParams.get('attributes')!),
+        attributes: JSON.parse(
+          Buffer.from(
+            searchParams.get(attributeQuery)!,
+            'base64url',
+          ).toString(),
+        ),
         version: searchParams.get('v'),
       }
     })

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ModuleNode } from '../mixedModuleGraph'
 import { ModuleGraph } from '../mixedModuleGraph'
 import { EnvironmentModuleGraph } from '../moduleGraph'
+import { withModuleUrlAttributes } from '../moduleUrl'
 
 describe('moduleGraph', () => {
   for (const importAttributes of [true, false]) {
@@ -16,18 +17,28 @@ describe('moduleGraph', () => {
         resolveId,
         importAttributes,
       )
-      const rawModuleUrl = stringifyModuleId('/x?raw', requestAttributes)
+      const rawModuleUrl = withModuleUrlAttributes('/x?raw', requestAttributes)
 
       expect(await moduleGraph._resolveUrl(rawModuleUrl)).toMatchObject({
-        moduleUrl: stringifyModuleId('/x.ts?raw', attributes),
-        id: importAttributes ? stringifyModuleId(rawId, attributes) : rawId,
+        moduleUrl: importAttributes
+          ? withModuleUrlAttributes('/x.ts?raw', requestAttributes)
+          : rawModuleUrl.replace('/x?', '/x.ts?'),
+        id: importAttributes
+          ? stringifyModuleId(rawId, requestAttributes)
+          : rawId,
         rawId,
-        attributes: importAttributes ? attributes : {},
+        attributes: importAttributes ? requestAttributes : {},
       })
       expect(resolveId).toHaveBeenCalledExactlyOnceWith(
-        '/x?raw',
-        requestAttributes,
+        importAttributes ? '/x?raw' : rawModuleUrl,
+        importAttributes ? requestAttributes : undefined,
       )
+      expect(await moduleGraph._resolveUrl('/x?raw')).toMatchObject({
+        moduleUrl: importAttributes
+          ? withModuleUrlAttributes('/x.ts?raw', attributes)
+          : '/x.ts?raw',
+        id: importAttributes ? stringifyModuleId(rawId, attributes) : rawId,
+      })
     })
   }
 
@@ -36,14 +47,14 @@ describe('moduleGraph', () => {
     const id = '/root/entry.ts?raw'
     const firstAttributes = { kind: 'first', lang: 'en' }
     const secondAttributes = { kind: 'second', lang: 'en' }
-    const firstUrl = stringifyModuleId(url, firstAttributes)
-    const secondUrl = stringifyModuleId(url, secondAttributes)
+    const firstUrl = withModuleUrlAttributes(url, firstAttributes)
+    const secondUrl = withModuleUrlAttributes(url, secondAttributes)
     const resolveId = vi.fn(async () => ({ id }))
     const moduleGraph = new EnvironmentModuleGraph('client', resolveId, true)
 
     const first = moduleGraph.ensureEntryFromUrl(firstUrl)
     const reordered = moduleGraph.ensureEntryFromUrl(
-      stringifyModuleId(url, { lang: 'en', kind: 'first' }),
+      withModuleUrlAttributes(url, { lang: 'en', kind: 'first' }),
     )
     const second = moduleGraph.ensureEntryFromUrl(secondUrl)
 
@@ -64,8 +75,8 @@ describe('moduleGraph', () => {
     const url = '/x.js'
     const firstAttributes = { kind: 'first' }
     const secondAttributes = { kind: 'second' }
-    const firstUrl = stringifyModuleId(url, firstAttributes)
-    const secondUrl = stringifyModuleId(url, secondAttributes)
+    const firstUrl = withModuleUrlAttributes(url, firstAttributes)
+    const secondUrl = withModuleUrlAttributes(url, secondAttributes)
     const resolveId = vi.fn(async () => null)
     const moduleGraph = new EnvironmentModuleGraph('client', resolveId, true)
     const first = await moduleGraph._ensureEntryFromUrl(firstUrl, true, {
@@ -78,10 +89,13 @@ describe('moduleGraph', () => {
       attributes: secondAttributes,
     })
 
-    expect(first).toMatchObject({ id: firstUrl, attributes: firstAttributes })
+    expect(first).toMatchObject({
+      id: stringifyModuleId(url, firstAttributes),
+      attributes: firstAttributes,
+    })
     expect(plain).toMatchObject({ id: url, attributes: {} })
     expect(second).toMatchObject({
-      id: secondUrl,
+      id: stringifyModuleId(url, secondAttributes),
       attributes: secondAttributes,
     })
     expect(await moduleGraph.getModuleByUrl(firstUrl)).toBe(first)
