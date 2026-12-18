@@ -172,38 +172,73 @@ Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/g
 
 ### Cloudflare Workers
 
-The [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) provides integration with Cloudflare Workers and uses Vite's Environment API to run your server-side code in the Cloudflare Workers runtime during development.
+[Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/) hosts static assets and full-stack applications, and integrates with Vite's Environment API through the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/) to run your application in the Workers runtime during development.
 
-To add Cloudflare Workers to an existing Vite project, install the plugin and add it to your config:
+#### Cloudflare CLI (`cf`)
 
-```bash
-$ npm install --save-dev @cloudflare/vite-plugin
-```
+1. Install the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) globally using the latest patch of a supported Node.js LTS release (or run commands with `npx cf@latest`):
 
-```js [vite.config.js]
-import { cloudflare } from '@cloudflare/vite-plugin'
-import { defineConfig } from 'vite'
+   ```bash
+   $ npm install --global cf@latest
+   ```
+
+2. From your Vite 7 or later project directory, install your project dependencies and run `cf init .` to automatically configure the project for Cloudflare Workers:
+
+   ```bash
+   $ cf init .
+   ```
+
+   `cf` detects Vite, installs `cf` and `@cloudflare/vite-plugin`, adds the `cloudflare()` plugin to your Vite config, creates [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/), adds a `deploy` script to `package.json`, and updates `.gitignore`.
+
+3. Start the local development server. After testing, stop it, sign in and deploy:
+
+   ```bash
+   $ cf dev
+   $ cf auth login
+   $ cf deploy
+   ```
+
+   You can also run `cf deploy` directly in an unconfigured project to run automatic configuration before deploying.
+
+Customize Worker settings in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) file. For single-page applications (SPAs), `assets.notFoundHandling: 'single-page-application'` routes unmatched navigation requests to `index.html` (see [Static Assets routing](https://developers.cloudflare.com/workers/static-assets/routing/) for other options such as custom 404 pages):
+
+```ts [cloudflare.config.ts]
+import { defineConfig } from 'cf/config'
 
 export default defineConfig({
-  plugins: [cloudflare()],
+  worker: {
+    name: 'my-vite-app',
+    compatibilityDate: '2026-11-27',
+    observability: {
+      enabled: true,
+    },
+    assets: {
+      notFoundHandling: 'single-page-application',
+    },
+  },
 })
 ```
 
-```jsonc [wrangler.jsonc]
-{
-  "name": "my-vite-app",
-}
-```
+You can also add backend APIs and Cloudflare bindings to your Vite application so server-side code runs in the Workers runtime during development (`cf dev`) and deploys alongside your frontend. See the [Cloudflare Vite plugin tutorial](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) for a complete walkthrough.
 
-After running `npm run build`, your application can now be deployed with `npx wrangler deploy`.
+#### Cloudflare Workers with Git
 
-You can also easily add backend APIs to your Vite application to securely communicate with Cloudflare resources. This runs in the Workers runtime during development and deploys alongside your frontend. See the [Cloudflare Vite plugin tutorial](https://developers.cloudflare.com/workers/vite-plugin/tutorial/) for a complete walkthrough.
+Connect your Git repository to [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) to build and deploy your Vite site automatically on push:
+
+1. Push your code to a Git repository (GitHub or GitLab).
+2. Log in to the Cloudflare dashboard and go to **Workers & Pages**.
+3. Select **Create application**, connect your Git provider, and import your repository.
+4. If you committed the setup from `cf init .`, use `npx cf deploy` as the deploy command and `npx cf previews deploy` for previews. Both commands build the app. Select **Save and Deploy**.
+
+For an unconfigured project using the default `npx wrangler deploy` command, [automatic configuration](https://developers.cloudflare.com/workers/framework-guides/automatic-configuration/) detects Vite and opens a [pull request](https://developers.cloudflare.com/workers/ci-cd/builds/automatic-prs/) with the required setup and a preview deployment.
+
+With preview builds enabled, pushes to non-production branches generate [Preview URLs](https://developers.cloudflare.com/workers/previews/), and pushes to your production branch deploy to production.
 
 ### Cloudflare Pages
 
 #### Cloudflare Pages with Git
 
-Cloudflare Pages gives you a way to deploy directly to Cloudflare without having to manage a Wrangler file.
+Deploy your Vite site from a Git repository using [Cloudflare Pages](https://developers.cloudflare.com/pages/):
 
 1. Push your code to your git repository (GitHub, GitLab).
 2. Log in to the Cloudflare dashboard and select your account in **Account Home** > **Workers & Pages**.
