@@ -78,17 +78,14 @@ function expectConsoleLogArgumentMapsToOriginalX(
 }
 
 async function getServedEntryChunk() {
-  const srcMatches = await vi.waitFor(
-    async () => {
-      const html = await (await page.request.get(page.url())).text()
-      const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
-        // the server also injects its client runtime as a script tag (vitejs/vite#23161)
-        .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
-      expect(matches.length).toBeGreaterThan(0)
-      return matches
-    },
-    { timeout: 10_000 },
-  )
+  const srcMatches = await vi.waitFor(async () => {
+    const html = await (await page.request.get(page.url())).text()
+    const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
+      // the server also injects its client runtime as a script tag (vitejs/vite#23161)
+      .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
+    expect(matches.length).toBeGreaterThan(0)
+    return matches
+  }, 10_000)
   // every bundled-dev check reads the map of this one chunk. Fail here and now
   // if the dev bundle ever starts splitting the entry into more chunks.
   expect(srcMatches).toHaveLength(1)
