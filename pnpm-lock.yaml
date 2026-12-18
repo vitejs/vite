@@ -1345,6 +1345,9 @@ importers:
       '@vitejs/test-dep-linked':
         specifier: link:./dep-linked
         version: link:dep-linked
+      '@vitejs/test-dep-linked-dupe':
+        specifier: link:./dep-linked-dupe
+        version: link:dep-linked-dupe
       '@vitejs/test-dep-linked-include':
         specifier: link:./dep-linked-include
         version: link:dep-linked-include
@@ -1408,6 +1411,9 @@ importers:
       '@vitejs/test-dep-with-injected-import':
         specifier: file:./dep-with-injected-import
         version: file:playground/optimize-deps/dep-with-injected-import
+      '@vitejs/test-dep-with-linked-dep':
+        specifier: file:./dep-with-linked-dep
+        version: file:playground/optimize-deps/dep-with-linked-dep
       '@vitejs/test-dep-with-optional-peer-dep':
         specifier: file:./dep-with-optional-peer-dep
         version: file:playground/optimize-deps/dep-with-optional-peer-dep
@@ -1524,6 +1530,8 @@ importers:
         specifier: file:../dep-lodash-es
         version: file:playground/optimize-deps/dep-lodash-es
 
+  playground/optimize-deps/dep-linked-dupe: {}
+
   playground/optimize-deps/dep-linked-include:
     dependencies:
       react:
@@ -1573,6 +1581,12 @@ importers:
   playground/optimize-deps/dep-with-excluded-optional-peer-dep-cjs: {}
 
   playground/optimize-deps/dep-with-injected-import: {}
+
+  playground/optimize-deps/dep-with-linked-dep:
+    dependencies:
+      '@vitejs/test-dep-linked-dupe':
+        specifier: link:../dep-linked-dupe
+        version: link:../dep-linked-dupe
 
   playground/optimize-deps/dep-with-optional-peer-dep: {}
 
@@ -4764,6 +4778,9 @@ packages:
 
   '@vitejs/test-dep-with-injected-import@file:playground/optimize-deps/dep-with-injected-import':
     resolution: {directory: playground/optimize-deps/dep-with-injected-import, type: directory}
+
+  '@vitejs/test-dep-with-linked-dep@file:playground/optimize-deps/dep-with-linked-dep':
+    resolution: {directory: playground/optimize-deps/dep-with-linked-dep, type: directory}
 
   '@vitejs/test-dep-with-optional-peer-dep-cjs@file:playground/optimize-deps/dep-with-optional-peer-dep-cjs':
     resolution: {directory: playground/optimize-deps/dep-with-optional-peer-dep-cjs, type: directory}
@@ -10243,6 +10260,10 @@ snapshots:
   '@vitejs/test-dep-with-excluded-optional-peer-dep-cjs@file:playground/optimize-deps/dep-with-excluded-optional-peer-dep-cjs': {}
 
   '@vitejs/test-dep-with-injected-import@file:playground/optimize-deps/dep-with-injected-import': {}
+
+  '@vitejs/test-dep-with-linked-dep@file:playground/optimize-deps/dep-with-linked-dep':
+    dependencies:
+      '@vitejs/test-dep-linked-dupe': link:playground/optimize-deps/dep-linked-dupe
 
   '@vitejs/test-dep-with-optional-peer-dep-cjs@file:playground/optimize-deps/dep-with-optional-peer-dep-cjs': {}
 

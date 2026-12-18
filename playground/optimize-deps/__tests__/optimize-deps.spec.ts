@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   browserErrors,
@@ -10,6 +12,7 @@ import {
   page,
   readDepOptimizationMetadata,
   serverLogs,
+  testDir,
   viteTestUrl,
 } from '~utils'
 
@@ -87,6 +90,23 @@ describe('optimize-deps', clientOptimizerUnsupported, () => {
   test('dep from linked dep (lodash-es)', async () => {
     await expect.poll(() => page.textContent('.deps-linked')).toBe('fooBarBaz')
   })
+
+  test.runIf(isServe)(
+    'optimized dep importing a linked package does not inline it (#18947)',
+    async () => {
+      // browser-side counters are unreliable here because the playground temp
+      // copy resolves the linked package to different files per importer
+      const chunk = fs.readFileSync(
+        path.join(
+          testDir,
+          'node_modules/.vite/deps/@vitejs_test-dep-with-linked-dep.js',
+        ),
+        'utf-8',
+      )
+      expect(chunk).toContain('dep-linked-dupe/index.js')
+      expect(chunk).not.toContain('__viteTestDepLinkedDupeCount')
+    },
+  )
 
   test('forced include', async () => {
     await expect

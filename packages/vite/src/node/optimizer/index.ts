@@ -826,10 +826,18 @@ async function prepareRolldownOptimizerRun(
   const external = [...(optimizeDeps.exclude ?? [])]
 
   const plugins = await asyncFlatten(arraify(pluginsFromConfig))
-  if (external.length) {
-    plugins.push(rolldownCjsExternalPlugin(external, platform, environment))
+  // linked packages externalized by vite:dep-pre-bundle may need the facade
+  const cjsExternalPlugin = rolldownCjsExternalPlugin(
+    external,
+    platform,
+    environment,
+  )
+  if (cjsExternalPlugin) {
+    plugins.push(cjsExternalPlugin)
   }
-  plugins.push(...rolldownDepPlugin(environment, flatIdDeps, external))
+  plugins.push(
+    ...rolldownDepPlugin(environment, flatIdDeps, external, platform),
+  )
 
   let canceled = false
   async function build() {
