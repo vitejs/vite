@@ -12,6 +12,7 @@ import {
   type DevOutputInfo,
   dev,
 } from 'rolldown/experimental'
+import type { BundledDevStatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
@@ -103,7 +104,12 @@ export class BundledDev {
     })
   })
 
+  /** connected clients that show the bundling-fallback page */
+  private fallbackClients = new Set<NormalizedHotChannelClient>()
+
   private pendingReloads = new PendingReloads()
+  /** the generation of the latest push */
+  private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
     const clientIds = this.pendingReloads.takeClients()
     if (clientIds.length === 0) return
@@ -115,6 +121,7 @@ export class BundledDev {
     })
   })
 
+  /** the error of the last build or HMR update, while it is not fixed */
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
@@ -177,19 +184,16 @@ export class BundledDev {
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       this.clients.setupIfNeeded(client, payload.clientId)
-    })
-    this.environment.hot.on('vite:client:connect', (_payload, client) => {
-      // Replay the cached build error to freshly connected clients.
-      if (this.lastBuildError) {
-        debug?.('REPLAY: replaying last build error to newly connected client')
-
-        client.send({
-          type: 'error',
-          err: prepareError(this.lastBuildError),
-        })
+      // A client can run its output before it registers, and every push and
+      // error in between went only to the clients registered then.
+      client.send(this.state())
+      if (payload.fallback) {
+        this.fallbackClients.add(client)
+        void this.reloadFallbackClients()
       }
     })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
+      this.fallbackClients.delete(client)
       const clientId = this.clients.delete(client)
       if (clientId) {
         this.pendingReloads.dropClient(clientId)
@@ -238,13 +242,7 @@ export class BundledDev {
         if (this._closed) return
         debug?.('INITIAL: build done')
         this.initialBuildCompleted = true
-        if (!this.lastBuildError) {
-          this.environment.hot.send({
-            type: 'full-reload',
-            path: '*',
-            ifFallback: true,
-          })
-        }
+        void this.reloadFallbackClients()
       },
       (e) => {
         // the dev engine rejects calls that are pending when it is closed
@@ -267,13 +265,8 @@ export class BundledDev {
           error: result,
         },
       )
-      // TODO: send to the specific client
-      for (const client of this.clients.getAll()) {
-        client.send({
-          type: 'error',
-          err: prepareError(result),
-        })
-      }
+      this.lastBuildError = result
+      this.environment.hot.send(this.state())
       return
     }
     const { update, changedFiles } = result
@@ -306,19 +299,21 @@ export class BundledDev {
         },
       )
       this.lastBuildError = result
-      this.environment.hot.send({
-        type: 'error',
-        err: prepareError(result),
-      })
+      this.environment.hot.send(this.state())
       return
     }
     this.lastBuildError = null
 
     this.storeOutputFiles(result.output)
     this.outputGeneration = info?.hmrGeneration
+    void this.reloadFallbackClients()
 
     if (reloadAll) {
       this.debouncedFullReload()
+    } else {
+      // A build that fixes an error can send no update to a client, and a
+      // client can be behind this output
+      this.environment.hot.send(this.state())
     }
     if (this.pendingReloads.hasClients) {
       this.debouncedReloadNeededFlush()
@@ -355,12 +350,44 @@ export class BundledDev {
     }
   }
 
-  private ensureOutputAndFullReload(): void {
-    // build errors are reported through `onOutput`
-    this.devEngine.ensureLatestBuildOutput().then(
-      () => this.debouncedFullReload(),
-      () => {},
-    )
+  /**
+   * What a client compares with its own state (`BundledDevHMRClient.handleState`).
+   * A client gets it when it registers, when a build fails, and after an output
+   * that reloads no page. It carries the build errors, so a client can tell
+   * them from other errors.
+   */
+  private state(): BundledDevStatePayload {
+    return {
+      type: 'bundled-dev-state',
+      gen: Math.max(this.lastPushGen, this.outputGeneration ?? -1),
+      outputGen: this.outputGeneration,
+      err: this.lastBuildError ? prepareError(this.lastBuildError) : undefined,
+    }
+  }
+
+  /**
+   * Reloads the fallback pages once the output is built and current. A page
+   * that connects after the build ended is reloaded at once.
+   */
+  private async reloadFallbackClients(): Promise<void> {
+    if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
+    try {
+      await this.devEngine.ensureCurrentBuildFinish()
+      let state = await this.devEngine.getBundleState()
+      // nothing else rebuilds the output that an HMR update left stale
+      if (state.hasStaleOutput && !state.lastBuildErrored) {
+        await this.devEngine.ensureLatestBuildOutput()
+        state = await this.devEngine.getBundleState()
+      }
+      if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
+    } catch {
+      // the server was closed meanwhile
+      return
+    }
+    for (const client of this.fallbackClients) {
+      client.send({ type: 'full-reload', path: '*', ifFallback: true })
+    }
+    this.fallbackClients.clear()
   }
 
   private ensureOutputAndFlushReloadNeeded(): void {
@@ -370,7 +397,14 @@ export class BundledDev {
     )
   }
 
-  async triggerBundleRegenerationIfStale(): Promise<boolean> {
+  /**
+   * Gets the output ready for a page load. When the output is stale, this
+   * waits for the rebuild, so the page loads the fresh output. Returns `true`
+   * when the page must get the fallback page instead: after an HMR-stage
+   * failure, a full rebuild starts, and every client reloads after the next
+   * build that succeeds.
+   */
+  async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
 
     // Trigger full build if the HMR errors,
@@ -383,19 +417,25 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      this.ensureOutputAndFullReload()
+      // The pages run the output from before the error. When this build
+      // fails, they wait for the build that fixes it, which sends no update.
+      this.pendingReloads.requestAll()
       return true
     }
 
-    const shouldTrigger =
+    if (
       bundleState.hasStaleOutput &&
       !bundleState.lastBuildErrored &&
       this.initialBuildCompleted
-    if (shouldTrigger) {
-      this.ensureOutputAndFullReload()
-      debug?.(`TRIGGER: access to stale bundle, triggered bundle re-generation`)
+    ) {
+      debug?.(
+        `TRIGGER: access to stale bundle, waiting for bundle re-generation`,
+      )
+      // A failed rebuild keeps the stored output. The page loads it and gets
+      // the build error when it connects.
+      await this.devEngine.ensureLatestBuildOutput().catch(() => {})
     }
-    return shouldTrigger
+    return false
   }
 
   /**
@@ -595,6 +635,8 @@ export class BundledDev {
     if (update.type !== 'Changed') return
 
     debug?.(`handle hmr update for ${shortFile}`, update)
+    this.lastBuildError = null
+    this.lastPushGen = update.gen
     for (const client of this.clients.getAll()) {
       client.send({
         type: 'bundled-dev-update',

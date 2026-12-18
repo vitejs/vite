@@ -119,6 +119,7 @@ export class ModuleRunner {
           {
             partialAccept:
               optionsHmr !== true && optionsHmr.partialAccept === true,
+            isFallbackPage: false,
             beforeApply: () => 'continue',
             importUpdatedModule,
           },
@@ -142,7 +143,7 @@ export class ModuleRunner {
     if (runtime) {
       // registers this runner: the server sends HMR pushes (with a `seq` per
       // connection), build errors and the reloads it asks for only to
-      // registered clients
+      // registered clients, and answers the registration with its state
       this.transport.send({
         type: 'custom',
         event: 'vite:client-connected',

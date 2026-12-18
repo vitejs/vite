@@ -285,4 +285,74 @@ describe('BundledDevHMRClient', () => {
     expect(t.beforeApplyCalls()).toBe(1)
     expect(t.reloadReasons()).toStrictEqual([])
   })
+
+  test('an update of modules that never ran clears a build error', async () => {
+    const t = setup()
+    // only the browser client calls `recordError`
+    t.client.recordError()
+    // the update that fixes the error changes only a module this page never ran
+    await t.push({ changedIds: ['lazy'], staleIds: ['lazy'], gen: 1 })
+    expect(t.requests).toHaveLength(0)
+    expect(t.beforeApplyCalls()).toBe(1)
+    expect(t.runtime.appliedGen).toBe(1)
+
+    // an update older than the error does not clear it
+    t.client.handlePush({
+      type: 'bundled-dev-update',
+      changedIds: ['lazy'],
+      staleIds: ['lazy'],
+      gen: 2,
+      seq: 2,
+    })
+    t.client.recordError()
+    await t.settle()
+    expect(t.beforeApplyCalls()).toBe(1)
+  })
+
+  describe('the server state', () => {
+    test('pulls the updates it missed when the server is at a newer generation', async () => {
+      const t = setup()
+      // the pushes of gen 1 and gen 2 went out before this client registered
+      t.setRespond(() => {
+        const scope = t.payload(2)
+        scope.catchUp([
+          { gen: 1, changedIds: ['dep'], staleIds: ['dep'] },
+          { gen: 2, changedIds: ['dep'], staleIds: ['dep'] },
+        ])
+        t.shipDep(2, 2, scope)
+      })
+
+      t.client.handleState({ type: 'bundled-dev-state', gen: 2, outputGen: 0 })
+      await t.settle()
+
+      expect(t.requests[0].get('g')).toBe('0')
+      expect(t.accepted).toStrictEqual([{ value: 2 }])
+      expect(t.runtime.knownGen).toBe(2)
+      expect(t.runtime.appliedGen).toBe(2)
+      expect(t.reloadReasons()).toStrictEqual([])
+    })
+
+    test('pulls nothing when the client is at the generation of the server', async () => {
+      const t = setup()
+      t.client.handleState({ type: 'bundled-dev-state', gen: 0, outputGen: 0 })
+      await t.settle()
+      expect(t.requests).toHaveLength(0)
+    })
+
+    test('a client that does not know its generation compares the one of the stored output', async () => {
+      const t = setup()
+      // a page whose HTML has no generation (backend integration)
+      t.runtime.knownGen = -1
+      t.client.handleState({ type: 'bundled-dev-state', gen: 3, outputGen: 3 })
+      await t.settle()
+      expect(t.requests).toHaveLength(0)
+
+      t.setRespond(() => t.payload(4).catchUp([]))
+      t.client.handleState({ type: 'bundled-dev-state', gen: 4, outputGen: 3 })
+      await t.settle()
+      // the server fills in the generation of the stored output
+      expect(t.requests[0].has('g')).toBe(false)
+      expect(t.runtime.knownGen).toBe(4)
+    })
+  })
 })
