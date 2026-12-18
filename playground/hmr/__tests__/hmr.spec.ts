@@ -10,7 +10,6 @@ import {
   editFile,
   getBg,
   getColor,
-  gotoLatestBuild,
   hotUpdatedLog,
   isBuild,
   isBundledDev,
@@ -526,7 +525,7 @@ if (!isBuild) {
 
     const baseDir = 'accept-exports'
     const openPage = (testDir: string) =>
-      gotoLatestBuild(`${viteTestUrl}/${testDir}/`)
+      page.goto(`${viteTestUrl}/${testDir}/`)
 
     describe('when all used exports are accepted', () => {
       const testDir = baseDir + '/main-accepted'
@@ -1372,7 +1371,7 @@ if (!isBuild) {
   )
 
   test('import.meta.hot?.accept', async () => {
-    await gotoLatestBuild(viteTestUrl)
+    await page.goto(viteTestUrl)
 
     const el = page.locator('.optional-chaining')
     await untilBrowserLogAfter(
@@ -1428,7 +1427,7 @@ if (!isBuild) {
   })
 
   test('not inlined assets HMR', async () => {
-    await gotoLatestBuild(viteTestUrl)
+    await page.goto(viteTestUrl)
     const el = page.locator('#logo-no-inline')
     const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
@@ -1445,7 +1444,7 @@ if (!isBuild) {
   })
 
   test('inlined assets HMR', async () => {
-    await gotoLatestBuild(viteTestUrl)
+    await page.goto(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>

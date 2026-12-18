@@ -95,6 +95,7 @@ export class BundledDev {
   /** the vite client and the rolldown runtime; set before the first build so `hasBuildOutput` can count them */
   private staticFiles = new Map<string, MemoryFile>()
   private initialBuildCompleted = false
+  private initialBuild: Promise<void> | undefined
   private _closed = false
   private clients = new Clients()
   private debouncedFullReload = debounce(20, () => {
@@ -237,7 +238,7 @@ export class BundledDev {
         debug?.('INITIAL: run error', e)
       },
     )
-    this.waitForInitialBuildFinish().then(
+    this.initialBuild = this.waitForInitialBuildFinish().then(
       () => {
         if (this._closed) return
         debug?.('INITIAL: build done')
@@ -333,6 +334,16 @@ export class BundledDev {
         `The last full bundle mode build has failed. See logs for more information.`,
       )
     }
+  }
+
+  /**
+   * Resolves once the first build has ended, with output or with an error.
+   * Unlike `_waitForInitialBuildSuccess`, it also waits for `onOutput` to
+   * store the files, because Rolldown does not wait for that callback.
+   * @internal
+   */
+  async _waitForInitialBuild(): Promise<void> {
+    await this.initialBuild
   }
 
   private async waitForInitialBuildFinish(): Promise<void> {
