@@ -105,6 +105,20 @@ test('asset url', async () => {
 })
 
 describe.runIf(isBuild)('build', () => {
+  test('renderBuiltUrl rewrites script URLs injected by the legacy plugin', () => {
+    const html = readFile('dist/nested/index.html')
+
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /data-src="\.\.\/assets\/[^"/]+-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+  })
+
   test('should generate correct manifest', async () => {
     const manifest = readManifest()
     // legacy polyfill

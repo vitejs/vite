@@ -1481,6 +1481,7 @@ describe('resolveConfig', () => {
       console: { warn } as unknown as Console,
     })
 
+    const renderBuiltUrl = vi.fn((url: object) => url)
     await resolveConfig(
       {
         configFile: false,
@@ -1495,19 +1496,20 @@ describe('resolveConfig', () => {
                 configEnvironment: () => undefined,
                 configureServer: () => undefined,
                 configResolved: () => undefined,
+                renderBuiltUrl,
                 resolveId: () => undefined,
               }
             },
           },
         ],
       },
-      'serve',
+      'build',
     )
 
     expect(warn).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
+        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved, renderBuiltUrl) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
       ),
     )
   })

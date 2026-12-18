@@ -33,6 +33,8 @@ import {
   resolveLibFilename,
   resolveRolldownOptions,
 } from '../build'
+import { getRenderBuiltUrlPlugins, runRenderBuiltUrlHooks } from '../builtUrl'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import type { Logger } from '../logger'
 import { createLogger } from '../logger'
 import { injectQuery } from '../utils'
@@ -42,6 +44,69 @@ const dirname = import.meta.dirname
 type FormatsToFileNames = [LibraryFormats, string][]
 
 describe('build', () => {
+  test('renderBuiltUrl hooks compose in order for the current environment', async () => {
+    const calls: string[] = []
+    await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: { write: false, rolldownOptions: { input: 'entry.js' } },
+      plugins: [
+        {
+          name: 'last',
+          renderBuiltUrl(url) {
+            expect(url).toStrictEqual({ type: 'raw', value: 'first' })
+            calls.push('last')
+            return { type: 'raw', value: 'last' }
+          },
+        },
+        {
+          name: 'first',
+          applyToEnvironment: (environment) => environment.name === 'client',
+          renderBuiltUrl: {
+            order: 'pre',
+            filter: { type: ['asset'] },
+            handler(url) {
+              expect(this.environment.name).toBe('client')
+              expect(url).toStrictEqual({ type: 'raw', value: 'input' })
+              calls.push('first')
+              return { type: 'raw', value: 'first' }
+            },
+          },
+        },
+        {
+          name: 'filtered',
+          renderBuiltUrl: {
+            filter: { type: ['public'] },
+            handler(url) {
+              calls.push('filtered')
+              return url
+            },
+          },
+        },
+        {
+          name: 'probe',
+          resolveId(id) {
+            if (id === 'entry.js') return '\0entry.js'
+          },
+          load(id) {
+            if (id === '\0entry.js') return 'console.log("entry")'
+          },
+          generateBundle() {
+            expect(
+              runRenderBuiltUrlHooks(
+                this,
+                getRenderBuiltUrlPlugins(this.environment, 'asset'),
+                { type: 'raw', value: 'input' },
+                { type: 'asset', hostId: 'entry.js', hostType: 'js' },
+              ),
+            ).toStrictEqual({ type: 'raw', value: 'last' })
+          },
+        },
+      ],
+    })
+    expect(calls).toStrictEqual(['first', 'last'])
+  })
+
   test('file hash should change when css changes for dynamic entries', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
@@ -475,6 +540,304 @@ describe('build', () => {
     expect(entry?.code).toContain('?dpl=id&marker=other')
     expect(css?.source.toString()).toContain('?dpl=id&marker=value')
     expect(css?.source.toString()).toContain('?dpl=id&marker=other')
+  })
+
+  test('experimental.renderBuiltUrl takes precedence over the plugin hook', async () => {
+    const hook = vi.fn()
+    const result = (await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: { write: false },
+      experimental: { renderBuiltUrl: (filename) => '/original/' + filename },
+      plugins: [
+        {
+          name: 'precedence',
+          renderBuiltUrl: hook,
+          resolveId(id) {
+            if (id === 'entry.js') return '\0entry.js'
+          },
+          load(id) {
+            if (id === '\0entry.js') return 'console.log("entry")'
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    expect(hook).not.toHaveBeenCalled()
+    const html = result.output.find((file) => file.fileName === 'index.html')
+    assert(html?.type === 'asset')
+    expect(html.source).toContain('/original/assets/')
+  })
+
+  test('renderBuiltUrl renders built and public asset URLs in HTML, CSS, and JS', async () => {
+    const root = resolve(dirname, 'fixtures/render-built-assets')
+
+    const result = (await build({
+      root,
+      base: './',
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+        assetsInlineLimit: 0,
+        rolldownOptions: {
+          output: { assetFileNames: 'assets/[name] # %[extname]' },
+        },
+      },
+      plugins: [
+        {
+          name: 'rewrite-assets',
+          renderBuiltUrl(specifier, { hostType }) {
+            if (specifier.type === 'url' && specifier.value.hash === '#icon') {
+              const { value } = specifier
+              assert('searchParams' in value && value.searchParams)
+              expect(value.searchParams.get('original')).toBe('1')
+              value.searchParams.set('host', hostType)
+            }
+            return specifier
+          },
+        },
+      ],
+    })) as RolldownOutput
+    const js = result.output.find((file) => file.type === 'chunk')?.code
+    const outputs = result.output.filter((file) => file.type === 'asset')
+    const css = outputs.find((file) => file.fileName.endsWith('.css'))?.source
+    const html = outputs.find((file) => file.fileName === 'index.html')?.source
+    expect(js).toContain('./asset%20%23%20%25.svg?original=1&host=js#icon')
+    expect(js).toContain('../public.svg?original=1&host=js#icon')
+    expect(js).toContain('import.meta.url')
+    expect(css).toContain('./asset%20%23%20%25.svg?original=1&host=css#icon')
+    expect(css).toContain('../public.svg?original=1&host=css#icon')
+    expect(html).toContain(
+      './assets/asset%20%23%20%25.svg?original=1&host=html#icon',
+    )
+    expect(html).toContain('./public.svg?original=1&amp;host=html#icon')
+  })
+
+  for (const mode of ['no', 'full', 'partial', 'bare', 'relative'] as const) {
+    test(`renderBuiltUrl rewrites imports and preloads in ${mode} mode`, async () => {
+      const base = mode === 'relative' ? './' : '/app/'
+      const root = resolve(dirname, 'fixtures/render-built-imports')
+
+      const result = (await build({
+        root,
+        base,
+        logLevel: 'silent',
+        build: {
+          write: false,
+          minify: false,
+          chunkImportMap: mode !== 'no',
+          rolldownOptions: {
+            experimental:
+              mode === 'partial'
+                ? { chunkImportMap: { include: 'lazy' } }
+                : undefined,
+            output: {
+              codeSplitting: {
+                groups: [
+                  { name: 'shared', test: /shared\.js$/ },
+                  { name: 'eager', test: /eager\.css$/ },
+                ],
+              },
+            },
+          },
+        },
+        plugins: [
+          {
+            name: 'rewrite-imports',
+            renderBuiltUrl(specifier, { type, hostType }) {
+              if (type === 'dynamic-import' && mode === 'bare') {
+                return { type: 'raw', value: '#lazy-</script>' }
+              }
+              if (specifier.type === 'url') {
+                const { value } = specifier
+                if (type === 'static-import' || type === 'dynamic-import') {
+                  assert('searchParams' in value && value.searchParams)
+                  value.searchParams.set('kind', type)
+                } else if (
+                  hostType === 'js' &&
+                  'pathname' in value &&
+                  value.pathname?.endsWith('.css')
+                ) {
+                  assert('searchParams' in value && value.searchParams)
+                  value.searchParams.set('css-version', 'one')
+                }
+              }
+              return specifier
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      const entry = result.output.find(
+        (file) => file.type === 'chunk' && file.isEntry,
+      )
+      const lazy = result.output.find(
+        (file) => file.type === 'chunk' && file.isDynamicEntry,
+      )
+      assert(entry?.type === 'chunk' && lazy?.type === 'chunk')
+      const map = result.output.find(
+        (file) => file.fileName === 'importmap.json',
+      )
+      const aliases: Record<string, string> =
+        map?.type === 'asset' ? JSON.parse(String(map.source)).imports : {}
+      const html = result.output.find((file) => file.fileName === 'index.html')
+      assert(html?.type === 'asset')
+
+      await initEsModuleLexer()
+      const dynamicEntry = parseWithEsModuleLexer(entry.code)[0].find(
+        (entry) => entry.type === 'dynamic',
+      )
+      const dynamicImport = dynamicEntry?.specifier
+      const staticImport = /\bfrom ["']([^"']+)["']/.exec(entry.code)?.[1]
+      assert(dynamicImport && staticImport, entry.code)
+      const asOutputUrl = (url: string) => {
+        const parsed = new URL(
+          url,
+          new URL(base + entry.fileName, 'https://example.com'),
+        )
+        return (
+          (mode === 'relative' ? '.' : '') + parsed.pathname + parsed.search
+        )
+      }
+      const dynamicUrl =
+        mode === 'bare' ? dynamicImport : asOutputUrl(dynamicImport)
+      const staticUrl = asOutputUrl(staticImport)
+      const dynamicTarget = `${base}${lazy.fileName}${mode === 'bare' ? '' : '?kind=dynamic-import'}`
+      const staticTarget = `${base}${entry.imports[0]}?kind=static-import`
+
+      if (mode === 'no') {
+        expect(dynamicUrl).toBe(dynamicTarget)
+      } else {
+        expect(aliases[dynamicUrl]).toBe(dynamicTarget)
+        const inlineImportMap =
+          /<script type="importmap">([\s\S]*?)<\/script>/.exec(
+            String(html.source),
+          )?.[1]
+        assert(inlineImportMap)
+        expect(JSON.parse(inlineImportMap).imports).toStrictEqual(aliases)
+      }
+      if (mode === 'full' || mode === 'bare' || mode === 'relative') {
+        expect(aliases[staticUrl]).toBe(staticTarget)
+      } else {
+        expect(staticUrl).toBe(staticTarget)
+      }
+      expect(String(html.source)).toContain(`href="${staticTarget}"`)
+      expect(String(html.source)).toContain(`href="${base}assets/eager-`)
+      expect(entry.code).not.toMatch(/import\s*["'][^"']*eager-/)
+      expect(entry.code).toContain(
+        JSON.stringify(mode === 'relative' ? dynamicImport : dynamicUrl),
+      )
+      expect(entry.code).toMatch(/\.css\?css-version=one/)
+    })
+  }
+
+  test('renderBuiltUrl preserves chunk import map hashes across filename and query rewrites', async () => {
+    const result = (await build({
+      root: resolve(dirname, 'fixtures/render-built-imports'),
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+        chunkImportMap: true,
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [{ name: 'shared', test: /shared\.js$/ }],
+            },
+          },
+        },
+      },
+      plugins: [
+        {
+          name: 'rewrite-filenames',
+          renderBuiltUrl(specifier, { type }) {
+            if (specifier.type !== 'url') return specifier
+            const { value } = specifier
+            if (!('pathname' in value) || !value.pathname) return specifier
+            if (
+              type === 'static-import' &&
+              value.pathname.startsWith('./shared-')
+            ) {
+              value.pathname = value.pathname
+                .replace('./shared-', '/cdn/vendor-')
+                .replace(/\.js$/, '.mjs')
+            } else if (type === 'dynamic-import') {
+              const hash = value.pathname.slice('./lazy-'.length, -'.js'.length)
+              value.pathname = '/cdn/load'
+              value.searchParams = new URLSearchParams({ v: hash })
+            }
+            return specifier
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    const entry = result.output.find(
+      (file) => file.type === 'chunk' && file.isEntry,
+    )
+    const html = result.output.find((file) => file.fileName === 'index.html')
+    const map = result.output.find((file) => file.fileName === 'importmap.json')
+    assert(
+      entry?.type === 'chunk' &&
+        html?.type === 'asset' &&
+        map?.type === 'asset',
+    )
+    const { imports }: { imports: Record<string, string> } = JSON.parse(
+      String(map.source),
+    )
+    for (const name of ['shared', 'lazy']) {
+      const prefix = `/assets/${name}-`
+      const key = Object.keys(imports).find(
+        (key) => key.startsWith(prefix) && key.endsWith('.js'),
+      )
+      assert(key)
+      const rewrite = (url: string) => {
+        const hash = url.slice(prefix.length, -'.js'.length)
+        return name === 'shared'
+          ? `/cdn/vendor-${hash}.mjs`
+          : `/cdn/load?v=${hash}`
+      }
+      const alias = rewrite(key)
+      const destination = rewrite(imports[key])
+      expect(imports[alias]).toBe(destination)
+      if (name === 'shared') {
+        expect(entry.code).toContain(`from "${alias}"`)
+        expect(String(html.source)).toContain(`href="${destination}"`)
+      } else {
+        expect(entry.code).toContain(`import("${alias}")`)
+      }
+    }
+  })
+
+  test('uses base-prefixed preload URLs when a declared renderBuiltUrl hook is inactive', async () => {
+    const result = (await build({
+      root: resolve(dirname, 'fixtures/render-built-imports'),
+      base: '/app/',
+      logLevel: 'silent',
+      build: { write: false, minify: false },
+      plugins: [
+        {
+          name: 'inactive-render-built-url',
+          applyToEnvironment: () => false,
+          renderBuiltUrl() {
+            throw new Error('Inactive renderBuiltUrl hook was called')
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    const entry = result.output.find(
+      (file) => file.type === 'chunk' && file.isEntry,
+    )
+    const lazy = result.output.find(
+      (file) => file.type === 'chunk' && file.isDynamicEntry,
+    )
+    assert(entry?.type === 'chunk' && lazy?.type === 'chunk')
+    expect(entry.code).toContain(JSON.stringify(`/app/${lazy.fileName}`))
+    expect(entry.code).toMatch(
+      /__vite__mapDeps\(\[[\d, ]+\]\), import\.meta\.url\)/,
+    )
   })
 
   test('top-level input is used as the default build entry', async () => {
