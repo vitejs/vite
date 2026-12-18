@@ -17,6 +17,8 @@ node_modules
 !**/fixtures/glob-exports/node_modules/my-pkg/dist
 !**/fixtures/config/native-compat/json-named-import-bare/node_modules
 !**/fixtures/config/native-compat/json-named-import-ok/node_modules
+!**/fixtures/ssr-external-nested-dep/node_modules
+!**/fixtures/ssr-external-nested-dep/node_modules/lib/node_modules
 playground-temp-*
 temp
 TODOs.md

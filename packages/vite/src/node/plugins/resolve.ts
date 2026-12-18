@@ -218,6 +218,120 @@ const perEnvironmentOrWorkerPlugin = (
   ]
 }
 
+/**
+ * In a server build, the builtin resolver externalizes a bare import when
+ * it resolves from the project root. But a bundled dependency (via
+ * `resolve.noExternal`) can carry its own nested copy of a transitive
+ * dependency that differs from the root's copy. Externalizing that import
+ * as a bare specifier makes the output load the root's copy at runtime
+ * instead of the nested one the dependency was written against (#24218).
+ *
+ * This plugin runs before `vite:resolve-builtin` and bundles the importer's
+ * own copy in that case: when the importer and the root resolve the same
+ * bare specifier to different files, it resolves the import to the
+ * importer's copy, so the builtin resolver never gets a chance to
+ * externalize it. Imports the root resolves to the same file, imports
+ * with no importer, builtins, explicitly externalized deps and deduped
+ * packages are left alone.
+ */
+function nestedDepResolvePlugin(
+  resolveOptions: ResolvePluginOptionsWithOverrides,
+  overrideEnvConfig: (ResolvedConfig & ResolvedEnvironmentOptions) | undefined,
+): Plugin[] {
+  return perEnvironmentOrWorkerPlugin(
+    'vite:resolve-nested-dep',
+    overrideEnvConfig,
+    (partialEnv) => {
+      // Externalization only happens for server environments.
+      if (partialEnv.config.consumer !== 'server') {
+        return { name: 'vite:resolve-nested-dep' }
+      }
+
+      const options: InternalResolveOptions = {
+        ...partialEnv.config.resolve,
+        ...resolveOptions,
+      }
+      const { root, dedupe, packageCache } = options
+      const external = options.external
+      const builtins = partialEnv.config.resolve.builtins
+      const normalizedRoot = normalizePath(root)
+
+      return {
+        name: 'vite:resolve-nested-dep',
+        resolveId: {
+          filter: {
+            id: {
+              // Bare specifiers only. Relative/absolute/virtual ids and
+              // subpath imports (#...) never reach the externalizer.
+              include: [bareImportRE],
+              exclude: [/[?#]/, /^\0/],
+            },
+          },
+          handler(id, importer) {
+            if (
+              !importer ||
+              isBuiltin(builtins, id) ||
+              isDataUrl(id) ||
+              isExternalUrl(id)
+            ) {
+              return
+            }
+            const pkgName = getNpmPackageName(id)
+            if (!pkgName) return
+            // An explicitly externalized dep stays external, and a deduped
+            // package already resolves from the root by definition.
+            if (
+              external === true ||
+              external.includes(id) ||
+              external.includes(pkgName) ||
+              dedupe.includes(pkgName)
+            ) {
+              return
+            }
+            // The two resolutions can only differ when the importer lives
+            // in a different package than the root package. When the
+            // importer is part of the root package itself, resolving from
+            // it walks the same node_modules as resolving from the root.
+            const importerPkg = findNearestPackageData(
+              path.dirname(importer),
+              packageCache,
+            )
+            if (importerPkg && importerPkg.dir === normalizedRoot) return
+
+            const importerResolved = tryNodeResolve(
+              id,
+              importer,
+              options,
+              undefined,
+              false,
+            )
+            if (!importerResolved || !path.isAbsolute(importerResolved.id)) {
+              return
+            }
+            const rootResolved = tryNodeResolve(
+              id,
+              undefined,
+              options,
+              undefined,
+              false,
+            )
+            if (!rootResolved || !path.isAbsolute(rootResolved.id)) {
+              // Unresolvable from the root: the builtin resolver would not
+              // externalize it either, so there is nothing to fix.
+              return
+            }
+            if (importerResolved.id === rootResolved.id) return
+            // The importer has its own copy of the dependency. Bundle it
+            // instead of externalizing the bare specifier, which would
+            // load the root's copy at runtime.
+            return importerResolved
+          },
+        },
+      }
+    },
+  )
+}
+
 export function oxcResolvePlugin(
   resolveOptions: ResolvePluginOptionsWithOverrides,
   overrideEnvConfig: (ResolvedConfig & ResolvedEnvironmentOptions) | undefined,
@@ -226,6 +340,12 @@ export function oxcResolvePlugin(
   return [
     ...(resolveOptions.optimizeDeps && !resolveOptions.isBuild
       ? [optimizerResolvePlugin(resolveOptions)]
+      : []),
+    // Bundle a bundled dependency's own nested copy of a transitive dep
+    // when it differs from the root's copy, instead of letting the builtin
+    // resolver externalize it as a bare specifier (#24218).
+    ...(resolveOptions.isBuild && resolveOptions.externalize
+      ? nestedDepResolvePlugin(resolveOptions, overrideEnvConfig)
       : []),
     ...perEnvironmentOrWorkerPlugin(
       'vite:resolve-builtin',
