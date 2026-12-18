@@ -36,6 +36,7 @@ import {
   isCSSRequest,
   isDataUrl,
   isExternalUrl,
+  isParentDirectory,
   normalizePath,
   partialEncodeURIPath,
   processSrcSet,
@@ -446,6 +447,10 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
   postHooks.push(injectNonceAttributeTagHook(config))
   postHooks.push(postImportMapHook(config))
   const processedHtml = perEnvironmentState(() => new Map<string, string>())
+  // HTML inputs inside root that resolve to a file outside root (e.g. symlinks
+  // in a Bazel sandbox): resolved id -> input path, so that the HTML is still
+  // emitted at its path inside root
+  const htmlInputPaths = perEnvironmentState(() => new Map<string, string>())
 
   const isExcludedUrl = (url: string) =>
     url[0] === '#' || isExternalUrl(url) || isDataUrl(url)
@@ -460,11 +465,36 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
       return environment.config.isBundled
     },
 
+    async buildStart(options) {
+      const inputPaths = htmlInputPaths(this)
+      inputPaths.clear()
+      const inputs = Array.isArray(options.input)
+        ? options.input
+        : Object.values(options.input)
+      for (const input of inputs) {
+        if (!input.endsWith('.html')) continue
+        const inputPath = normalizePath(path.resolve(config.root, input))
+        if (!isParentDirectory(config.root, inputPath)) continue
+        const resolved = await this.resolve(input, undefined, {
+          isEntry: true,
+        })
+        if (!resolved || resolved.external || !path.isAbsolute(resolved.id)) {
+          continue
+        }
+        const id = normalizePath(resolved.id)
+        if (!isParentDirectory(config.root, id) && !inputPaths.has(id)) {
+          inputPaths.set(id, inputPath)
+        }
+      }
+    },
+
     transform: {
       filter: { id: /\.html$/ },
       async handler(html, id) {
         id = normalizePath(id)
-        const relativeUrlPath = normalizePath(path.relative(config.root, id))
+        const relativeUrlPath = normalizePath(
+          path.relative(config.root, htmlInputPaths(this).get(id) ?? id),
+        )
         const publicPath = `/${relativeUrlPath}`
         const publicBase = getBaseInHTML(relativeUrlPath, config)
 
@@ -960,7 +990,10 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
 
       for (const [normalizedId, html] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
-          path.relative(config.root, normalizedId),
+          path.relative(
+            config.root,
+            htmlInputPaths(this).get(normalizedId) ?? normalizedId,
+          ),
         )
         const assetsBase = getBaseInHTML(relativeUrlPath, config)
         const toOutputFilePath = (
@@ -1131,7 +1164,10 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         const shortEmitName = normalizePath(
-          path.relative(config.root, normalizedId),
+          path.relative(
+            config.root,
+            htmlInputPaths(this).get(normalizedId) ?? normalizedId,
+          ),
         )
         this.emitFile({
           type: 'asset',
