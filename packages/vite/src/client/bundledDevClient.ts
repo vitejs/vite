@@ -54,7 +54,7 @@ if (typeof DevRuntime !== 'undefined') {
 
   // registers this page: the server sends HMR pushes (with a `seq` per
   // connection), build errors and the reloads it asks for only to registered
-  // clients
+  // clients, and answers the registration with its state
   const clientId = nanoid()
 
   transport.send({
