@@ -307,7 +307,9 @@ During the SSR build, static assets aren't emitted as it is assumed they would b
 - **Type:** `boolean | 'oxc' | 'terser' | 'esbuild'`
 - **Default:** `'oxc'` for client build, `false` for SSR build
 
-Set to `false` to disable minification, or specify the minifier to use. The default is [Oxc Minifier](https://oxc.rs/docs/guide/usage/minifier) which is 30 ~ 90x faster than terser and only 0.5 ~ 2% worse compression. [Benchmarks](https://github.com/privatenumber/minification-benchmarks)
+Vite uses [Oxc Minifier](https://oxc.rs/docs/guide/usage/minifier) by default for client builds. In [benchmarks](https://github.com/privatenumber/minification-benchmarks), Oxc is 30–90x faster than Terser and offers the best combination of minification speed and gzipped bundle size.
+
+Set `build.minify` to `false` to disable minification, or specify the minifier to use.
 
 `build.minify: 'esbuild'` is deprecated and will be removed in the future.
 
