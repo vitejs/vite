@@ -30,7 +30,7 @@ import { htmlFallbackMiddleware } from './server/middlewares/htmlFallback'
 import { indexHtmlMiddleware } from './server/middlewares/indexHtml'
 import { notFoundMiddleware } from './server/middlewares/notFound'
 import { proxyMiddleware } from './server/middlewares/proxy'
-import { openBrowser } from './server/openBrowser'
+import { openBrowser, resolveOpenBrowserTarget } from './server/openBrowser'
 import {
   BasicMinimalPluginContext,
   basePluginContextMeta,
@@ -329,11 +329,11 @@ export async function preview(
     if (options.open) {
       const url = getServerUrlByHost(server.resolvedUrls, options.host)
       if (url) {
-        const path =
-          typeof options.open === 'string'
-            ? new URL(options.open, url).href
-            : url
-        openBrowser(path, true, logger)
+        const { url: path, browser } = resolveOpenBrowserTarget(
+          options.open,
+          url,
+        )
+        openBrowser(path, browser, logger)
       }
     }
 

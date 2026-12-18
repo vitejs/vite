@@ -138,7 +138,13 @@ export type {
 } from './plugin'
 export type { Environment } from './environment'
 export type { FilterPattern } from './utils'
-export type { CorsOptions, CorsOrigin, CommonServerOptions } from './http'
+export type {
+  CorsOptions,
+  CorsOrigin,
+  CommonServerOptions,
+  ServerOpenApp,
+  ServerOpenOptions,
+} from './http'
 export type {
   ViteDevServer,
   ServerOptions,

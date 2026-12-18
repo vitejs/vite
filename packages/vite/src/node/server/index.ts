@@ -106,7 +106,10 @@ import {
 } from './middlewares/transform'
 import { ModuleGraph } from './mixedModuleGraph'
 import type { ModuleNode } from './mixedModuleGraph'
-import { openBrowser as _openBrowser } from './openBrowser'
+import {
+  openBrowser as _openBrowser,
+  resolveOpenBrowserTarget,
+} from './openBrowser'
 import type { PluginContainer } from './pluginContainer'
 import {
   BasicMinimalPluginContext,
@@ -775,10 +778,10 @@ export async function _createServer(
       const options = server.config.server
       const url = getServerUrlByHost(server.resolvedUrls, options.host)
       if (url) {
-        const path =
-          typeof options.open === 'string'
-            ? new URL(options.open, url).href
-            : url
+        const { url: path, browser } = resolveOpenBrowserTarget(
+          options.open,
+          url,
+        )
 
         // We know the url that the browser would be opened to, so we can
         // start the request while we are awaiting the browser. This will
@@ -810,7 +813,7 @@ export async function _createServer(
           }, 0)
         }
 
-        _openBrowser(path, true, server.config.logger)
+        _openBrowser(path, browser, server.config.logger)
       } else {
         server.config.logger.warn('No URL available to open in browser')
       }
