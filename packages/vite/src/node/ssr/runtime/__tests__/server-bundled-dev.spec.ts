@@ -1,7 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
-import { describe, expect, vi } from 'vitest'
+import { describe, expect, onTestFinished, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
+import { createServerModuleRunner } from '../serverModuleRunner'
 import {
   type BundledDevControl,
   bundledDevTest as it,
@@ -157,6 +160,7 @@ describe('the shared client on real updates', () => {
 
     it('asks for the update it missed when a push skips a generation', async ({
       runner,
+      environment,
       bundled,
     }) => {
       await runner.import('/main.js')
@@ -165,7 +169,11 @@ describe('the shared client on real updates', () => {
       await runner.close()
 
       // this runner connects after the push of `dep.js`, and its entry is
-      // still the output from before that edit
+      // still the output from before that edit, as when the rebuild failed
+      vi.spyOn(
+        environment.bundledDev!,
+        'prepareOutputForRunnerEntry',
+      ).mockResolvedValueOnce()
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
       const pullsBefore = bundled.pulls().length
@@ -569,6 +577,179 @@ describe('hot contexts of a replaced runtime', () => {
   })
 })
 
+describe('a runner that starts after an edit', () => {
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\n`,
+    'dep.js': `export const value = 'old'\n`,
+  })
+
+  it('runs the code of the edit', async ({ environment, root }) => {
+    const bundledDev = environment.bundledDev!
+    await bundledDev._waitForInitialBuildSuccess()
+    const pushes = countPushes(bundledDev)
+    fs.writeFileSync(path.join(root, 'dep.js'), `export const value = 'new'\n`)
+    // no runner is registered, so the update reaches no one
+    await vi.waitFor(() => expect(pushes()).toBe(1))
+
+    const runner = createServerModuleRunner(environment)
+    onTestFinished(() => runner.close())
+    expect((await runner.import('/main.js')).value).toBe('new')
+  })
+})
+
+describe('a second entry', () => {
+  it.override('entries', ['./a.js', './b.js'])
+  it.override('files', {
+    'a.js': `export { shared } from './shared.js'\nimport.meta.hot.accept()\n`,
+    'b.js': `export { shared } from './shared.js'\nexport { onlyB } from './only-b.js'\n`,
+    'shared.js': `export const shared = 'old'\n`,
+    'only-b.js': `export const onlyB = 'old'\n`,
+  })
+
+  function watchWarnings() {
+    const warn = vi.spyOn(console, 'warn')
+    onTestFinished(() => warn.mockRestore())
+    return () => warn.mock.calls.map((args) => String(args[0]))
+  }
+
+  it('runs next to the first entry when nothing changed', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const resetClient = vi.spyOn(environment.bundledDev!, 'resetClient')
+    const runtime = bundled.runtime()
+    await runner.import('/a.js')
+    const b = await runner.import('/b.js')
+
+    expect(b.shared).toBe('old')
+    expect(bundled.runtime()).toBe(runtime)
+    expect(resetClient).not.toHaveBeenCalled()
+  })
+
+  it('runs the code of an edit of a module that only it imports', async ({
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/a.js')
+    await bundled.edit('only-b.js', `export const onlyB = 'new'\n`)
+    await bundled.settle()
+
+    expect((await runner.import('/b.js')).onlyB).toBe('new')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('runs a shared module that an update replaced only once', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const warnings = watchWarnings()
+    await runner.import('/a.js')
+    await bundled.edit('shared.js', `export const shared = 'new'\n`)
+    await bundled.settle()
+    expect((await runner.import('/a.js')).shared).toBe('new')
+
+    const resetClient = vi.spyOn(environment.bundledDev!, 'resetClient')
+    // two requests at once start the runtime again only once
+    const [b1, b2] = await Promise.all([
+      runner.import('/b.js'),
+      runner.import('/b.js'),
+    ])
+    expect(b1.shared).toBe('new')
+    expect(b2).toBe(b1)
+    expect((await runner.import('/a.js')).shared).toBe('new')
+    expect(resetClient).toHaveBeenCalledOnce()
+    expect(warnings().filter((w) => w.includes('second time'))).toStrictEqual(
+      [],
+    )
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+})
+
+describe('a full reload of a runner', () => {
+  // main.js accepts itself, so an update of dep.js runs it again and
+  // `runner.import('/main.js')` gives the current value
+  const dep = (value: string) => `export const value = '${value}'\n`
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\nimport.meta.hot.accept()\n`,
+    'dep.js': dep('dep 1'),
+  })
+
+  it('an import while the queued updates run waits for the new runtime', async ({
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    const pull = bundled.holdPull(() => true, 'render-later')
+    await bundled.edit('dep.js', dep('dep 2'))
+    await pull.reached
+
+    // the reset waits for the update, which waits for its pull
+    const reset = runner._resetBundledDevRuntime()
+    const imported = runner.import('/main.js')
+    pull.release()
+    await reset
+    expect((await imported).value).toBe('dep 2')
+
+    await bundled.edit('dep.js', dep('dep 3'))
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('an import while the server replaces the runtime runs the rebuilt output', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    // the stored output stays from before this edit
+    await bundled.edit('dep.js', dep('dep 2'))
+    await bundled.settle()
+
+    const resetClient = holdResetClient(environment.bundledDev!)
+    const reset = runner._resetBundledDevRuntime()
+    await resetClient.reached
+    const imported = runner.import('/main.js')
+    resetClient.release()
+    await reset
+    expect((await imported).value).toBe('dep 2')
+
+    await bundled.edit('dep.js', dep('dep 3'))
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('keeps counting the pushes of the connection', async ({
+    runner,
+    environment,
+    bundled,
+  }) => {
+    const bundledDev = environment.bundledDev!
+    await runner.import('/main.js')
+    // the connection already got a push
+    await bundled.edit('dep.js', dep('dep 2'))
+    await bundled.settle()
+
+    const resetClient = holdResetClient(bundledDev)
+    const pushes = countPushes(bundledDev)
+    environment.hot.send({ type: 'full-reload', path: '*' })
+    await resetClient.reached
+    // the runner reset its runtime, and the server has not replaced it yet
+    const sent = pushes()
+    const push = bundled.edit('dep.js', dep('dep 3'))
+    await vi.waitFor(() => expect(pushes()).toBeGreaterThan(sent))
+    resetClient.release()
+    await push
+    await bundled.settle()
+
+    expect((await runner.import('/main.js')).value).toBe('dep 3')
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+})
+
 describe('closing a runner', () => {
   it.override('runnerOptions', {})
   it.override('files', {
@@ -773,3 +954,27 @@ describe('the generation of a pull', () => {
     })
   })
 })
+
+/** Holds the server's `resetClient` until `release()` */
+function holdResetClient(bundledDev: BundledDev) {
+  const reached = promiseWithResolvers<void>()
+  const released = promiseWithResolvers<void>()
+  const resetClient = bundledDev.resetClient.bind(bundledDev)
+  vi.spyOn(bundledDev, 'resetClient').mockImplementationOnce(
+    async (...args) => {
+      reached.resolve()
+      await released.promise
+      return resetClient(...args)
+    },
+  )
+  return { reached: reached.promise, release: () => released.resolve() }
+}
+
+/** Counts the HMR updates the server sends to its clients */
+function countPushes(bundledDev: BundledDev) {
+  const target = bundledDev as unknown as {
+    handleHmrUpdate: (...args: unknown[]) => void
+  }
+  const spy = vi.spyOn(target, 'handleHmrUpdate')
+  return () => spy.mock.calls.length
+}

@@ -476,6 +476,20 @@ export class BundledDev {
   }
 
   /**
+   * Gets the output ready for a module runner that fetches an entry it does
+   * not run yet. Like a page load, it waits for the rebuild when the output
+   * is stale.
+   */
+  async prepareOutputForRunnerEntry(): Promise<void> {
+    if (!this.initialBuildCompleted) return
+    const bundleState = await this.devEngine.getBundleState()
+    if (bundleState.hasStaleOutput && !bundleState.lastBuildErrored) {
+      // a failed rebuild keeps the stored output
+      await this.devEngine.ensureLatestBuildOutput().catch(() => {})
+    }
+  }
+
+  /**
    * A module runner replaced its runtime and fetches its entry again next.
    * The output is built first when it is stale, as for a page load, so the
    * runner does not start again from output whose generation is too old.
@@ -714,13 +728,16 @@ class Clients {
     this.idToClient.set(clientId, client)
   }
 
-  /** The new runtime behind `client` counts updates from the start again. */
+  /**
+   * A runner replaced the runtime behind `client`. The update count stays:
+   * it counts the pushes on the connection, and a push sent before the
+   * runner's reset can reach the new runtime.
+   */
   replace(client: NormalizedHotChannelClient, clientId: string): void {
     const previousClientId = this.clientToId.get(client)
     if (previousClientId) this.idToClient.delete(previousClientId)
     this.clientToId.set(client, clientId)
     this.idToClient.set(clientId, client)
-    this.lastSeq.delete(client)
   }
 
   nextSeq(client: NormalizedHotChannelClient): number {
