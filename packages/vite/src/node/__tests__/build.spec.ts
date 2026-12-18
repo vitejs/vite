@@ -2436,21 +2436,15 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
   let builds = 0
   const closedBundles: number[] = []
   const waitForBuilds = (count: number) =>
-    vi.waitFor(
-      () => {
-        expect(builds).toBe(count)
-      },
-      { timeout: 10_000, interval: 50 },
-    )
+    vi.waitFor(() => {
+      expect(builds).toBe(count)
+    }, 10_000)
   const waitForClosedBundles = (count: number) =>
-    vi.waitFor(
-      () => {
-        expect(closedBundles).toStrictEqual(
-          Array.from({ length: count }, (_, i) => i + 1),
-        )
-      },
-      { timeout: 10_000, interval: 50 },
-    )
+    vi.waitFor(() => {
+      expect(closedBundles).toStrictEqual(
+        Array.from({ length: count }, (_, i) => i + 1),
+      )
+    }, 10_000)
 
   const watcher = await build({
     root,
