@@ -22,7 +22,11 @@ import type {
   ForwardConsoleOptions,
   ResolvedForwardConsoleOptions,
 } from '../../shared/forwardConsole'
-import type { InlineConfig, ResolvedConfig } from '../config'
+import type {
+  InlineConfig,
+  ResolvedConfig,
+  KnownEnvironmentNames,
+} from '../config'
 import { isResolvedConfig, resolveConfig } from '../config'
 import {
   CLIENT_DIR,
@@ -372,7 +376,7 @@ export interface ViteDevServer {
   /**
    * Module execution environments attached to the Vite server.
    */
-  environments: Record<'client' | 'ssr' | (string & {}), DevEnvironment>
+  environments: Record<KnownEnvironmentNames, DevEnvironment>
   /**
    * Module graph that tracks the import relationships, url to file mapping
    * and hmr state.
@@ -985,7 +989,7 @@ async function initEnvironments(
   await Promise.all(
     Object.entries(config.environments).map(
       async ([name, environmentOptions]) => {
-        const environment = await environmentOptions.dev.createEnvironment(
+        const environment = await environmentOptions!.dev.createEnvironment(
           name,
           config,
           {
