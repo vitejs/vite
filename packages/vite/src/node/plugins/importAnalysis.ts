@@ -313,11 +313,14 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           // the dependency needs to be resolved starting from the original source location of the optimized file
           // because starting from node_modules/.vite will not find the dependency if it was not hoisted
           // (that is, if it is under node_modules directory in the package source of the optimized file)
-          for (const optimizedModule of depsOptimizer.metadata.depInfoList) {
-            if (!optimizedModule.src) continue // Ignore chunks
-            if (optimizedModule.file === importerModule.file) {
-              importerFile = optimizedModule.src
-            }
+          const optimizedModule = importerModule.file
+            ? optimizedDepInfoFromFile(
+                depsOptimizer.metadata,
+                importerModule.file,
+              )
+            : undefined
+          if (optimizedModule?.src) {
+            importerFile = optimizedModule.src
           }
         }
 

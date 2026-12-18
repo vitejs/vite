@@ -718,16 +718,17 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           const rewroteMarkerStartPos = new Set() // position of the leading double quote
 
           const fileDeps: FileDep[] = []
+          const fileDepIndexes = new Map<string, number>()
           const addFileDep = (
             url: string,
             runtime: boolean = false,
           ): number => {
-            const index = fileDeps.findIndex((dep) => dep.url === url)
-            if (index === -1) {
-              return fileDeps.push({ url, runtime }) - 1
-            } else {
-              return index
+            let index = fileDepIndexes.get(url)
+            if (index === undefined) {
+              index = fileDeps.push({ url, runtime }) - 1
+              fileDepIndexes.set(url, index)
             }
+            return index
           }
 
           if (imports.length) {
