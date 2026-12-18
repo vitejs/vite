@@ -11,9 +11,11 @@ import {
   slash,
   withTrailingSlash,
 } from '../../../shared/utils'
+import type { AnymatchFn } from '../../../types/anymatch'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../../config'
 import { FS_PREFIX } from '../../constants'
 import type { ViteDevServer } from '../../server'
+import type { SafeModulePaths } from '../../server/safeModulePaths'
 import {
   decodeURIIfPossible,
   fsPathFromUrl,
@@ -320,7 +322,12 @@ export function looksLikeWindowsShortNamePath(filePath: string): boolean {
  * Warning: parameters are not validated, only works with normalized absolute paths
  */
 export function isFileLoadingAllowed(
-  environmentConfig: ResolvedConfig & ResolvedEnvironmentOptions,
+  environmentConfig: {
+    server: Pick<ResolvedConfig['server'], 'fs'>
+    consumer: ResolvedEnvironmentOptions['consumer']
+    fsDenyGlob: AnymatchFn
+    safeModulePaths: SafeModulePaths
+  },
   filePath: string,
 ): boolean {
   const { fs } = environmentConfig.server
