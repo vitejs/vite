@@ -178,7 +178,8 @@ export const wasmHelperPlugin = (): Plugin => {
             wasmInstanceRE,
           ],
         },
-        async handler(id) {
+        async handler(id, { attributes }) {
+          if (attributes.type !== undefined) return
           const ssr = this.environment.config.consumer === 'server'
 
           if (id === wasmHelperId) {
