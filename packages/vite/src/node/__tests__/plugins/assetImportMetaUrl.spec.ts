@@ -68,6 +68,20 @@ describe('assetImportMetaUrlPlugin', async () => {
   })
 })
 
+describe('assetImportMetaUrlPlugin directory urls', () => {
+  test('keeps the trailing slash of a relative directory url', async () => {
+    const transform = await createAssetImportMetaurlPluginTransform()
+    expect(
+      await transform(
+        `new URL('./fixtures/worker-url/', import.meta.url)`,
+        path.join(import.meta.dirname, 'entry.js'),
+      ),
+    ).toMatch(
+      /new URL\("[^"]*\/fixtures\/worker-url\/", '' \+ import\.meta\.url\)/,
+    )
+  })
+})
+
 describe('assetImportMetaUrlPlugin watch files', () => {
   const file = normalizePath(
     path.join(import.meta.dirname, 'assetImportMetaUrl.spec.ts'),
