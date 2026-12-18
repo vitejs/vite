@@ -155,12 +155,40 @@ export class EnvironmentModuleGraph {
   onFileDelete(file: string): void {
     const mods = this.getModulesByFile(file)
     if (mods) {
+      const timestamp = monotonicDateNow()
       mods.forEach((mod) => {
+        this.invalidateDeletedModule(mod, timestamp)
         mod.importedModules.forEach((importedMod) => {
           importedMod.importers.delete(mod)
         })
       })
     }
+  }
+
+  /**
+   * Drop the cached state of a module whose file has been deleted.
+   *
+   * Unlike `invalidateModule`, this does not propagate to importers: a deletion
+   * only requires the deleted module itself to be re-processed, the importers
+   * are handled by the HMR update of the current module graph.
+   */
+  private invalidateDeletedModule(
+    mod: EnvironmentModuleNode,
+    timestamp: number,
+  ): void {
+    const etag = mod.transformResult?.etag
+    if (etag) this.etagToModuleMap.delete(etag)
+
+    mod.transformResult = null
+    mod.ssrModule = null
+    mod.ssrError = null
+    // Reset the invalidation state so that a pending soft invalidation cannot
+    // reuse the transform result of the deleted file.
+    mod.invalidationState = 'HARD_INVALIDATED'
+    // Bumping the invalidation timestamp makes sure that a transform which was
+    // already in flight when the file was deleted does not write its (now
+    // stale) result back to the graph. See `transformRequest`.
+    mod.lastInvalidationTimestamp = timestamp
   }
 
   invalidateModule(
