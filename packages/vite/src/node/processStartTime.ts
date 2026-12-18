@@ -69,3 +69,66 @@ export async function getProcessStartTime(
     return
   }
 }
+
+// Orderable components of a start time returned by getProcessStartTime. The
+// meaning of each component depends on the platform, but start times
+// recorded on the same machine always use the same format, so two start
+// times can be compared component by component.
+export type ProcessStartTimeComponents = number[]
+
+const PROCESS_START_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
+
+function isUnsignedInteger(value: string | undefined): boolean {
+  return value !== undefined && /^\d+$/.test(value)
+}
+
+// Parses a start time produced by getProcessStartTime into components that
+// are ordered chronologically. Returns undefined for unknown formats so
+// callers can fall back to their safest behavior.
+export function parseProcessStartTimeComponents(
+  startTime: string,
+): ProcessStartTimeComponents | undefined {
+  const platformEnd = startTime.indexOf(':')
+  if (platformEnd === -1) return
+  const platform = startTime.slice(0, platformEnd)
+  const value = startTime.slice(platformEnd + 1)
+
+  if (platform === 'linux') {
+    // linux:<boot epoch seconds>:<clock ticks since boot>
+    const [bootTime, ticks] = value.split(':')
+    if (!isUnsignedInteger(bootTime) || !isUnsignedInteger(ticks)) return
+    return [Number(bootTime), Number(ticks)]
+  }
+  if (platform === 'win32') {
+    // win32:<.NET ticks>
+    if (!isUnsignedInteger(value)) return
+    return [Number(value)]
+  }
+  // <platform>:<`ps -o lstart=` output> e.g. "Mon Dec  1 04:44:51 2026"
+  const match =
+    /^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(value)
+  if (!match) return
+  const month = PROCESS_START_MONTHS.indexOf(match[1])
+  if (month === -1) return
+  return [
+    Number(match[6]),
+    month,
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  ]
+}

@@ -260,3 +260,59 @@ test.runIf(isServe && !isWindows)(
     }
   },
 )
+
+test.runIf(isServe && !isWindows)(
+  'rejects one of two processes started at the same time',
+  async () => {
+    const deadlineFile = path.join(rootDir, 'simultaneous-lock-deadline')
+    // both processes sleep until this shared deadline so that they reach the
+    // command lock check at (nearly) the same time
+    fs.writeFileSync(deadlineFile, String(Date.now() + 1000))
+    onTestFinished(() => fs.rmSync(deadlineFile, { force: true }))
+
+    const args = [
+      '--config',
+      'vite.config.simultaneous-lock.js',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '0',
+      '--strict-port',
+    ]
+    const first = startViteProcess(args)
+    const second = startViteProcess(args)
+    onTestFinished(async () => {
+      for (const subprocess of [first, second]) {
+        if (subprocess.exitCode == null && subprocess.signalCode == null) {
+          subprocess.kill('SIGKILL')
+        }
+        await subprocess
+      }
+    })
+    const getFirstOutput = captureStdout(first)
+    const getSecondOutput = captureStdout(second)
+
+    const countReady = () =>
+      [getFirstOutput(), getSecondOutput()].filter((output) =>
+        /http:\/\/127\.0\.0\.1:\d+\//.test(output),
+      ).length
+
+    // wait until both processes either became ready or exited
+    await expect
+      .poll(
+        () =>
+          countReady() === 2 ||
+          countReady() +
+            [first, second].filter((subprocess) => subprocess.exitCode != null)
+              .length ===
+            2,
+        { timeout: 20_000 },
+      )
+      .toBe(true)
+
+    // the command lock must keep exactly one of the two processes running:
+    // the newer process exits and the process that started first waits for
+    // that, so two commands started together never both fail or both run
+    expect(countReady()).toBe(1)
+  },
+)
