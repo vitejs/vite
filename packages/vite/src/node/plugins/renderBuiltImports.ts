@@ -34,6 +34,13 @@ const getState = perEnvironmentState(() => ({
   final: new Map<string, FinalImportRewrite[]>(),
 }))
 
+export function getPreliminaryBuiltImportRewrites(
+  context: PluginContext,
+  fileName: string,
+): readonly ImportRewrite[] {
+  return getState(context).preliminary.get(fileName) ?? []
+}
+
 export function getBuiltImportRewrites(
   context: PluginContext,
   fileName: string,
@@ -194,14 +201,14 @@ export function renderBuiltImportsPlugin(): Plugin {
             const imported = chunks.get(target)
             if (!imported) continue
             const renderedUrl = finalize(rendered, 'stable')
-            const resolvedUrl = resolveImportUrl(
+            const resolvedUrl = resolveBuiltImportUrl(
               renderedUrl,
               host.fileName,
               config.base,
             )
             let preloadUrl = isImportUrl(renderedUrl) ? resolvedUrl : false
             if (importMap && imported.code !== '') {
-              const originalKey = resolveImportUrl(
+              const originalKey = resolveBuiltImportUrl(
                 finalize(original, 'stable'),
                 host.fileName,
                 config.base,
@@ -212,7 +219,7 @@ export function renderBuiltImportsPlugin(): Plugin {
               ) {
                 // The hook can move the hash anywhere in the URL. Resolve the
                 // same rewrite with the content hash for the map destination.
-                const aliasDestination = resolveImportUrl(
+                const aliasDestination = resolveBuiltImportUrl(
                   finalize(rendered, 'content'),
                   host.fileName,
                   config.base,
@@ -298,11 +305,11 @@ export function rebaseBuiltImportUrl(url: string, host: string): string {
   return relativeBuiltUrl(file, encodeBuiltUrlPath(host)) + postfix
 }
 
-function resolveImportUrl(
+export function resolveBuiltImportUrl(
   specifier: string,
   host: string,
   base: string,
-  bareDestination = specifier,
+  bareDestination: string = specifier,
 ): string {
   const parsed = parseBuiltAssetSpecifier(specifier)
   if (parsed.type === 'raw' || !isImportUrl(specifier)) return bareDestination
