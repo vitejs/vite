@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { FlattenMap, encodedMap } from '@jridgewell/trace-mapping'
 import convertSourceMap from 'convert-source-map'
 import colors from 'picocolors'
 import type { ExistingRawSourceMap, SourceMap } from 'rolldown'
@@ -224,7 +225,7 @@ export function extractSourcemapFromFile(
   filePath: string,
   logger: Logger,
 ): { code: string; map: SourceMap } | undefined {
-  const map = (
+  let map = (
     convertSourceMap.fromSource(code) ||
     convertSourceMap.fromMapFileSource(
       code,
@@ -233,6 +234,12 @@ export function extractSourcemapFromFile(
   )?.toObject()
 
   if (map) {
+    // Indexed source maps (`sections`) have no top-level `sources` or
+    // `mappings`, which the rest of the pipeline relies on. Flatten them into
+    // a regular source map.
+    if (Array.isArray(map.sections)) {
+      map = encodedMap(new FlattenMap(map))
+    }
     return {
       code: code.replace(convertSourceMap.mapFileCommentRegex, blankReplacer),
       map,
