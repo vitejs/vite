@@ -2527,9 +2527,10 @@ for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
       }
     })
 
-    await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(2), {
-      timeout: 10_000,
-    })
+    await vi.waitFor(
+      () => expect(events.length).toBeGreaterThanOrEqual(2),
+      10_000,
+    )
     expect(events.slice(0, 2)).toStrictEqual(['closeBundle', expectedEvent])
   })
 }
