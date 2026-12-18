@@ -27,7 +27,7 @@ import {
   mergeConfig,
   preview,
 } from 'vite'
-import { inject, vi } from 'vitest'
+import { inject } from 'vitest'
 import type { RunnerTestSuite } from 'vitest'
 
 export const sourcemapSnapshot = Symbol()
@@ -306,43 +306,12 @@ export async function startDefaultServe(): Promise<void> {
     // Bundled dev serves a self-reloading fallback page until the first build
     // is done. Open the page only after that build, so tests start on the
     // built page. hmr-full-bundle-mode tests the fallback page itself.
-    const bundledDev =
-      isBundledDev && testName !== 'hmr-full-bundle-mode'
-        ? (viteServer.environments.client.bundledDev as any)
-        : undefined
-    if (bundledDev) {
-      // `initialBuildCompleted` / `lastBuildError` are private — the harness
-      // reaches in rather than widening the public API for tests only.
-      await vi.waitUntil(
-        () => bundledDev.initialBuildCompleted || bundledDev.lastBuildError,
-        { timeout: 40_000 },
-      )
+    if (isBundledDev && testName !== 'hmr-full-bundle-mode') {
+      // `_waitForInitialBuild` is internal, so the published types omit it
+      const bundledDev = viteServer.environments.client.bundledDev as any
+      await bundledDev?._waitForInitialBuild()
     }
     await page.goto(viteTestUrl)
-    if (bundledDev?.initialBuildCompleted) {
-      // TODO: workaround — an edit fired while no client is connected is
-      // dropped (vitejs/vite#23028). Remove this wait once the server
-      // buffers updates for clients that connect later. A page that never
-      // loads the client runtime (e.g. SSR-rendered pages) cannot register
-      // a client; a fully loaded page with no runtime counts as settled.
-      await vi.waitUntil(
-        async () => {
-          const state = await page
-            .evaluate(() => ({
-              loaded: document.readyState === 'complete',
-              hasRuntime: !!(globalThis as any).__rolldown_runtime__,
-              clientId: (globalThis as any).__rolldown_runtime__?.clientId,
-            }))
-            .catch(() => undefined)
-          if (!state) return false
-          if (state.clientId && bundledDev.clients?.get(state.clientId)) {
-            return true
-          }
-          return state.loaded && !state.hasRuntime
-        },
-        { timeout: 10_000 },
-      )
-    }
   } else {
     process.env.VITE_INLINE = 'inline-build'
     let resolvedConfig: ResolvedConfig

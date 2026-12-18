@@ -11,10 +11,7 @@ import {
 
 describe.runIf(!isBuild)('acceptExports with hmrPartialAccept off', () => {
   const CONNECTED = /connected/
-  const openPage = async (testDir: string) => {
-    await page.goto(`${viteTestUrl}/${testDir}/`, { waitUntil: 'commit' })
-    await page.waitForSelector('html[data-hmr-ready="true"]')
-  }
+  const openPage = (testDir: string) => page.goto(`${viteTestUrl}/${testDir}/`)
 
   describe('importer that uses only accepted exports', () => {
     const testDir = 'accept-exports/main-accepted'
