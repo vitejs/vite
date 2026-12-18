@@ -871,6 +871,38 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   )
                 }
 
+                // Import the chunk from the same URL renderBuiltUrl gives its preload,
+                // otherwise the browser downloads it twice. Chunks behind the chunk
+                // import map are not in `bundle` under their specifier, so they are skipped.
+                if (
+                  renderBuiltUrl &&
+                  url &&
+                  normalizedFile &&
+                  bundle[normalizedFile]?.type === 'chunk'
+                ) {
+                  const importUrl = renderBuiltUrl(normalizedFile, {
+                    hostId: chunk.fileName,
+                    hostType: 'js',
+                    type: 'asset',
+                    ssr: this.environment.config.consumer === 'server',
+                  })
+                  const postfix = url.slice(cleanUrl(url).length)
+                  if (typeof importUrl === 'string' && importUrl) {
+                    s.update(start, end, JSON.stringify(importUrl + postfix))
+                  } else if (
+                    typeof importUrl === 'object' &&
+                    importUrl.runtime
+                  ) {
+                    s.update(
+                      start,
+                      end,
+                      postfix
+                        ? `(${importUrl.runtime})+${JSON.stringify(postfix)}`
+                        : importUrl.runtime,
+                    )
+                  }
+                }
+
                 s.update(
                   markerStartPos,
                   markerStartPos + marker[0].length,
