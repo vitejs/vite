@@ -32,6 +32,11 @@
 <h2>Detecting linked src package and optimizing its deps (lodash-es)</h2>
 <div>This should show fooBarBaz: <span class="deps-linked"></span></div>
 
+<h2>
+  Optimized dep importing a linked package should not duplicate it (#18947)
+</h2>
+<div>This should show 1: <span class="dep-linked-dupe"></span></div>
+
 <h2>Optimizing force included dep even when it's linked</h2>
 <div class="force-include"></div>
 
@@ -161,6 +166,10 @@
 
   import { camelCase } from '@vitejs/test-dep-linked'
   text('.deps-linked', camelCase('foo-bar-baz'))
+
+  import '@vitejs/test-dep-linked-dupe'
+  import '@vitejs/test-dep-with-linked-dep'
+  text('.dep-linked-dupe', globalThis.__viteTestDepLinkedDupeCount)
 
   import { msg, VueSFC } from '@vitejs/test-dep-linked-include'
   text('.force-include', msg)
