@@ -429,7 +429,6 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
     renderBundle: {
       order: 'post',
-      filter: { code: { include: ['import', preloadMarker] } },
       async handler(opts, bundle) {
         const { format } = opts
         if (format !== 'es') {

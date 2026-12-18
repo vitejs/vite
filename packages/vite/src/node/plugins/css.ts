@@ -1132,7 +1132,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
           renderBundle: {
             order: 'post',
-            filter: { code: 'require' },
             handler(opts, bundle) {
               // The build import analysis plugin removes ES imports.
               if (
