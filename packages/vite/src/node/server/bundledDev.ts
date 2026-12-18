@@ -84,6 +84,10 @@ export class MemoryFiles {
     return this.files.has(file)
   }
 
+  delete(file: string): void {
+    this.files.delete(file)
+  }
+
   clear(): void {
     this.files.clear()
   }
@@ -121,6 +125,7 @@ export class BundledDev {
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
+  private retainedBuilds?: RetainedBuilds
   patchMaps: PayloadMapStore = new PayloadMapStore('p')
   lazyMaps: PayloadMapStore = new PayloadMapStore('l')
   haveQueries: HaveQueryStore = new HaveQueryStore()
@@ -156,6 +161,12 @@ export class BundledDev {
 
   async listen(): Promise<void> {
     this._closed = false
+    const { consumer, server } = this.environment.config
+    // SSR runners import entries of later builds without connecting again, and
+    // with `server.ws: false` no page can say which build it loaded
+    if (consumer === 'client' && server.ws !== false) {
+      this.retainedBuilds = new RetainedBuilds(this.memoryFiles)
+    }
     debug?.('INITIAL: setup bundle options')
     const rolldownOptions = await this.getRolldownOptions()
     if (isEmptyInput(rolldownOptions.input)) {
@@ -180,6 +191,7 @@ export class BundledDev {
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       this.clients.setupIfNeeded(client, payload.clientId)
+      this.retainedBuilds?.pin(payload.clientId)
       if (payload.fallback) {
         this.fallbackClients.add(client)
         void this.reloadFallbackClients()
@@ -201,6 +213,7 @@ export class BundledDev {
       const clientId = this.clients.delete(client)
       if (clientId) {
         this.pendingReloads.dropClient(clientId)
+        this.retainedBuilds?.unpin(clientId)
       }
     })
     this.environment.hot.on(
@@ -226,6 +239,7 @@ export class BundledDev {
       onOutput: (result, info) => this.handleOutput(result, info),
       onAdditionalAssets: (result) => {
         this.storeOutputFiles(result.output)
+        this.retainedBuilds?.keepUntracked(result.output)
       },
       watch: {
         skipWrite: true,
@@ -317,6 +331,7 @@ export class BundledDev {
     this.lastBuildError = null
 
     this.storeOutputFiles(result.output)
+    this.retainedBuilds?.add(result.output)
     this.outputGeneration = info?.hmrGeneration
     void this.reloadFallbackClients()
 
@@ -493,6 +508,7 @@ export class BundledDev {
   async close(): Promise<void> {
     this._closed = true
     this.memoryFiles.clear()
+    this.retainedBuilds?.clear()
     try {
       await this._devEngine?.close()
     } finally {
@@ -750,6 +766,93 @@ class Clients {
       return id
     }
   }
+}
+
+/**
+ * Releases hashed chunks that no client can import anymore. Only chunks are
+ * tracked: Rolldown sends every chunk with each build, but each asset only once.
+ */
+export class RetainedBuilds {
+  /** chunk and sourcemap names of each build still served, oldest first */
+  private builds: Set<string>[] = []
+  /** the builds each client may still import chunks from */
+  private pins = new Map<
+    string,
+    { builds: Set<string>[]; takesNext: boolean }
+  >()
+
+  constructor(private memoryFiles: MemoryFiles) {}
+
+  add(output: RolldownOutput['output'][number][]): void {
+    const build = getChunkFileNames(output)
+    this.keepUntracked(output, build)
+    for (const pin of this.pins.values()) {
+      if (pin.takesNext) pin.builds.push(build)
+      pin.takesNext = false
+    }
+    this.builds.push(build)
+    this.release()
+  }
+
+  pin(clientId: string): void {
+    // keep the first pins on a repeated hello
+    if (this.pins.has(clientId)) return
+    // the page's entry may come from the build before its hello or the next
+    // one. shortcut: an entry served two rebuilds after the hello is not kept;
+    // track the build that served the entry if that case ever shows up
+    this.pins.set(clientId, { builds: this.builds.slice(-2), takesNext: true })
+  }
+
+  unpin(clientId: string): void {
+    if (this.pins.delete(clientId)) this.release()
+  }
+
+  /** a file that is not a tracked chunk may reuse an older chunk's name */
+  keepUntracked(
+    output: RolldownOutput['output'][number][],
+    tracked: Set<string> = new Set(),
+  ): void {
+    for (const file of output) {
+      const name = normalizePath(file.fileName)
+      if (tracked.has(name)) continue
+      for (const build of this.builds) build.delete(name)
+    }
+  }
+
+  clear(): void {
+    this.builds = []
+    this.pins.clear()
+  }
+
+  private release(): void {
+    const retained = new Set([
+      ...this.builds.slice(-2),
+      ...[...this.pins.values()].flatMap((pin) => pin.builds),
+    ])
+    const kept = new Set([...retained].flatMap((build) => [...build]))
+    for (const build of this.builds) {
+      if (retained.has(build)) continue
+      for (const file of build) {
+        if (!kept.has(file)) this.memoryFiles.delete(file)
+      }
+    }
+    this.builds = this.builds.filter((build) => retained.has(build))
+  }
+}
+
+function getChunkFileNames(
+  output: RolldownOutput['output'][number][],
+): Set<string> {
+  const files = new Set<string>()
+  for (const file of output) {
+    // a prebuilt chunk has no modules and, like an asset, is sent only once
+    if (file.type !== 'chunk' || file.moduleIds.length === 0) continue
+    files.add(normalizePath(file.fileName))
+    if (file.sourcemapFileName) {
+      files.add(normalizePath(file.sourcemapFileName))
+    }
+  }
+  return files
 }
 
 function debounce(time: number, cb: () => void) {
