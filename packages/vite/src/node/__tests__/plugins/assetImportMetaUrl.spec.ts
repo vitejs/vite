@@ -43,6 +43,28 @@ describe('assetImportMetaUrlPlugin', async () => {
     )
   })
 
+  test('comment between the arguments', async () => {
+    expect(
+      await transform(`new URL('./foo.png', /* c */ import.meta.url)`),
+    ).toMatchInlineSnapshot(`"new URL("/foo.png", '' + import.meta.url)"`)
+  })
+
+  test('line comment between the arguments', async () => {
+    expect(
+      await transform(
+        `new URL(\n  './foo.png',\n  // @ts-ignore\n  import.meta.url,\n)`,
+      ),
+    ).toMatchInlineSnapshot(`"new URL("/foo.png", '' + import.meta.url)"`)
+  })
+
+  test('vite-ignore after the url', async () => {
+    expect(
+      await transform(
+        `new URL('./foo.png' /* @vite-ignore */, import.meta.url)`,
+      ),
+    ).toBeUndefined()
+  })
+
   test('two variables', async () => {
     expect(
       await transform('new URL(`./foo/${dir}${file}.js`, import.meta.url)'),
