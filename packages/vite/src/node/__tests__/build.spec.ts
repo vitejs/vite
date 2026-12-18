@@ -2455,12 +2455,10 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
     root,
     configFile: false,
     logLevel: 'silent',
+    input: '/entry.js',
     build: {
       write: false,
       watch: {},
-      rollupOptions: {
-        input: '/entry.js',
-      },
     },
     plugins: [
       {
