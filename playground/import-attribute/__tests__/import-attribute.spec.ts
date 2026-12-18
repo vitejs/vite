@@ -6,6 +6,7 @@ import {
   isBundled,
   page,
   readFile,
+  serverLogs,
   untilBrowserLogAfter,
   viteTestUrl,
 } from '~utils'
@@ -62,6 +63,32 @@ test('preserves JSON values on the default export', async () => {
     surrogateProperty: 'value',
     exports: ['default'],
   })
+})
+
+test('loads static import attributes in dynamic imports in the browser and SSR', async () => {
+  serverLogs.length = 0
+
+  await page.locator('#load-dynamic-import-attributes').click()
+  const output = page.locator('#dynamic-import-attributes')
+  await expect.poll(() => output.textContent()).toBeTruthy()
+  expect(JSON.parse((await output.textContent())!)).toStrictEqual({
+    sameModule: true,
+    distinctVariant: true,
+    plain: 'initial',
+    trailingSameModule: true,
+    runtimeSameModule: true,
+    ignored: 42,
+    evaluations: 1,
+    data: { message: 'π' },
+    external: 'native',
+  })
+  if (!isBundled) {
+    expect(serverLogs).toContainEqual(
+      expect.stringContaining(
+        'Vite cannot statically analyze these dynamic import options.',
+      ),
+    )
+  }
 })
 
 test.runIf(!isBundled)(
