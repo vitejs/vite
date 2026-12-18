@@ -868,26 +868,35 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         return rewritten
       },
     },
-    generateBundle(opts, bundle) {
-      if (
-        opts.format !== 'es' ||
-        !config.isOutputOptionsForLegacyChunks?.(opts)
-      )
-        return
-      const importMap = getImportMap(bundle, this.environment.config)
-      if (importMap) {
-        this.emitFile({
-          type: 'asset',
-          fileName: 'importmap.legacy.json',
-          source: importMap.asset.source,
-        })
-        delete bundle[getImportMapFilename(this.environment.config)]
-      }
-    },
   }
 
   return [
     plugin,
+    {
+      name: 'vite:legacy-import-map',
+      applyToEnvironment(environment) {
+        return (
+          !!config.isOutputOptionsForLegacyChunks &&
+          environment.config.build.chunkImportMap
+        )
+      },
+      generateBundle(opts, bundle) {
+        if (
+          opts.format !== 'es' ||
+          !config.isOutputOptionsForLegacyChunks?.(opts)
+        )
+          return
+        const importMap = getImportMap(bundle, this.environment.config)
+        if (importMap) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'importmap.legacy.json',
+            source: importMap.asset.source,
+          })
+          delete bundle[getImportMapFilename(this.environment.config)]
+        }
+      },
+    },
     {
       name: 'vite:preload-import-map',
       applyToEnvironment(environment) {
