@@ -1879,3 +1879,55 @@ export * as A from "a";
     }
   `)
 })
+
+test('throws parse error on undeclared local export (#19617)', async () => {
+  await expect(
+    ssrTransformSimple(`export { data }`, '/src/test.js'),
+  ).rejects.toMatchObject({
+    code: 'PARSE_ERROR',
+    id: '/src/test.js',
+    loc: { line: 1, column: 9, file: '/src/test.js' },
+    message:
+      "Parse failure: Export 'data' is not defined\nAt file: /src/test.js:1:9",
+  })
+
+  await expect(
+    ssrTransformSimple(`{ const data = 1 }\nexport { data }`, '/src/test.js'),
+  ).rejects.toThrow("Export 'data' is not defined")
+
+  await expect(
+    ssrTransformSimple(
+      `function f() { var data = 1 }\nexport { data }`,
+      '/src/test.js',
+    ),
+  ).rejects.toThrow("Export 'data' is not defined")
+
+  await expect(
+    ssrTransformSimple(
+      `class C { static { var data = 1 } }\nexport { data }`,
+      '/src/test.js',
+    ),
+  ).rejects.toThrow("Export 'data' is not defined")
+
+  await expect(
+    ssrTransformSimple(`try {} catch (e) {}\nexport { e }`, '/src/test.js'),
+  ).rejects.toThrow("Export 'e' is not defined")
+
+  await expect(
+    ssrTransformSimple(`for (let x of []) {}\nexport { x }`, '/src/test.js'),
+  ).rejects.toThrow("Export 'x' is not defined")
+
+  // Valid local exports: hoisted var, later declaration, import, default named decl
+  await expect(
+    ssrTransformSimple(
+      `export { a, b, c, d, e, f };
+import { a } from "foo";
+const { b } = obj;
+if (true) { var c = 2 }
+function d() {}
+export default class e {}
+for (var f of []) {}`,
+      '/src/test.js',
+    ),
+  ).resolves.toBeDefined()
+})
