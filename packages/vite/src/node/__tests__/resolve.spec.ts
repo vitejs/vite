@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
@@ -396,7 +402,9 @@ describe('alias replacement with $ patterns', () => {
 
 describe('resolve.tsconfigPaths precedence over package.json imports (#24426)', () => {
   function createFixture() {
-    const dir = mkdtempSync(join(tmpdir(), 'vite-tsconfig-paths-imports-'))
+    const dir = realpathSync(
+      mkdtempSync(join(tmpdir(), 'vite-tsconfig-paths-imports-')),
+    )
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
 
     mkdirSync(join(dir, 'src'), { recursive: true })
