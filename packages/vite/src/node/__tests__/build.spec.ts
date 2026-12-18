@@ -2428,7 +2428,7 @@ test('watch rebuild manifest', async (ctx) => {
 })
 
 test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
-  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
   const entry = resolve(root, 'entry.js')
   const original = await fsp.readFile(entry, 'utf-8')
 
