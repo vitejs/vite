@@ -419,19 +419,43 @@ const devHtmlHook: IndexHtmlTransformHook = async (
 
   html = s.toString()
 
-  return {
-    html,
-    tags: [
-      {
-        tag: 'script',
-        attrs: {
-          type: 'module',
-          src: path.posix.join(base, CLIENT_PUBLIC_PATH),
-        },
-        injectTo: 'head-prepend',
-      },
-    ],
+  // Insert the client script after authored classic scripts but before the
+  // first module script or modulepreload link, so a classic script can
+  // insert an import map at runtime before any module load is triggered.
+  // Module scripts are deferred and execute in document order, so the
+  // client still runs before the entry module.
+  const clientScript = `<script type="module" src="${escapeHTML(
+    path.posix.join(base, CLIENT_PUBLIC_PATH),
+  )}"></script>`
+  const firstModuleRE =
+    /[ \t]*<script[^>]*type\s*=\s*(?:"module"|'module'|module)[^>]*>|[ \t]*<link[^>]*rel\s*=\s*(?:"modulepreload"|'modulepreload'|modulepreload)[\s\S]*?>/i
+  const firstModuleIndex = html.search(firstModuleRE)
+  // If the first module script is in the body and no classic script sits
+  // between </head> and it, keep the client script in the head instead:
+  // postImportMapHook moves the authored import map to just before the
+  // first module script, so a client script in the body would drag the
+  // import map out of <head>.
+  const classicScriptRE = /<script\b[^>]*>/gi
+  const headCloseIndex = html.search(/<\/head>/i)
+  let insertIndex = firstModuleIndex
+  if (
+    firstModuleIndex >= 0 &&
+    headCloseIndex >= 0 &&
+    headCloseIndex < firstModuleIndex &&
+    !classicScriptRE.test(html.slice(headCloseIndex, firstModuleIndex))
+  ) {
+    insertIndex = headCloseIndex
   }
+  if (insertIndex >= 0) {
+    html =
+      html.slice(0, insertIndex) + clientScript + '\n' + html.slice(insertIndex)
+  } else if (headCloseIndex >= 0) {
+    html = html.replace(/([ \t]*)<\/head>/i, `$1${clientScript}\n$&`)
+  } else {
+    html = clientScript + '\n' + html
+  }
+
+  return { html, tags: [] }
 }
 
 export function indexHtmlMiddleware(

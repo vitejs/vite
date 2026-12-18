@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script>
+      const importMap = document.createElement('script')
+      importMap.type = 'importmap'
+      importMap.textContent = JSON.stringify({
+        imports: { 'dynamic-pkg': '/dynamic-pkg.js' },
+      })
+      document.currentScript.after(importMap)
+    </script>
+  </head>
+  <body>
+    <div id="dynamic-importmap">waiting</div>
+    <script type="module">
+      document.querySelector('#dynamic-importmap').textContent =
+        'dynamic importmap ok'
+    </script>
+  </body>
+</html>
