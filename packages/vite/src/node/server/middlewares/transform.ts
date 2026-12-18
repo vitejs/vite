@@ -69,10 +69,13 @@ const wasmInstanceRE = /[?&]vite-wasm-instance(?:&|$)/
 export function isServerAccessDeniedForTransform(
   environment: DevEnvironment,
   id: string,
+  attributes?: Record<string, string>,
 ): boolean {
   const { config } = environment
   if (
     config.server.fs.strict === 'extended' ||
+    attributes?.type === 'text' ||
+    attributes?.type === 'bytes' ||
     rawRE.test(id) ||
     urlRE.test(id) ||
     inlineRE.test(id) ||

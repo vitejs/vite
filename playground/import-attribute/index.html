@@ -4,6 +4,8 @@
 <p class="json"></p>
 <p class="bytes"></p>
 <p class="css"></p>
+<pre class="local"></pre>
+<pre class="json-values"></pre>
 
 <script type="module">
   import {
@@ -20,4 +22,24 @@
   document.querySelector('.bytes').dataset.type = bytesValue.constructor.name
   document.querySelector('.bytes').textContent = bytesValue.join(',')
   document.querySelector('.css').textContent = cssText.trim()
+</script>
+
+<script type="module">
+  import localValues from './local-loaders.js'
+
+  document.querySelector('.local').textContent = JSON.stringify(localValues)
+</script>
+
+<script type="module">
+  import * as json from 'virtual:json-values' with { type: 'json' }
+
+  document.querySelector('.json-values').textContent = JSON.stringify({
+    hasObjectPrototype:
+      Object.getPrototypeOf(json.default) === Object.prototype,
+    protoProperty: json.default.__proto__,
+    hasNegativeZero: Object.is(json.default['x-y'], -0),
+    defaultProperty: json.default.default,
+    surrogateProperty: json.default['\ud800'],
+    exports: Object.keys(json),
+  })
 </script>
