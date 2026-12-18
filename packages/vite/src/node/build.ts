@@ -57,6 +57,7 @@ import { perEnvironmentPlugin } from './plugin'
 import type { MinimalPluginContextWithoutEnvironment, Plugin } from './plugin'
 import { getHookHandler, getPluginHookHandler } from './plugins'
 import { buildEsbuildPlugin } from './plugins/esbuild'
+import { removeInlinedImportMapPlugin } from './plugins/html'
 import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
 import { type LicenseOptions, licensePlugin } from './plugins/license'
 import { type Manifest, manifestPlugin } from './plugins/manifest'
@@ -557,6 +558,7 @@ export function resolveBuildPlugins(config: ResolvedConfig): {
       ...(isBuild ? [terserPlugin(config)] : []),
       ...(isBuild && !config.isWorker
         ? [
+            removeInlinedImportMapPlugin(),
             licensePlugin(),
             manifestPlugin(),
             ssrManifestPlugin(),

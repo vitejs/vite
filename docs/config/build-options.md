@@ -158,6 +158,8 @@ Generate production source maps. If `true`, a separate sourcemap file will be cr
 
 Whether to use import maps feature to optimize chunk caching efficiency.
 
+Vite inlines the import map into each HTML entry. The import map file (`importmap.json` by default) is only kept in the output directory when there is no HTML entry.
+
 Note that this option requires [`import.meta.resolve` support](https://caniuse.com/mdn-javascript_operators_import_meta_resolve). If you need to support older browsers, check out [`@vitejs/plugin-legacy`](https://github.com/vitejs/vite/tree/main/packages/plugin-legacy).
 
 ## build.rolldownOptions

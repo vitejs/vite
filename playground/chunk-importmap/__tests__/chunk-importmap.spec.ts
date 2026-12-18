@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { OutputAsset, OutputChunk, RolldownOutput } from 'rolldown'
 import { build } from 'vite'
 import { expect, test } from 'vitest'
@@ -54,6 +56,12 @@ test('worker', async () => {
   await expect.poll(() => page.textContent('.worker')).toBe('worker: pong')
 })
 
+test.runIf(isBuild)('import map file is removed after inlining', () => {
+  expect(fs.existsSync(path.resolve(testDir, 'dist/importmap.json'))).toBe(
+    false,
+  )
+})
+
 for (const cssFileName of ['dynamic.css', 'direct-dynamic.css']) {
   // This is a correctness requirement, not only a cache optimization: hashed
   // chunk filenames are cached as immutable. If the filename stayed the same
@@ -84,13 +92,17 @@ for (const cssFileName of ['dynamic.css', 'direct-dynamic.css']) {
         output.output.find(
           (file): file is OutputChunk => file.type === 'chunk' && file.isEntry,
         )!
+      // the generated import map comes after the one from `index.html`
       const getImportMap = (output: RolldownOutput) =>
         JSON.parse(
-          output.output
-            .find(
-              (file): file is OutputAsset => file.fileName === 'importmap.json',
-            )!
-            .source.toString(),
+          [
+            ...output.output
+              .find(
+                (file): file is OutputAsset => file.fileName === 'index.html',
+              )!
+              .source.toString()
+              .matchAll(/<script type="importmap">(.*?)<\/script>/gs),
+          ].at(-1)![1],
         ).imports as Record<string, string>
       const getCssFileName = (output: RolldownOutput) =>
         output.output.find(

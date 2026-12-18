@@ -1961,6 +1961,134 @@ test('chunkImportMap is emitted for SSR when enabled', async () => {
   )
 })
 
+test('chunkImportMap file is removed after it is inlined into HTML', async () => {
+  const importMaps: Record<string, string | undefined> = {}
+  const readImportMap =
+    (name: string) =>
+    (_: unknown, bundle: Record<string, OutputChunk | OutputAsset>) => {
+      const asset = bundle['importmap.json']
+      importMaps[name] =
+        asset?.type === 'asset' ? asset.source.toString() : undefined
+    }
+  const result = (await build({
+    root: resolve(dirname, 'fixtures/shared-plugins/chunk-import-map'),
+    logLevel: 'warn',
+    build: {
+      chunkImportMap: true,
+      write: false,
+      rolldownOptions: { input: '/index.html' },
+    },
+    plugins: [
+      { name: 'read-import-map', generateBundle: readImportMap('default') },
+      {
+        name: 'read-import-map-last',
+        enforce: 'post',
+        generateBundle: { order: 'post', handler: readImportMap('last') },
+      },
+    ],
+  })) as RolldownOutput
+
+  const fileNames = result.output.map((output) => output.fileName)
+  expect(fileNames).toContain('index.html')
+  expect(fileNames).not.toContain('importmap.json')
+  // plugins can still read the import map in `generateBundle`
+  expect(importMaps.default).toBeDefined()
+  assert(importMaps.last)
+  const html = result.output.find((output) => output.fileName === 'index.html')
+  assert(html?.type === 'asset')
+  expect(html.source.toString()).toContain(
+    `<script type="importmap">${importMaps.last}</script>`,
+  )
+})
+
+test('chunkImportMap file is removed only where HTML has it inlined', async () => {
+  const root = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
+  const input = '/index.html'
+  const outputs: Record<string, RolldownOutput> = {}
+  const builder = await createBuilder({
+    root,
+    logLevel: 'warn',
+    plugins: [
+      {
+        name: 'remove-html',
+        enforce: 'post',
+        applyToEnvironment: (environment) => environment.name === 'removed',
+        generateBundle(_, bundle) {
+          delete bundle['index.html']
+        },
+      },
+      {
+        name: 'emit-static-html',
+        applyToEnvironment: (environment) => environment.name === 'ssr',
+        generateBundle() {
+          this.emitFile({ type: 'asset', fileName: 'index.html', source: '' })
+        },
+      },
+    ],
+    environments: {
+      client: { build: { rolldownOptions: { input } } },
+      custom: {
+        consumer: 'client',
+        build: {
+          chunkImportMap: true,
+          rolldownOptions: {
+            input,
+            experimental: { chunkImportMap: { fileName: 'custom.json' } },
+          },
+        },
+      },
+      removed: {
+        consumer: 'client',
+        build: { chunkImportMap: true, rolldownOptions: { input } },
+      },
+      ssr: {
+        build: {
+          ssr: true,
+          chunkImportMap: true,
+          rolldownOptions: { input: '/entry.js' },
+        },
+      },
+    },
+    build: { write: false },
+    builder: {
+      sharedPlugins: true,
+      async buildApp(builder) {
+        await Promise.all(
+          ['client', 'custom', 'removed', 'ssr'].map(async (name) => {
+            outputs[name] = (await builder.build(
+              builder.environments[name],
+            )) as RolldownOutput
+          }),
+        )
+      },
+    },
+  })
+  await builder.buildApp()
+
+  const summary = (output: RolldownOutput) => {
+    const html = output.output.find((file) => file.fileName === 'index.html')
+    return {
+      json: output.output
+        .map((file) => file.fileName)
+        .filter((fileName) => fileName.endsWith('.json')),
+      inlined:
+        html?.type === 'asset' &&
+        html.source.toString().includes('<script type="importmap">'),
+    }
+  }
+  expect({
+    client: summary(outputs.client),
+    custom: summary(outputs.custom),
+    removed: summary(outputs.removed),
+    ssr: summary(outputs.ssr),
+  }).toStrictEqual({
+    client: { json: [], inlined: false },
+    custom: { json: [], inlined: true },
+    removed: { json: ['importmap.json'], inlined: false },
+    ssr: { json: ['importmap.json'], inlined: false },
+  })
+})
+
 test('chunkImportMap handles unhashed output', async () => {
   const result = (await build({
     root: resolve(dirname, 'fixtures/shared-plugins/chunk-import-map'),
