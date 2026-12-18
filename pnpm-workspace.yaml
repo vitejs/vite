@@ -23,9 +23,6 @@ patchedDependencies:
   "chokidar@3.6.0": "patches/chokidar@3.6.0.patch"
   "dotenv-expand@13.0.0": "patches/dotenv-expand@13.0.0.patch"
   "devframe@1.4.0": "patches/devframe@1.4.0.patch"
-peerDependencyRules:
-  allowedVersions:
-    vite: "*"
 packageExtensions:
   sass-embedded:
     peerDependencies:
@@ -78,5 +75,5 @@ trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
   - semver@6.3.1
-
-dedupePeers: true
+lockfile:
+  format: v13
