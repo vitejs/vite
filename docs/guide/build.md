@@ -4,6 +4,19 @@ When it is time to deploy your app for production, simply run the `vite build` c
 
 <ScrimbaLink href="https://scrimba.com/intro-to-vite-c03p6pbbdq/~037q?via=vite" title="Building for Production">Watch an interactive lesson on Scrimba</ScrimbaLink>
 
+## Build Caching
+
+Unlike the dev server, which caches pre-bundled dependencies in
+`node_modules/.vite` (see [Dependency Pre-Bundling](./dep-pre-bundling#caching)),
+`vite build` does not cache transformed modules between production builds:
+each build transforms and bundles your modules from scratch, and the
+[`cacheDir`](/config/shared-options.md#cachedir) option only affects the dev
+server's dependency pre-bundling cache, not production builds. This keeps
+production output deterministic and free of stale-cache surprises. If build
+time in CI is a concern, cache your package manager's store and
+`node_modules` between runs instead; Vite itself will still re-run the
+transform and bundling steps.
+
 ## Browser Compatibility
 
 By default, the production bundle targets the minimum browser versions compatible with [Baseline](https://web-platform-dx.github.io/baseline/) Widely Available as of a date fixed for each major release. The default browser support range for this major is:
