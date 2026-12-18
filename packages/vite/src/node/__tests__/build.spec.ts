@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import colors from 'picocolors'
 import type {
@@ -2451,7 +2452,7 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
       { timeout: 10_000, interval: 50 },
     )
 
-  const result = await build({
+  const watcher = await build({
     root,
     configFile: false,
     logLevel: 'silent',
@@ -2475,8 +2476,7 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
       },
     ],
   })
-  if (!('on' in result)) throw new Error('Expected watcher result')
-  const watcher = result
+  assert('on' in watcher)
   ctx.onTestFinished(async () => {
     await watcher.close()
     await fsp.writeFile(entry, original)
@@ -2498,6 +2498,47 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
 
   expect(closedBundles).toStrictEqual([1, 2, 3])
 })
+
+for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
+  test(`watch mode awaits closeBundle on ${expectedEvent} to avoid unhandled rejections`, async () => {
+    const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
+    const events: string[] = []
+    const watcher = await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      input: '/entry.js',
+      build: { watch: {} },
+      plugins: [
+        {
+          name: 'test-await-closeBundle',
+          generateBundle() {
+            if (expectedEvent === 'ERROR') {
+              throw new Error('generateBundle failed')
+            }
+          },
+          async closeBundle() {
+            await setImmediate()
+            events.push('closeBundle')
+          },
+        },
+      ],
+    })
+    assert('on' in watcher)
+    onTestFinished(() => watcher.close())
+
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+        events.push(event.code)
+      }
+    })
+
+    await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(2), {
+      timeout: 10_000,
+    })
+    expect(events.slice(0, 2)).toStrictEqual(['closeBundle', expectedEvent])
+  })
+}
 
 test('environment.manifest is populated when build.manifest is disabled without emitting a file', async () => {
   const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')

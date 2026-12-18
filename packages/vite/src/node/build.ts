@@ -901,19 +901,19 @@ async function buildEnvironment(
         },
       })
 
-      watcher.on('event', (event) => {
+      watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_START') {
           logger.info(colors.cyan(`\nbuild started...`))
           chunkMetadataMap.clearResetChunks()
         } else if (event.code === 'BUNDLE_END') {
-          event.result.close()
+          await event.result.close()
           logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
-          event.result.close()
           const e = event.error
           enhanceRollupError(e)
           clearLine()
           logger.error(e.message, { error: e })
+          await event.result.close()
         }
       })
 
