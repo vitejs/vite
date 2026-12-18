@@ -26,6 +26,8 @@ import {
   injectQuery,
   isFileReadable,
   isInNodeModules,
+  isNodeBuiltin,
+  isNodeLikeBuiltin,
   isParentDirectory,
   mergeWithDefaults,
   normalizePath,
@@ -110,6 +112,14 @@ describe('isInNodeModules', () => {
     expect(isInNodeModules('/project/my_node_modules/src/main.js')).toBe(false)
     expect(isInNodeModules('/project/src/node_modules.js')).toBe(false)
     expect(isInNodeModules('C:\\node_modules_bug\\src\\main.js')).toBe(false)
+  })
+})
+
+describe('isNodeLikeBuiltin', () => {
+  test('bun is a runtime builtin, not a node builtin', () => {
+    expect(isNodeLikeBuiltin('bun')).toBe(true)
+    expect(isNodeLikeBuiltin('bun:sqlite')).toBe(true)
+    expect(isNodeBuiltin('bun')).toBe(false)
   })
 })
 
@@ -641,7 +651,29 @@ describe('isFileReadable', () => {
     expect(isFileReadable(testFile)).toBe(true)
   })
 
+  test('directory', () => {
+    expect(isFileReadable(path.dirname(testFile))).toBe(false)
+  })
+
   if (process.platform !== 'win32') {
+    test('character device', () => {
+      expect(isFileReadable('/dev/null')).toBe(false)
+    })
+
+    test('follows symlinks to files and directories', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-readable-'))
+      try {
+        const fileLink = path.join(dir, 'file')
+        const dirLink = path.join(dir, 'dir')
+        fs.symlinkSync(testFile, fileLink)
+        fs.symlinkSync(path.dirname(testFile), dirLink)
+        expect(isFileReadable(fileLink)).toBe(true)
+        expect(isFileReadable(dirLink)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     test('file with read-only permission', async () => {
       fs.chmodSync(testFile, '400')
       expect(isFileReadable(testFile)).toBe(true)
