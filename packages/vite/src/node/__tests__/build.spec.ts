@@ -1705,6 +1705,35 @@ test('default sharedConfigBuild true on build api', async () => {
   expect(counter).toBe(1)
 })
 
+test('shares build plugins by default and allows opting out', async () => {
+  const root = await fsp.mkdtemp(join(tmpdir(), 'vite-shared-plugins-'))
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+  const configFile = join(root, 'vite.config.mjs')
+  await fsp.writeFile(
+    configFile,
+    "export default { environments: { ssr: {} }, plugins: [{ name: 'test-shared-plugin' }] }",
+  )
+
+  const shared = await createBuilder({ root, configFile })
+  const isolated = await createBuilder({
+    root,
+    configFile,
+    builder: { sharedPlugins: false },
+  })
+
+  const findPlugin = (environment: BuildEnvironment) =>
+    environment.plugins.find((plugin) => plugin.name === 'test-shared-plugin')
+
+  const sharedClientPlugin = findPlugin(shared.environments.client)
+  const isolatedClientPlugin = findPlugin(isolated.environments.client)
+  const isolatedSsrPlugin = findPlugin(isolated.environments.ssr)
+  expect(sharedClientPlugin).toBeDefined()
+  expect(findPlugin(shared.environments.ssr)).toBe(sharedClientPlugin)
+  expect(isolatedClientPlugin).toBeDefined()
+  expect(isolatedSsrPlugin).toBeDefined()
+  expect(isolatedSsrPlugin).not.toBe(isolatedClientPlugin)
+})
+
 for (const sharedPlugins of [true, false]) {
   test(`minify per environment (builder.sharedPlugins: ${sharedPlugins})`, async () => {
     const root = resolve(dirname, 'fixtures/shared-plugins/minify')

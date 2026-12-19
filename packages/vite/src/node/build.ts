@@ -1844,7 +1844,7 @@ export interface BuilderOptions {
   /**
    * Whether to share the plugin instances among environments to align with the behavior of dev server.
    *
-   * @default false
+   * @default true
    * @experimental
    */
   sharedPlugins?: boolean
@@ -1853,7 +1853,7 @@ export interface BuilderOptions {
 
 const _builderOptionsDefaults = Object.freeze({
   sharedConfigBuild: false,
-  sharedPlugins: false,
+  sharedPlugins: true,
   // buildApp
 } satisfies BuilderOptions)
 export const builderOptionsDefaults: Readonly<Partial<BuilderOptions>> =
@@ -1970,11 +1970,8 @@ export async function createBuilder(
   } else {
     const environmentConfigs: [string, ResolvedConfig][] = []
     for (const environmentName of Object.keys(config.environments)) {
-      // We need to resolve the config again so we can properly merge options
-      // and get a new set of plugins for each build environment. The ecosystem
-      // expects plugins to be run for the same environment once they are created
-      // and to process a single bundle at a time (contrary to dev mode where
-      // plugins are built to handle multiple environments concurrently).
+      // Resolve per-environment options separately unless the builder shares
+      // the full config. The plugin instances can still be shared.
       let environmentConfig = config
       if (!configBuilder.sharedConfigBuild) {
         const patchConfig = (resolved: ResolvedConfig) => {
@@ -1987,7 +1984,6 @@ export async function createBuilder(
           }
         }
         const patchPlugins = (resolvedPlugins: Plugin[]) => {
-          // Force opt-in shared plugins
           let j = 0
           for (let i = 0; i < resolvedPlugins.length; i++) {
             const environmentPlugin = resolvedPlugins[i]

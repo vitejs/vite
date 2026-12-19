@@ -194,11 +194,8 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
     }
   >
   /**
-   * Opt-in this plugin into the shared plugins pipeline.
-   * For backward-compatibility, plugins are re-recreated for each environment
-   * during `vite build --app`
-   * We have an opt-in per plugin, and a general `builder.sharedPlugins`
-   * In a future major, we'll flip the default to be shared by default
+   * Share this plugin across build environments even when
+   * `builder.sharedPlugins` is disabled.
    * @experimental
    */
   sharedDuringBuild?: boolean

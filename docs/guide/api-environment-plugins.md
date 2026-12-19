@@ -326,15 +326,9 @@ Before Vite 6, the plugins pipelines worked in a different way during dev and bu
 
 This forced frameworks to share state between the `client` build and the `ssr` build through manifest files written to the file system. In Vite 6, we are now building all environments in a single process so the way the plugins pipeline and inter-environment communication can be aligned with dev.
 
-In a future major, we could have complete alignment:
+Since Vite 9, plugin instances are shared across build environments by default, with [per-environment filtering](#per-environment-plugins-using-the-applytoenvironment-hook). Vite still creates a separate `ResolvedConfig` for each environment unless `builder.sharedConfigBuild` is enabled.
 
-- **During both dev and build:** plugins are shared, with [per-environment filtering](#per-environment-plugins-using-the-applytoenvironment-hook)
-
-There will also be a single `ResolvedConfig` instance shared during build, allowing for caching at entire app build process level in the same way as we have been doing with `WeakMap<ResolvedConfig, CachedData>` during dev.
-
-For Vite 6, we need to do a smaller step to keep backward compatibility. Ecosystem plugins are currently using `config.build` instead of `environment.config.build` to access configuration, so we need to create a new `ResolvedConfig` per-environment by default. A project can opt-in into sharing the full config and plugins pipeline setting `builder.sharedConfigBuild` to `true`.
-
-This option would only work of a small subset of projects at first, so plugin authors can opt-in for a particular plugin to be shared by setting the `sharedDuringBuild` flag to `true`. This allows for easily sharing state both for regular plugins:
+Set `builder.sharedPlugins` to `false` to restore per-environment plugin instances. With that setting, plugin authors can still opt in to sharing a particular plugin with `sharedDuringBuild: true`:
 
 ```js
 function myPlugin() {
