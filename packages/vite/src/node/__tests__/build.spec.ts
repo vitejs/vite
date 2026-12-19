@@ -2634,6 +2634,35 @@ test('environment.manifest is populated for the ssr environment', async () => {
   expect(Object.keys(environment.manifest!)).toContain('entry.js')
 })
 
+test('skips only the root .git entry when copying publicDir', async () => {
+  const root = await fsp.realpath(
+    await fsp.mkdtemp(join(tmpdir(), 'vite-public-dir-')),
+  )
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+  const publicDir = join(root, 'public')
+  const outDir = join(root, 'dist')
+  await fsp.writeFile(join(root, 'index.html'), '<title>test</title>')
+  const copiedDirs = ['nested/.git', '.well-known']
+  for (const dir of ['.git', ...copiedDirs]) {
+    await fsp.mkdir(join(publicDir, dir), { recursive: true })
+    await fsp.writeFile(join(publicDir, dir, 'file'), 'public')
+  }
+
+  const runBuild = () => build({ root, configFile: false, logLevel: 'silent' })
+  await runBuild()
+  expect(await fsp.readdir(outDir)).not.toContain('.git')
+  for (const dir of copiedDirs) {
+    expect(await fsp.readFile(join(outDir, dir, 'file'), 'utf8')).toBe('public')
+  }
+
+  const existingFile = join(outDir, '.git', 'file')
+  await fsp.mkdir(join(outDir, '.git'))
+  await fsp.writeFile(existingFile, 'existing')
+  await runBuild()
+  expect(await fsp.readFile(existingFile, 'utf8')).toBe('existing')
+})
+
 test('copies public directory after building same environment with write false first', async (ctx) => {
   const root = resolve(dirname, 'fixtures/public-dir-write-false')
   ctx.onTestFinished(() =>

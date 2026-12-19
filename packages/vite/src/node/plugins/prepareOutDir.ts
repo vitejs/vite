@@ -92,7 +92,8 @@ function prepareOutDir(
           ),
         )
       }
-      copyDir(publicDir, outDir)
+      // Preserve the same .git entry we leave untouched when emptying outDir.
+      copyDir(publicDir, outDir, ['.git'])
     }
   }
 }
