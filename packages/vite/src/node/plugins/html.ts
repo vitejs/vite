@@ -10,6 +10,7 @@ import type {
 } from 'parse5'
 import colors from 'picocolors'
 import type {
+  InputOption,
   OutputAsset,
   OutputBundle,
   OutputChunk,
@@ -466,11 +467,19 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
     },
 
     async buildStart(options) {
+      // In bundled dev, the dev server's plugin container also calls this
+      // hook, with `input` as configured: it can be a string, or missing when
+      // the bundler uses the default entry. Leave the bundler's paths then.
+      const optionsInput: InputOption | undefined = options.input
+      if (optionsInput == null) return
+      const inputs =
+        typeof optionsInput === 'string'
+          ? [optionsInput]
+          : Array.isArray(optionsInput)
+            ? optionsInput
+            : Object.values(optionsInput)
       const inputPaths = htmlInputPaths(this)
       inputPaths.clear()
-      const inputs = Array.isArray(options.input)
-        ? options.input
-        : Object.values(options.input)
       for (const input of inputs) {
         if (!input.endsWith('.html')) continue
         const inputPath = normalizePath(path.resolve(config.root, input))
