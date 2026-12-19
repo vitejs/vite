@@ -1740,6 +1740,11 @@ async function compilePostCSS(
   // although at serve time it can work without processing, we do need to
   // crawl them in order to register watch dependencies.
   const needInlineImport = code.includes('@import')
+  const resolveUrl: CssUrlResolver | undefined =
+    urlResolver ??
+    (needInlineImport
+      ? (url, importer) => [rebaseImportedCssUrl(url, importer, id), undefined]
+      : undefined)
   const hasUrl = cssUrlRE.test(code) || cssImageSetRE.test(code)
   const postcssConfig = await resolvePostcssConfig(
     environment.getTopLevelConfig(),
@@ -1825,7 +1830,7 @@ async function compilePostCSS(
   }
 
   if (
-    urlResolver &&
+    resolveUrl &&
     // when a postcss plugin is used (including the internal postcss plugins),
     // we need to add this plugin regardless of whether
     // this file contains url() or image-set(),
@@ -1834,7 +1839,7 @@ async function compilePostCSS(
   ) {
     postcssPlugins.push(
       UrlRewritePostcssPlugin({
-        resolver: urlResolver,
+        resolver: resolveUrl,
         deps,
         logger: environment.logger,
       }),
@@ -2213,6 +2218,26 @@ type CssUrlResolver = (
 ) =>
   | [url: string, id: string | undefined]
   | Promise<[url: string, id: string | undefined]>
+
+function rebaseImportedCssUrl(
+  url: string,
+  importer: string | undefined,
+  entry: string,
+): string {
+  if (!importer || /^(?:[a-z][\w+.-]*:|[/#?])/i.test(url)) return url
+
+  const directory = path.relative(
+    path.dirname(path.resolve(cleanUrl(entry))),
+    path.dirname(path.resolve(cleanUrl(importer))),
+  )
+  if (!directory || path.isAbsolute(directory)) return url
+
+  const pathname = cleanUrl(url)
+  return (
+    path.posix.join(normalizePath(directory), pathname) +
+    url.slice(pathname.length)
+  )
+}
 /**
  * replace URL references
  *
@@ -3647,7 +3672,11 @@ async function compileLightningCSS(
           }
           replaceUrl = newUrl
         } else {
-          replaceUrl = dep.url
+          replaceUrl = rebaseImportedCssUrl(
+            dep.url,
+            dep.loc.filePath.replace(NULL_BYTE_PLACEHOLDER, '\\0'),
+            filename,
+          )
         }
 
         css = css.replace(

@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
@@ -576,6 +578,42 @@ require("other-module");`
 })
 
 describe('preprocessCSS', () => {
+  for (const transformer of ['postcss', 'lightningcss'] as const) {
+    test(`${transformer} rebases asset URLs from inlined CSS imports`, async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'vite-preprocess-css-'))
+      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      await mkdir(path.join(root, 'lib/nested'), { recursive: true })
+      await writeFile(
+        path.join(root, 'lib/styles.css'),
+        `@import "./nested/styles.css";
+        .imported {
+          background-image: url("./image.png?v=1#sprite");
+          mask-image: url("#local");
+          border-image-source: url("/public.png");
+        }`,
+      )
+      await writeFile(
+        path.join(root, 'lib/nested/styles.css'),
+        '.nested { background-image: url("../nested-image.png"); }',
+      )
+      const config = await resolveConfig(
+        { root, configFile: false, css: { transformer } },
+        'serve',
+      )
+      const { code } = await preprocessCSS(
+        `@import "./lib/styles.css";
+        .entry { background-image: url("./entry.png"); }`,
+        path.join(root, 'main.css'),
+        config,
+      )
+      expect(code).toContain('url("lib/image.png?v=1#sprite")')
+      expect(code).toContain('url("lib/nested-image.png")')
+      expect(code).toContain('url("#local")')
+      expect(code).toContain('url("/public.png")')
+      expect(code).toContain('url("./entry.png")')
+    })
+  }
+
   test('works', async () => {
     const resolvedConfig = await resolveConfig({ configFile: false }, 'serve')
     const result = await preprocessCSS(
