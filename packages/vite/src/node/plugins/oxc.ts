@@ -2,6 +2,7 @@ import path from 'node:path'
 import colors from 'picocolors'
 import type { RolldownError, RolldownLog, SourceMap } from 'rolldown'
 import { viteTransformPlugin as nativeTransformPlugin } from 'rolldown/experimental'
+import { makeIdFiltersToMatchWithQuery } from 'rolldown/filter'
 import type {
   TransformOptions as OxcTransformOptions,
   TransformResult as OxcTransformResult,
@@ -231,8 +232,12 @@ export function resolveNativeTransformPluginOptions(
     tsconfig: config.tsconfig,
     include,
     exclude,
-    jsxRefreshInclude,
-    jsxRefreshExclude,
+    jsxRefreshInclude: jsxRefreshInclude
+      ? makeIdFiltersToMatchWithQuery(jsxRefreshInclude)
+      : undefined,
+    jsxRefreshExclude: jsxRefreshExclude
+      ? makeIdFiltersToMatchWithQuery(jsxRefreshExclude)
+      : undefined,
     isServerConsumer: config.consumer === 'server',
     jsxInject,
     transformOptions,
@@ -253,7 +258,14 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   const filter = createFilter(include || /\.(m?ts|[jt]sx)$/, exclude || /\.js$/)
   const jsxRefreshFilter =
     jsxRefreshInclude || jsxRefreshExclude
-      ? createFilter(jsxRefreshInclude, jsxRefreshExclude)
+      ? createFilter(
+          jsxRefreshInclude
+            ? makeIdFiltersToMatchWithQuery(jsxRefreshInclude)
+            : undefined,
+          jsxRefreshExclude
+            ? makeIdFiltersToMatchWithQuery(jsxRefreshExclude)
+            : undefined,
+        )
       : undefined
 
   const jsxImportSource =

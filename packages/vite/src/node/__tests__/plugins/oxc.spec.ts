@@ -31,6 +31,88 @@ describe('oxcPlugin', () => {
       "
     `)
   })
+
+  test('matches ids with queries for jsxRefreshInclude and jsxRefreshExclude', async () => {
+    const code = 'export function App() { return <div /> }'
+
+    const runTransform = async (
+      oxc: {
+        jsxRefreshInclude?: string | RegExp
+        jsxRefreshExclude?: string | RegExp
+      },
+      id: string,
+    ) => {
+      const config = await resolveConfig(
+        {
+          configFile: false,
+          oxc: {
+            jsx: {
+              runtime: 'automatic',
+              development: true,
+              refresh: true,
+            },
+            ...oxc,
+          },
+        },
+        'serve',
+      )
+      const plugin = oxcPlugin(config)
+      const environment = new PartialEnvironment('client', config)
+      const transform = plugin.transform as any
+      return transform.call({ environment }, code, id)
+    }
+
+    // jsxRefreshInclude without query matches both plain and queried ids
+    const includePlain = await runTransform(
+      { jsxRefreshInclude: /App\.tsx$/ },
+      '/project/App.tsx',
+    )
+    const includeWithQuery = await runTransform(
+      { jsxRefreshInclude: /App\.tsx$/ },
+      '/project/App.tsx?view',
+    )
+    const includeOther = await runTransform(
+      { jsxRefreshInclude: /App\.tsx$/ },
+      '/project/Other.tsx',
+    )
+    expect(includePlain.code).toContain('$RefreshReg$')
+    expect(includeWithQuery.code).toContain('$RefreshReg$')
+    expect(includeOther.code).not.toContain('$RefreshReg$')
+
+    // jsxRefreshExclude without query excludes both plain and queried ids
+    const excludePlain = await runTransform(
+      { jsxRefreshExclude: '**/App.tsx' },
+      '/project/App.tsx',
+    )
+    const excludeWithQuery = await runTransform(
+      { jsxRefreshExclude: '**/App.tsx' },
+      '/project/App.tsx?view',
+    )
+    const excludeOther = await runTransform(
+      { jsxRefreshExclude: '**/App.tsx' },
+      '/project/Other.tsx?view',
+    )
+    expect(excludePlain.code).not.toContain('$RefreshReg$')
+    expect(excludeWithQuery.code).not.toContain('$RefreshReg$')
+    expect(excludeOther.code).toContain('$RefreshReg$')
+
+    // jsxRefreshInclude with an explicit query matches only that queried id
+    const queryIncludePlain = await runTransform(
+      { jsxRefreshInclude: /App\.tsx\?view$/ },
+      '/project/App.tsx',
+    )
+    const queryIncludeMatch = await runTransform(
+      { jsxRefreshInclude: /App\.tsx\?view$/ },
+      '/project/App.tsx?view',
+    )
+    const queryIncludeOther = await runTransform(
+      { jsxRefreshInclude: /App\.tsx\?view$/ },
+      '/project/App.tsx?other',
+    )
+    expect(queryIncludePlain.code).not.toContain('$RefreshReg$')
+    expect(queryIncludeMatch.code).toContain('$RefreshReg$')
+    expect(queryIncludeOther.code).not.toContain('$RefreshReg$')
+  })
 })
 
 describe('resolveNativeTransformPluginOptions', () => {
@@ -54,6 +136,38 @@ describe('resolveNativeTransformPluginOptions', () => {
       expect(options.transformOptions?.sourcemap).toBe(expected)
     })
   }
+
+  test('transforms jsxRefreshInclude and jsxRefreshExclude to match ids with queries', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: {
+          jsxRefreshInclude: /App\.tsx$/,
+          jsxRefreshExclude: '**/App.tsx',
+        },
+        experimental: { bundledDev: true },
+      },
+      'serve',
+    )
+    const environment = new PartialEnvironment('client', config)
+    const options = resolveNativeTransformPluginOptions(environment.config)
+    expect(options.jsxRefreshInclude).toStrictEqual(/App\.tsx(?:\?.*)?$/)
+    expect(options.jsxRefreshExclude).toBe('**/App.tsx{?*,}')
+
+    const defaultConfig = await resolveConfig(
+      {
+        configFile: false,
+        experimental: { bundledDev: true },
+      },
+      'serve',
+    )
+    const defaultEnv = new PartialEnvironment('client', defaultConfig)
+    const defaultOptions = resolveNativeTransformPluginOptions(
+      defaultEnv.config,
+    )
+    expect(defaultOptions.jsxRefreshInclude).toBeUndefined()
+    expect(defaultOptions.jsxRefreshExclude).toBeUndefined()
+  })
 })
 
 describe('transformWithOxc', () => {
