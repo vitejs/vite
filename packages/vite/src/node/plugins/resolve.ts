@@ -999,7 +999,12 @@ export function resolvePackageEntry(
         // resolve object browser field in package.json
         const { browser: browserField } = data
         if (options.mainFields.includes('browser') && isObject(browserField)) {
-          entry = mapWithBrowserField(entry, browserField) || entry
+          const mapped = mapWithBrowserField(entry, browserField)
+          if (mapped === false) {
+            setResolvedCache('.', browserExternalId, options)
+            return browserExternalId
+          }
+          if (mapped) entry = mapped
         }
       }
 
