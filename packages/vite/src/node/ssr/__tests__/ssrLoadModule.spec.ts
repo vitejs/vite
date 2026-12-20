@@ -395,6 +395,12 @@ test('buildStart before transform', async () => {
         "buildStart:out",
       ],
       [
+        "buildStart:in",
+      ],
+      [
+        "buildStart:out",
+      ],
+      [
         "resolveId",
       ],
       [

@@ -204,17 +204,16 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
   sharedDuringBuild?: boolean
   /**
    * Opt-in this plugin into per-environment buildStart and buildEnd during dev.
-   * For backward-compatibility, the buildStart hook is called only once during
-   * dev, for the client environment. Plugins can opt-in to be called
-   * per-environment, aligning with the build hook behavior.
+   * These hooks are called per-environment by default. This flag keeps that
+   * behavior when `server.perEnvironmentStartEndDuringDev` is set to `false`,
+   * aligning with the build hook behavior.
    * @experimental
    */
   perEnvironmentStartEndDuringDev?: boolean
   /**
    * Opt-in this plugin into per-environment watchChange during dev.
-   * For backward-compatibility, the watchChange hook is called only once during
-   * dev, for the client environment. Plugins can opt-in to be called
-   * per-environment, aligning with the watchChange hook behavior.
+   * This hook is called per-environment by default. This flag keeps that
+   * behavior when `server.perEnvironmentWatchChangeDuringDev` is set to `false`.
    * @experimental
    */
   perEnvironmentWatchChangeDuringDev?: boolean

@@ -317,6 +317,80 @@ describe('supports plugin context', () => {
     await promise
   })
 
+  for (const { title, server: serverOptions, plugin, expectedEnvironments } of [
+    {
+      title: 'by default',
+      server: {},
+      plugin: {},
+      expectedEnvironments: ['client', 'ssr'],
+    },
+    {
+      title: 'with the server opt-out',
+      server: {
+        perEnvironmentStartEndDuringDev: false,
+        perEnvironmentWatchChangeDuringDev: false,
+      },
+      plugin: {},
+      expectedEnvironments: ['client'],
+    },
+    {
+      title: 'with the server opt-out and the plugin opt-in',
+      server: {
+        perEnvironmentStartEndDuringDev: false,
+        perEnvironmentWatchChangeDuringDev: false,
+      },
+      plugin: {
+        perEnvironmentStartEndDuringDev: true,
+        perEnvironmentWatchChangeDuringDev: true,
+      },
+      expectedEnvironments: ['client', 'ssr'],
+    },
+  ]) {
+    test(`buildStart, buildEnd and watchChange are called for ${expectedEnvironments.join(' and ')} ${title}`, async () => {
+      const environmentsByHook: Record<string, string[]> = {}
+      const recordHook = (hook: string) =>
+        function (this: { environment: { name: string } }) {
+          ;(environmentsByHook[hook] ??= []).push(this.environment.name)
+        }
+
+      const server = await createServer({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [
+          {
+            name: 'test',
+            ...plugin,
+            buildStart: recordHook('buildStart'),
+            buildEnd: recordHook('buildEnd'),
+            watchChange: recordHook('watchChange'),
+          },
+        ],
+        logLevel: 'error',
+        server: { middlewareMode: true, ws: false, ...serverOptions },
+      })
+      onTestFinished(() => server.close())
+
+      server.watcher.emit(
+        'change',
+        path.resolve(import.meta.dirname, 'some-file.js'),
+      )
+      await server.environments.ssr.pluginContainer.buildStart()
+      await server.close()
+
+      const sortedEnvironmentsByHook = Object.fromEntries(
+        Object.entries(environmentsByHook).map(([hook, environments]) => [
+          hook,
+          environments.sort(),
+        ]),
+      )
+      expect(sortedEnvironmentsByHook).toStrictEqual({
+        buildStart: expectedEnvironments,
+        buildEnd: expectedEnvironments,
+        watchChange: expectedEnvironments,
+      })
+    })
+  }
+
   test('transform hook in dev', async () => {
     expect.assertions(4)
 

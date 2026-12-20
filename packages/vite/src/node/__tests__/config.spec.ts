@@ -2609,4 +2609,23 @@ describe('resolveServerOptions', () => {
       warnFn.mockClear()
     }
   })
+
+  test('per-environment buildStart, buildEnd and watchChange are enabled by default', async () => {
+    const resolved = await resolveServerOptions('/root', undefined, logger)
+    expect(resolved.perEnvironmentStartEndDuringDev).toBe(true)
+    expect(resolved.perEnvironmentWatchChangeDuringDev).toBe(true)
+  })
+
+  test('per-environment buildStart, buildEnd and watchChange can be disabled', async () => {
+    const resolved = await resolveServerOptions(
+      '/root',
+      {
+        perEnvironmentStartEndDuringDev: false,
+        perEnvironmentWatchChangeDuringDev: false,
+      },
+      logger,
+    )
+    expect(resolved.perEnvironmentStartEndDuringDev).toBe(false)
+    expect(resolved.perEnvironmentWatchChangeDuringDev).toBe(false)
+  })
 })

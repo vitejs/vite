@@ -13,17 +13,19 @@ async function createTestServer(config: InlineConfig) {
 // one that invokes plugins' `buildStart`/`buildEnd` hooks. Regression test for
 // `buildEnd` being called twice because both `bundledDev.close()` and
 // `pluginContainer.close()` fired it on server close.
+// Other environments are driven by their plugin container, which calls
+// `buildEnd` on close, so only the client environment is counted here.
 describe.runIf(isServe)('full bundle mode build hooks', () => {
-  test('buildStart and buildEnd are each called only once', async () => {
+  test('buildStart and buildEnd are each called only once for the client environment', async () => {
     let buildStartCount = 0
     let buildEndCount = 0
     const countPlugin: Plugin = {
       name: 'count-build-hooks',
       buildStart() {
-        buildStartCount++
+        if (this.environment.name === 'client') buildStartCount++
       },
       buildEnd() {
-        buildEndCount++
+        if (this.environment.name === 'client') buildEndCount++
       },
     }
 

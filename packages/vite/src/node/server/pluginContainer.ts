@@ -1303,9 +1303,10 @@ class PluginContainer {
     return (this.environments.client as DevEnvironment).pluginContainer.options
   }
 
-  // For backward compatibility, buildStart and watchChange are called only for the client environment
-  // buildStart is called per environment for a plugin with the perEnvironmentStartEndDuringDev flag
-  // watchChange is called per environment for a plugin with the perEnvironmentWatchChangeDuringDev flag
+  // For backward compatibility, the server-level container forwards buildStart and watchChange only to
+  // the client environment. Each environment's plugin container decides whether to call these hooks
+  // based on `server.perEnvironmentStartEndDuringDev` / `server.perEnvironmentWatchChangeDuringDev`
+  // and the matching plugin flags.
 
   async buildStart(_options?: InputOptions): Promise<void> {
     return (

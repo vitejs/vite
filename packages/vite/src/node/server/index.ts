@@ -195,16 +195,17 @@ export interface ServerOptions extends CommonServerOptions {
     | false
     | ((sourcePath: string, sourcemapPath: string) => boolean)
   /**
-   * Backward compatibility. The buildStart and buildEnd hooks were called only once for
-   * the client environment. This option enables per-environment buildStart and buildEnd hooks.
-   * @default false
+   * Call the buildStart and buildEnd hooks for each environment during dev, aligning with the
+   * build behavior. Set to `false` for backward compatibility to only call them for the
+   * client environment.
+   * @default true
    * @experimental
    */
   perEnvironmentStartEndDuringDev?: boolean
   /**
-   * Backward compatibility. The watchChange hook was called only once for the client environment.
-   * This option enables per-environment watchChange hooks.
-   * @default false
+   * Call the watchChange hook for each environment during dev. Set to `false` for backward
+   * compatibility to only call it for the client environment.
+   * @default true
    * @experimental
    */
   perEnvironmentWatchChangeDuringDev?: boolean
@@ -1312,8 +1313,8 @@ const _serverConfigDefaults = Object.freeze({
   // origin
   preTransformRequests: true,
   // sourcemapIgnoreList
-  perEnvironmentStartEndDuringDev: false,
-  perEnvironmentWatchChangeDuringDev: false,
+  perEnvironmentStartEndDuringDev: true,
+  perEnvironmentWatchChangeDuringDev: true,
   // hotUpdateEnvironments
   forwardConsole: undefined,
 } satisfies ServerOptions)
