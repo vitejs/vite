@@ -3783,6 +3783,15 @@ const esMap: Record<number, string[]> = {
     'firefox138',
     'opera121',
   ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_map_getorinsert%2Cmdn-javascript_builtins_json_rawjson%2Cmdn-javascript_builtins_iterator_concat%2Cmdn-javascript_builtins_uint8array_tobase64%2Cmdn-javascript_builtins_math_sumprecise%2Cmdn-javascript_builtins_error_iserror%2Cmdn-javascript_builtins_array_fromasync
+  2026: [
+    'chrome147',
+    'edge147',
+    'safari26.4',
+    'ios26.4',
+    'firefox147',
+    'opera131',
+  ],
 }
 
 const esRE = /es(6|\d{4})/
