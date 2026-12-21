@@ -211,7 +211,9 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
           resolver(id, importer) {
             return resolveDynamicImport(environment, id, importer)
           },
-          sourcemap: !!environment.config.build.sourcemap,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
         })
       }
       return true
