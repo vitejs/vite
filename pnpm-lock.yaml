@@ -333,8 +333,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       tsdown:
-        specifier: ^0.23.10
-        version: 0.23.10(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
+        specifier: ^0.23.11
+        version: 0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
       unrun:
         specifier: ^0.3.1
         version: 0.3.1
@@ -385,8 +385,8 @@ importers:
         specifier: ^1.1.1
         version: 1.1.1
       tsdown:
-        specifier: ^0.23.10
-        version: 0.23.10(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
+        specifier: ^0.23.11
+        version: 0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
       unrun:
         specifier: ^0.3.1
         version: 0.3.1
@@ -545,8 +545,8 @@ importers:
         specifier: ^2.0.4
         version: 2.0.4
       rolldown-plugin-dts:
-        specifier: ^0.31.2
-        version: 0.31.2(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
+        specifier: ^0.31.3
+        version: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
       rollup:
         specifier: ^4.59.0
         version: 4.64.9
@@ -7050,15 +7050,15 @@ packages:
     resolution: {integrity: sha512-g6QUff04oZpHs0eG5p83rFLhHeV00ug/Yf9nZM6fLeUrPguBTkTQOdpAWWspMh55TZfVQDPaN3NQJfbVRAxdIw==}
     engines: {iojs: '>=1.0.0', node: '>=0.10.0'}
 
-  rolldown-plugin-dts@0.31.2:
-    resolution: {integrity: sha512-hkHUdnHC+nRv8TpREYB4UPWIKfRQYv0R5QD8owJwFes+NFqLY86AZTv1uBqg64xZdoYKcEW5HJ7hCfVIjFNTjQ==}
+  rolldown-plugin-dts@0.31.3:
+    resolution: {integrity: sha512-LpBw1Svo9yx/MTzo5zeFpnmsFCpmMm+3Iq+/lYVoV83XTpEtjElcoSdmcAVuXRYP4UU6MynvISdmPw5Fl6gQSg==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     peerDependencies:
       '@volar/typescript': ~2.4.0
       '@vue/language-core': ^3.2.0
       rolldown: ^1.5.0
-      tsrs: '*'
-      typescript: ^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0-0 || ~7.1.1-0
+      tsrs: ~7.1.0
+      typescript: ^5.0.0 || ^6.0.0 || ~7.0.0 || ~7.1.0
       vue-tsc: ^3.2.0
     peerDependenciesMeta:
       '@volar/typescript':
@@ -7573,14 +7573,14 @@ packages:
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
 
-  tsdown@0.23.10:
-    resolution: {integrity: sha512-xNdB3cr1deeYZl6if1b4GUcRN+3wO6bJSUj04Fd0Qtm6jWjQX29oybtPGSgDSqjt8qCOW6/qSwweK0qovOJnCw==}
+  tsdown@0.23.11:
+    resolution: {integrity: sha512-xxQ5u3Lnn0l32cQ34RvQOeY6TBpkTnNkYWaSE72tM8GsiO9I2qILBqanHJauJpTe9H5jzcLfAED0HSVoifRDXw==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
       '@arethetypeswrong/core': ^0.18.1
-      '@tsdown/css': 0.23.10
-      '@tsdown/exe': 0.23.10
+      '@tsdown/css': 0.23.11
+      '@tsdown/exe': 0.23.11
       '@vitejs/devtools': '*'
       publint: ^0.3.8
       tsx: '*'
@@ -12684,7 +12684,7 @@ snapshots:
 
   reusify@1.1.0: {}
 
-  rolldown-plugin-dts@0.31.2(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3):
+  rolldown-plugin-dts@0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3):
     dependencies:
       get-tsconfig: 5.0.0-beta.7
       obug: 3.0.0
@@ -13265,7 +13265,7 @@ snapshots:
 
   ts-interface-checker@0.1.13: {}
 
-  tsdown@0.23.10(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3):
+  tsdown@0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
@@ -13275,7 +13275,7 @@ snapshots:
       obug: 3.0.0
       picomatch: 4.0.7
       rolldown: 1.5.1
-      rolldown-plugin-dts: 0.31.2(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
+      rolldown-plugin-dts: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
       tinyexec: 1.6.0
       tinyglobby: 0.2.17
       tinyps: 0.5.2
