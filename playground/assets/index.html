@@ -297,6 +297,7 @@
 
 <h2>Extensionless asset</h2>
 <code class="extensionless"></code>
+<code class="extensionless-url"></code>
 
 <h2>Asset matched by a relative path in assetsInclude</h2>
 <code class="relative-path-assets-include"></code>
@@ -602,6 +603,9 @@
 
   import extensionlessUrl from './nested/extensionless'
   text('.extensionless', extensionlessUrl)
+
+  import extensionlessExplicitUrl from './nested/url-only?url'
+  text('.extensionless-url', extensionlessExplicitUrl)
 
   import relativePathCustomUrl from './nested/relative-path.custom'
   text('.relative-path-assets-include', relativePathCustomUrl)
