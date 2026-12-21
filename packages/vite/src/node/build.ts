@@ -1595,6 +1595,11 @@ function cloneOptionsWithSsr<T extends Record<string, any>>(
   pluginName: string,
 ): T & { ssr?: boolean } {
   const newOptions = {} as T & { ssr?: boolean }
+  // spreading the options would drop non-enumerable properties (e.g. the lazy
+  // `magicString` and `ast` getters rolldown attaches to the transform meta),
+  // so copy the property descriptors instead. Plain data properties are
+  // assigned directly because `Object.getOwnPropertyDescriptors` +
+  // `Object.defineProperties` is several times slower on this hot path.
   let hasSsr = false
   for (const key of Reflect.ownKeys(options)) {
     if (key === 'ssr') {
