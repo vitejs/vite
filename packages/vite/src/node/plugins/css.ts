@@ -94,6 +94,7 @@ import {
   removeDirectQuery,
   removeUrlQuery,
   stripBomTag,
+  trailingSeparatorRE,
   urlRE,
 } from '../utils'
 import {
@@ -105,6 +106,7 @@ import {
   publicAssetUrlRE,
   publicFileToBuiltUrl,
   renderAssetUrlInJS,
+  toOutputFilePathInJSForBundledDev,
 } from './asset'
 import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
@@ -252,7 +254,12 @@ const inlineCSSRE = /[?&]inline-css\b/
 const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
-const transformOnlyRE = /[?&]transform-only\b/
+const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+
+function removeTransformOnlyQuery(url: string): string {
+  return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
 
 const defaultCssBundleName = 'style.css'
@@ -405,15 +412,23 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           }
 
           // *.css?url
-          // in dev, it's handled by assets plugin.
-          if (isBuild) {
+          // in unbundled dev, it's handled by the assets plugin.
+          if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
-            return (
-              `import ${JSON.stringify(id)};` +
-              `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                'hex',
-              )}__"`
-            )
+            if (isBuild) {
+              return {
+                code:
+                  `import ${JSON.stringify(id)};` +
+                  `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                    'hex',
+                  )}__"`,
+                map: { mappings: '' },
+              }
+            }
+            return {
+              code: `export { default } from ${JSON.stringify(id)}`,
+              map: { mappings: '' },
+            }
           }
         }
       },
@@ -514,11 +529,16 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
         return {
           code: css,
-          map,
+          map: map ?? null,
         }
       },
     },
   }
+}
+
+interface ChunkStyle {
+  content: string
+  moduleId: string
 }
 
 /**
@@ -536,7 +556,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   // when there are multiple rollup outputs and extracting CSS, only emit once,
   // since output formats have no effect on the generated CSS.
   let hasEmitted = false
-  let chunkCSSMap: Map<string, string>
+  // the CSS of each style module in a chunk, keyed by the chunk's file name
+  let chunkCSSMap: Map<string, ChunkStyle[]>
 
   const rolldownOptionsOutput = config.build.rolldownOptions.output
   const assetFileNames = (
@@ -644,10 +665,19 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           dataToEsm(modules, { namedExports: true, preferConst: true })
 
         if (config.command === 'serve') {
+          const isBundledCssUrl =
+            this.environment.config.isBundled && transformOnlyRE.test(id)
           const getContentWithSourcemap = async (content: string) => {
             if (this.environment.config.dev.sourcemap.css) {
               const sourcemap = this.getCombinedSourcemap()
               if (sourcemap.mappings) {
+                if (isBundledCssUrl) {
+                  sourcemap.sources = sourcemap.sources.map((source) =>
+                    source != null && transformOnlyRE.test(source)
+                      ? removeTransformOnlyQuery(source)
+                      : source,
+                  )
+                }
                 await injectSourcesContent(
                   sourcemap,
                   cleanUrl(id),
@@ -657,6 +687,26 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               return getCodeWithSourcemap('css', content, sourcemap)
             }
             return content
+          }
+
+          if (isBundledCssUrl) {
+            const filename = cleanUrl(id)
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: path.basename(filename, path.extname(filename)) + '.css',
+              originalFileName: filename,
+              source: await getContentWithSourcemap(css),
+            })
+            const outputUrl = toOutputFilePathInJSForBundledDev(
+              this.environment,
+              this.getFileName(referenceId),
+            )
+            return {
+              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+              map: { mappings: '' },
+              moduleSideEffects: false,
+              moduleType: 'js',
+            }
           }
 
           if (isDirectCSSRequest(id)) {
@@ -705,6 +755,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           code = ''
         }
 
+        const { cssCodeSplit } = this.environment.config.build
         return {
           code,
           map: { mappings: '' },
@@ -712,6 +763,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           // it in renderChunk()
           moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
           moduleType: 'js',
+          ...(cssCodeSplit &&
+            !inlined &&
+            !transformOnlyRE.test(id) && {
+              declaredModuleSize:
+                Buffer.byteLength(code) + Buffer.byteLength(css),
+            }),
         }
       },
     },
@@ -719,13 +776,14 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
     ...(config.command === 'build'
       ? {
           async renderChunk(code, chunk, opts, meta) {
-            let chunkCSS: string | undefined
+            const chunkStyles: ChunkStyle[] = []
             // the chunk is empty if it's a dynamic entry chunk that only contains a CSS import
             const isJsChunkEmpty = code === '' && !chunk.isEntry
             let isPureCssChunk = chunk.exports.length === 0
             const ids = Object.keys(chunk.modules)
             for (const id of ids) {
-              if (styles.has(id)) {
+              const content = styles.get(id)
+              if (content !== undefined) {
                 // ?transform-only is used for ?url and shouldn't be included in normal CSS chunks
                 if (transformOnlyRE.test(id)) {
                   continue
@@ -747,7 +805,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   isPureCssChunk = false
                 }
 
-                chunkCSS = (chunkCSS || '') + styles.get(id)
+                chunkStyles.push({ content, moduleId: id })
               } else if (!isJsChunkEmpty) {
                 // if the module does not have a style, then it's not a pure css chunk.
                 // this is true because in the `transform` hook above, only modules
@@ -762,11 +820,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             const resolveAssetUrlsInCss = (
               chunkCSS: string,
               cssAssetName: string,
-              originalFileName?: string,
+              assetDirname: string,
             ) => {
-              const cssAssetDirname = slash(
-                getCssAssetDirname(cssAssetName, originalFileName),
-              )
+              const cssAssetDirname = slash(assetDirname)
 
               const toRelative = (filename: string) => {
                 // relative base + extracted CSS
@@ -841,18 +897,17 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   path.basename(originalFileName),
                   '.css',
                 )
-                if (!styles.has(id)) {
+                let cssContent = styles.get(id)
+                if (cssContent === undefined) {
                   throw new Error(
                     `css content for ${JSON.stringify(id)} was not found`,
                   )
                 }
 
-                let cssContent = styles.get(id)!
-
                 cssContent = resolveAssetUrlsInCss(
                   cssContent,
                   cssAssetName,
-                  originalFileName,
+                  getCssAssetDirname(cssAssetName, originalFileName),
                 )
 
                 urlEmitTasks.push({
@@ -914,7 +969,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               }
             }
 
-            if (chunkCSS !== undefined) {
+            if (chunkStyles.length > 0) {
               if (
                 isPureCssChunk &&
                 (opts.format === 'es' || opts.format === 'cjs')
@@ -932,6 +987,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               }
 
               if (this.environment.config.build.cssCodeSplit) {
+                let chunkCSS = chunkStyles
+                  .map(({ content }) => content)
+                  .join('')
                 if (
                   (opts.format === 'es' || opts.format === 'cjs') &&
                   !chunk.fileName.includes('-legacy')
@@ -958,12 +1016,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   chunkCSS = resolveAssetUrlsInCss(
                     chunkCSS,
                     cssAssetName,
-                    originalFileName,
+                    getCssAssetDirname(cssAssetName, originalFileName),
                   )
 
                   // wait for previous tasks as well
                   chunkCSS = await codeSplitEmitQueue.run(async () => {
-                    return finalizeCss(chunkCSS!, config)
+                    return finalizeCss(chunkCSS, config)
                   })
 
                   if (chunkCSS || isEntry) {
@@ -1013,14 +1071,21 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 }
               } else {
                 // resolve public URL from CSS paths, we need to use absolute paths
-                chunkCSS = resolveAssetUrlsInCss(
-                  chunkCSS,
-                  getCssBundleName(),
+                const cssAssetName = getCssBundleName()
+                const cssAssetDirname = getCssAssetDirname(
+                  cssAssetName,
                   defaultCssBundleName,
                 )
+                for (const style of chunkStyles) {
+                  style.content = resolveAssetUrlsInCss(
+                    style.content,
+                    cssAssetName,
+                    cssAssetDirname,
+                  )
+                }
                 // finalizeCss is called for the aggregated chunk in generateBundle
 
-                chunkCSSMap.set(chunk.fileName, chunkCSS)
+                chunkCSSMap.set(chunk.fileName, chunkStyles)
               }
             }
 
@@ -1069,6 +1134,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       ) {
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
+        // with `inlineChunks`, a module can be in more than one chunk
+        const collectedStyleIds = new Set<string>()
         // will be populated in order they are used by entry points
         const dynamicImports = new Set<string>()
 
@@ -1083,7 +1150,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             dynamicImports.add(importName),
           )
           // Then collect the styles of the current chunk (might overwrite some styles from previous imports)
-          extractedCss += chunkCSSMap.get(chunk.preliminaryFileName) ?? ''
+          const chunkStyles = chunkCSSMap.get(chunk.preliminaryFileName) ?? []
+          for (const { content, moduleId } of chunkStyles) {
+            if (collectedStyleIds.has(moduleId)) continue
+            collectedStyleIds.add(moduleId)
+            extractedCss += content
+          }
         }
 
         // The bundle is guaranteed to be deterministic, if not then we have a bug in rollup.
@@ -1136,6 +1208,15 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           const chunk = chunksByPreliminaryFileName.get(chunkFileName)
           if (!chunk) continue
 
+          // A hashed chunk that `chunkImportMap.include` leaves out of the import map
+          // has no stable name, so its CSS file is not added to the import map.
+          if (
+            !importMapReverseMapping[chunk.fileName] &&
+            chunk.fileName !== chunk.preliminaryFileName
+          ) {
+            continue
+          }
+
           const stableChunkFileName =
             importMapReverseMapping[chunk.fileName] ?? chunk.fileName
           const extension = path.posix.extname(stableChunkFileName)
@@ -1154,7 +1235,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // map each pure css chunk (rendered chunk) to it's corresponding bundle
         // chunk. we check that by `preliminaryFileName` as they have different
         // `filename`s (rendered chunk has the !~{XXX}~ placeholder)
-        const prelimaryNameToChunkMap = Object.fromEntries(
+        const preliminaryNameToChunkMap = Object.fromEntries(
           Object.values(bundle)
             .filter((chunk): chunk is OutputChunk => chunk.type === 'chunk')
             .map((chunk) => [chunk.preliminaryFileName, chunk.fileName]),
@@ -1165,7 +1246,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // but they are still in `pureCssChunks`.
         // So we need to filter the names and only use those who are defined
         const pureCssChunkNames = [...pureCssChunks]
-          .map((pureCssChunk) => prelimaryNameToChunkMap[pureCssChunk.fileName])
+          .map(
+            (pureCssChunk) => preliminaryNameToChunkMap[pureCssChunk.fileName],
+          )
           .filter(Boolean)
         const pureCssChunkNameSet = new Set(pureCssChunkNames)
 
@@ -2879,9 +2962,10 @@ async function rebaseUrls(
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
-  file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
-  const fileDir = path.dirname(file)
+  // rootFile is a module id (normalized to posix slashes), so normalize
+  // fileDir to posix slashes as well before comparing
+  const fileDir = normalizePath(path.dirname(file))
   const rootDir = path.dirname(rootFile)
   if (fileDir === rootDir) {
     return { file }
@@ -3274,7 +3358,7 @@ function formatStylusSourceMap(
   if (!mapBefore) return undefined
   const map = { ...mapBefore }
 
-  const resolveFromRoot = (p: string | null) =>
+  const resolveFromRoot = (p: string | null | undefined) =>
     normalizePath(path.resolve(root, p!))
 
   if (map.file) {
@@ -3699,6 +3783,15 @@ const esMap: Record<number, string[]> = {
     'ios26.0',
     'firefox138',
     'opera121',
+  ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_map_getorinsert%2Cmdn-javascript_builtins_json_rawjson%2Cmdn-javascript_builtins_iterator_concat%2Cmdn-javascript_builtins_uint8array_tobase64%2Cmdn-javascript_builtins_math_sumprecise%2Cmdn-javascript_builtins_error_iserror%2Cmdn-javascript_builtins_array_fromasync
+  2026: [
+    'chrome147',
+    'edge147',
+    'safari26.4',
+    'ios26.4',
+    'firefox147',
+    'opera131',
   ],
 }
 

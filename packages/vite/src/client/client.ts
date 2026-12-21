@@ -117,10 +117,17 @@ if (typeof window !== 'undefined') {
   })
 }
 
+const directQueryRE = /(^\?|&)(?:direct(?:=[^&]*)?(?:&|$))+/g
+const trailingSeparatorRE = /^\?$|&$/
+
+function removeDirectQuery(search: string): string {
+  // Keep bare query flags such as lang.scss intact.
+  return search.replace(directQueryRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 function cleanUrl(pathname: string): string {
   const url = new URL(pathname, 'http://vite.dev')
-  url.searchParams.delete('direct')
-  return url.pathname + url.search
+  return url.pathname + removeDirectQuery(url.search)
 }
 
 let isFirstUpdate = true
@@ -276,11 +283,10 @@ async function handleMessage(payload: HotPayload) {
       break
     }
     case 'full-reload':
-      // `ifFallback` reloads are addressed only to the bundling-fallback page,
-      // which marks itself with this global (see `generateFallbackHtml`)
       if (
         payload.ifFallback &&
-        !(globalThis as any).__vite_is_fallback_page__
+        bundledDevClient &&
+        !bundledDevClient.isFallbackPage()
       ) {
         break
       }
@@ -309,6 +315,7 @@ async function handleMessage(payload: HotPayload) {
       await activeHmrClient.prunePaths(payload.paths)
       break
     case 'error': {
+      bundledDevClient?.recordError()
       await activeHmrClient.notifyListeners('vite:error', payload)
       if (hasDocument) {
         const err = payload.err

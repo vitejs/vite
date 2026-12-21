@@ -1046,17 +1046,25 @@ if (!isBuild) {
           .toMatch('parent:not-child'),
       ])
 
+      // Restoring the file reloads the page. Wait for that before restoring
+      // the import: the watcher can report the two edits in different polls,
+      // and an update for `parent.js` that reaches the reloading page before
+      // `parent.js` has run is dropped, leaving the page on the old module.
       await untilBrowserLogAfter(async () => {
         const loadPromise = page.waitForEvent('load')
         addFile(childFile, originalChildFileCode)
-        editFile(parentFile, (code) =>
-          code.replace(
-            "export const childValue = 'not-child'",
-            "export { value as childValue } from './child'",
-          ),
-        )
         await loadPromise
       }, [/connected/])
+      await expect
+        .poll(() => page.textContent('.file-delete-restore'))
+        .toMatch('parent:not-child')
+
+      editFile(parentFile, (code) =>
+        code.replace(
+          "export const childValue = 'not-child'",
+          "export { value as childValue } from './child'",
+        ),
+      )
       await expect
         .poll(() => page.textContent('.file-delete-restore'))
         .toMatch('parent:child')
@@ -1419,14 +1427,10 @@ if (!isBuild) {
       .toBe('mod-a -> mod-b (edited) -> mod-c -> mod-a (expected error)')
   })
 
-  const assetWatchTodo = bundledDevTodo(
-    'Editing an imported asset file (for example an `.svg`) pushes no update, because nothing watches the file. When a plugin `load` hook returns the content, the plugin must register the file. `vite:asset` does not call `this.addWatchFile` for an inlined asset. For an emitted asset it sets `originalFileName`, which Rolldown documents as watching the file, but Rolldown does not watch it',
-    { rolldown: [10962] },
-  )
-
-  test('not inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('not inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo-no-inline')
+    const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
       () =>
         editFile('logo-no-inline.svg', (code) =>
@@ -1434,13 +1438,14 @@ if (!isBuild) {
         ),
       /Logo-no-inline updated/,
     )
-    await expect
-      .poll(() => el.evaluate((it) => `${it.clientHeight}`))
-      .toMatch('40')
+    await expect.poll(getHeight).toBe(40)
+
+    await page.reload()
+    await expect.poll(getHeight).toBe(40)
   })
 
-  test('inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>
@@ -1461,8 +1466,45 @@ if (!isBuild) {
     await expect.poll(() => getColor('.css-deps')).toBe('green')
   })
 
+  test('CSS HMR with this.addWatchFile in load hook (#23860)', async () => {
+    await page.goto(viteTestUrl + '/css-deps/index.html')
+    await expect.poll(() => getColor('.css-deps-load')).toBe('red')
+    editFile('css-deps/dep-load.js', (code) => code.replace(`red`, `green`))
+    await expect.poll(() => getColor('.css-deps-load')).toBe('green')
+  })
+
   const missingFileTodo = bundledDevTodo(
     'This test should move to a standalone playground. Bundled dev builds all pages in one build, so a page whose import is missing when the server starts fails the build for every page. So `missing-file/index.html` is not a build input here, and under bundled dev the test opens the root page. Even in a standalone playground, creating the missing file does not recover the build, because the dev engine does not watch missing import paths',
+  )
+
+  test(
+    'loads a previously missing file after it is created',
+    missingFileTodo,
+    async () => {
+      const file = 'missing-file/created.ts'
+      const [response] = await Promise.all([
+        page.waitForResponse(viteTestUrl + '/' + file),
+        page.goto(viteTestUrl + '/missing-file/direct-script.html'),
+      ])
+      expect(response.status()).toBe(404)
+
+      // TypeScript syntax requires the created file to pass through transforms.
+      addFile(
+        file,
+        `const message: string = 'created file'
+document.querySelector('.created-file').textContent = message`,
+      )
+      try {
+        await expect
+          .poll(async () => {
+            await page.reload()
+            return page.textContent('.created-file')
+          })
+          .toBe('created file')
+      } finally {
+        removeFile(file)
+      }
+    },
   )
 
   test(

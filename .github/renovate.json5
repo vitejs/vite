@@ -20,13 +20,8 @@
     },
     {
       "groupName": "rolldown-related dependencies",
-      "matchDepNames": [
-        "rolldown",
-        "rolldown-plugin-dts",
-        "tsdown",
-        "@oxc-project/*",
-        "oxc-*",
-      ],
+      "minimumReleaseAge": null,
+      "matchDepNames": ["rolldown", "rolldown-plugin-dts", "tsdown"],
     },
   ],
   "ignoreDeps": [
@@ -39,7 +34,8 @@
     // pinned
     "slash3",
     "slash5",
-    "vue34",
+    "vue35",
+    "miniflare", // 5.20261208.0 and above uses uncidi v8 which requires Node 22
 
     // breaking changes
     "kill-port", // `kill-port:^2.0.0 has perf issues (#8392)

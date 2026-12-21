@@ -1,7 +1,11 @@
-import { init, parse as parseImports } from 'es-module-lexer'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
 import {
+  initEsModuleLexer,
+  parseWithEsModuleLexer,
+} from '../../es-module-lexer'
+import {
+  findPreloadMarker,
   getChunkImportMapKeySignatures,
   isCssPreloadUrl,
   matchImportsToPreloadMarkers,
@@ -10,7 +14,7 @@ import {
 } from '../../plugins/importAnalysisBuild'
 
 beforeAll(async () => {
-  await init()
+  await initEsModuleLexer()
 })
 
 test('chunk import map key signatures follow rendered chunk order', () => {
@@ -173,8 +177,17 @@ function markerPositions(code: string): number[] {
 
 // pair dynamic imports with markers the way the plugin does (see `generateBundle`)
 function match(code: string) {
-  const imports = parseImports(code)[0].filter((i) => i.type === 'dynamic')
+  const imports = parseWithEsModuleLexer(code)[0].filter(
+    (i) => i.type === 'dynamic',
+  )
   return matchImportsToPreloadMarkers(code, imports)
+}
+
+for (const quote of ['"', '`']) {
+  test(`findPreloadMarker matches the string argument of a marker (quote: ${quote})`, () => {
+    const marker = `${preloadMarker}(${quote}assets/it's.js,assets/b.js${quote})`
+    expect(findPreloadMarker(`a();\n${marker};`)?.[0]).toBe(marker)
+  })
 }
 
 describe('matchImportsToPreloadMarkers', () => {

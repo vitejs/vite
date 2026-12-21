@@ -53,6 +53,7 @@ export type cases1 = [
   ExpectTrue<Equal<typeof plainObject, { foo: { bar: number; baz: number } }>>,
   ExpectTrue<Equal<typeof nonPlainObject, { foo: string[] | number[] }>>,
   ExpectTrue<
+    // oxlint-disable-next-line typescript/no-duplicate-type-constituents -- intentional
     Equal<typeof optionalNested, { foo: { bar: boolean } | { bar: boolean } }>
   >,
 ]

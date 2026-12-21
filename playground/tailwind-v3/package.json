@@ -10,10 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "autoprefixer": "^10.6.2",
+    "autoprefixer": "^10.7.1",
     "tailwindcss": "^3.4.19"
   },
   "devDependencies": {
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }
