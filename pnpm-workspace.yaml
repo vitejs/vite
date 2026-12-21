@@ -80,3 +80,6 @@ trustPolicyExclude:
   - semver@6.3.1
 
 dedupePeers: true
+permissions:
+  tsdown:
+    skills: false

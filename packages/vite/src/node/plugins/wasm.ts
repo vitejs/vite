@@ -430,6 +430,8 @@ const VALID_JS_IDENTIFIER = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u
 
 const RESERVED_WORDS = new Set([
   'abstract',
+  'arguments',
+  'await',
   'boolean',
   'break',
   'byte',
@@ -446,6 +448,7 @@ const RESERVED_WORDS = new Set([
   'double',
   'else',
   'enum',
+  'eval',
   'export',
   'extends',
   'false',
