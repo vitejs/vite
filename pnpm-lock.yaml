@@ -488,8 +488,8 @@ importers:
         specifier: ^3.0.3
         version: 3.0.3
       fresh-import:
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.2.1
+        version: 0.2.1
       host-validation-middleware:
         specifier: ^0.1.4
         version: 0.1.4
@@ -5860,8 +5860,8 @@ packages:
   fraction.js@5.3.4:
     resolution: {integrity: sha512-1X1NTtiJphryn/uLQz3whtY6jK3fTqoE3ohKs0tT+Ujr1W59oopxmoEh7Lu5p6vBaPbgoM0bzveAW4Qi5RyWDQ==}
 
-  fresh-import@0.3.0:
-    resolution: {integrity: sha512-6gUS8hOu3KYuqJRcAyn91oAwRbrk/SGfojlY93X3cufNzpd0jy5AGniLmGvPw0g5NK6DOBP/Qxajg70kmoRTdg==}
+  fresh-import@0.2.1:
+    resolution: {integrity: sha512-fwvkgwvZ60xFe0FQ5nynh9mgayR5HY0e0rzPs2cDiGhrOo7N8ARyMHP0Ew7bUFe7QAaZmouphLnCoJKAe6dTog==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   fresh@2.0.0:
@@ -11334,7 +11334,7 @@ snapshots:
 
   fraction.js@5.3.4: {}
 
-  fresh-import@0.3.0: {}
+  fresh-import@0.2.1: {}
 
   fresh@2.0.0: {}
 
