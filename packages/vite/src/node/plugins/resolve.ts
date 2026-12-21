@@ -143,20 +143,6 @@ interface ResolvePluginOptions {
   optimizeDeps?: boolean
 
   /**
-   * Externalize using `resolve.external` and `resolve.noExternal` when running a build in
-   * a server environment. Defaults to false (only for createResolver)
-   * @internal
-   */
-  externalize?: boolean
-
-  /**
-   * Set by createResolver, we only care about the resolved id. moduleSideEffects
-   * and other fields are discarded so we can avoid computing them.
-   * @internal
-   */
-  idOnly?: boolean
-
-  /**
    * Set by `nodeResolveWithVite`, disables optional peer dependency handling.
    * @internal
    */
@@ -612,8 +598,8 @@ const isPossibleTsOutput = (url: string): boolean => knownTsOutputRE.test(url)
 function tryCleanFsResolve(
   file: string,
   options: InternalResolveOptions,
-  tryIndex = true,
-  skipPackageJson = false,
+  tryIndex: boolean,
+  skipPackageJson: boolean,
 ): string | undefined {
   const { tryPrefix, extensions, preserveSymlinks } = options
 
@@ -795,7 +781,7 @@ export function tryNodeResolve(
     return
   }
 
-  if (!options.idOnly && !options.scan && isBuild) {
+  if (isBuild) {
     // Resolve package side effects for build so that rollup can better
     // perform tree-shaking
     return {
