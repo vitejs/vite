@@ -3,7 +3,11 @@ import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
-import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
+import {
+  buildHtmlPlugin,
+  getCssFilesForChunk,
+  injectToHead,
+} from '../plugins/html'
 import { normalizePath } from '../utils'
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
@@ -294,5 +298,25 @@ describe('getCssFilesForChunk', () => {
       'b.css',
       'a.css',
     ])
+  })
+})
+
+describe('injectToHead', () => {
+  test('prepended tags stay after an existing base tag (#18154)', () => {
+    const html = `<!DOCTYPE html>
+<html>
+  <head>
+    <base href="/" />
+    <title>Title</title>
+  </head>
+  <body></body>
+</html>`
+    const result = injectToHead(
+      html,
+      [{ tag: 'script', attrs: { src: './polyfills.js' } }],
+      true,
+    )
+    expect(result.indexOf('<base')).toBeLessThan(result.indexOf('<script'))
+    expect(result.indexOf('<script')).toBeLessThan(result.indexOf('<title'))
   })
 })

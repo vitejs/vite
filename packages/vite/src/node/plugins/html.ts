@@ -1606,8 +1606,28 @@ export function injectToHead(
   if (tags.length === 0) return html
 
   if (prepend) {
-    // inject as the first element of head
-    if (headPrependInjectRE.test(html)) {
+    // inject as the first element of head, after an existing <base> tag so
+    // relative URLs in the injected tags resolve against the document base
+    const headMatch = headPrependInjectRE.exec(html)
+    if (headMatch) {
+      const headOpenEnd = headMatch.index + headMatch[0].length
+      const headCloseOffset = html.slice(headOpenEnd).search(/<\/head>/i)
+      if (headCloseOffset !== -1) {
+        const headContent = html.slice(
+          headOpenEnd,
+          headOpenEnd + headCloseOffset,
+        )
+        const baseMatch = /[ \t]*<base\b[^>]*>/i.exec(headContent)
+        if (baseMatch) {
+          const insertIndex =
+            headOpenEnd + baseMatch.index + baseMatch[0].length
+          return (
+            html.slice(0, insertIndex) +
+            `\n${serializeTags(tags, incrementIndent(headMatch[1]))}` +
+            html.slice(insertIndex)
+          )
+        }
+      }
       return html.replace(
         headPrependInjectRE,
         (match, p1) => `${match}\n${serializeTags(tags, incrementIndent(p1))}`,
