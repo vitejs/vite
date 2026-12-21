@@ -2028,7 +2028,12 @@ export function createSerialPromiseQueue<T>(): {
       const thisTask = f()
       // wait for both the previous task and this task
       // so that this function resolves in the order this function is called
-      const depTasks = Promise.all([previousTask, thisTask])
+      // Ignore the previous task's failure: one rejected task must not poison
+      // every later task (or leave a rejected promise in `previousTask`).
+      const depTasks = Promise.all([
+        previousTask?.catch(() => {}) ?? null,
+        thisTask,
+      ])
       previousTask = depTasks
 
       const [, result] = await depTasks

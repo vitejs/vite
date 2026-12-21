@@ -15,6 +15,7 @@ import {
   asyncFlatten,
   bareImportRE,
   combineSourcemaps,
+  createSerialPromiseQueue,
   extractHostnamesFromCerts,
   extractHostnamesFromSubjectAltName,
   flattenId,
@@ -1600,5 +1601,55 @@ describe('resolveServerUrls', () => {
 
     expect(result.network).toStrictEqual(['http://10.0.0.5:3000/'])
     expect(result.networkInterfaceNames).toStrictEqual([undefined])
+  })
+})
+
+describe('createSerialPromiseQueue', () => {
+  test('resolves tasks in call order', async () => {
+    const queue = createSerialPromiseQueue<number>()
+    const completionOrder: number[] = []
+    const enqueue = (n: number, delay: number) =>
+      queue
+        .run(async () => {
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          return n
+        })
+        .then((result) => {
+          completionOrder.push(n)
+          return result
+        })
+
+    // Later tasks finish their work first, but the queue resolves in call order.
+    const results = await Promise.all([
+      enqueue(1, 30),
+      enqueue(2, 20),
+      enqueue(3, 10),
+    ])
+
+    expect(results).toStrictEqual([1, 2, 3])
+    expect(completionOrder).toStrictEqual([1, 2, 3])
+  })
+
+  test('a rejected task does not poison later tasks', async () => {
+    const queue = createSerialPromiseQueue<number>()
+
+    const failing = queue.run(async () => {
+      throw new Error('boom')
+    })
+    await expect(failing).rejects.toThrow('boom')
+
+    // Later tasks must still run and resolve in order.
+    await expect(queue.run(async () => 42)).resolves.toBe(42)
+    await expect(queue.run(async () => 43)).resolves.toBe(43)
+  })
+
+  test('a rejected task still surfaces its own error to its caller', async () => {
+    const queue = createSerialPromiseQueue<number>()
+    const error = new Error('own failure')
+    await expect(
+      queue.run(async () => {
+        throw error
+      }),
+    ).rejects.toBe(error)
   })
 })
