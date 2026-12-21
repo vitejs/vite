@@ -11,7 +11,6 @@ import type {
   OutputOptions,
   RolldownOptions,
   RolldownOutput,
-  RolldownWatcher,
   RollupLog,
 } from 'rolldown'
 import {
@@ -2832,19 +2831,16 @@ describe('injectEnvironmentToHooks', () => {
 describe('watch mode with build.write', () => {
   const root = resolve(dirname, 'fixtures/watch-write')
   const outDir = resolve(root, 'dist')
-  let watcher: RolldownWatcher | undefined
 
   async function buildOnceInWatchMode(buildOptions: BuildEnvironmentOptions) {
     await fsp.rm(outDir, { recursive: true, force: true })
     const generatedFiles: string[] = []
-    const currentWatcher = (await build({
+    const watcher = await build({
       root,
       configFile: false,
       logLevel: 'silent',
-      build: {
-        rolldownOptions: { input: '/entry.js' },
-        ...buildOptions,
-      },
+      input: '/entry.js',
+      build: buildOptions,
       plugins: [
         {
           name: 'collect-generated-files',
@@ -2853,23 +2849,21 @@ describe('watch mode with build.write', () => {
           },
         },
       ],
-    })) as RolldownWatcher
-    // closed in afterEach, so that it is also closed when the build never ends
-    watcher = currentWatcher
+    })
+    assert('on' in watcher)
+    // registered before waiting, so it also runs when the build never ends
+    onTestFinished(async () => {
+      await watcher.close()
+      await fsp.rm(outDir, { recursive: true, force: true })
+    })
     await new Promise<void>((resolve, reject) => {
-      currentWatcher.on('event', (event) => {
+      watcher.on('event', (event) => {
         if (event.code === 'BUNDLE_END') resolve()
         else if (event.code === 'ERROR') reject(event.error)
       })
     })
     return generatedFiles
   }
-
-  afterEach(async () => {
-    await watcher?.close()
-    watcher = undefined
-    await fsp.rm(outDir, { recursive: true, force: true })
-  })
 
   test('does not write to disk when build.write is false', async () => {
     const generatedFiles = await buildOnceInWatchMode({
