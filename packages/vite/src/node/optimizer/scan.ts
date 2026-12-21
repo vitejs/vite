@@ -464,6 +464,7 @@ function rolldownScanPlugin(
     const isHtml = id.endsWith('.html')
     let js = ''
     let scriptId = 0
+    scriptRE.lastIndex = 0
     const matches = raw.matchAll(scriptRE)
     for (const [, openTag, content] of matches) {
       const typeMatch = typeRE.exec(openTag)
@@ -650,7 +651,7 @@ function rolldownScanPlugin(
               return externalUnlessEntry({ path: id })
             } else if (isScannable(resolved, optimizeDepsOptions.extensions)) {
               // linked package, keep crawling
-              return path.resolve(resolved)
+              return normalizePath(path.resolve(resolved))
             } else {
               return externalUnlessEntry({ path: id })
             }
@@ -699,7 +700,7 @@ function rolldownScanPlugin(
           ) {
             return externalUnlessEntry({ path: id })
           }
-          return path.resolve(cleanUrl(resolved))
+          return normalizePath(path.resolve(cleanUrl(resolved)))
         }
 
         // resolve failed... probably unsupported type

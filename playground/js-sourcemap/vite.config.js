@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import babel from '@babel/core'
 import MagicString from 'magic-string'
-import { Visitor, parseSync } from 'oxc-parser'
+import { Visitor, parseSync } from 'rolldown/utils'
 import { defineConfig } from 'vite'
 import transformFooWithInlineSourceMap from './foo-with-sourcemap-plugin.ts'
 

@@ -409,6 +409,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         attributes: options?.attributes ?? {},
         importerRawId: importer,
         importerAttributes: {},
+        importerPhase: 'evaluation' as const,
         custom: options?.custom,
         isEntry: !!options?.isEntry,
         ssr,
@@ -439,7 +440,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       const pluginResolveStart = debugPluginResolve ? performance.now() : 0
       const handler = getPluginHookHandler(plugin, 'resolveId')
       const result = await this.handleHookPromise(
-        handler.call(ctx as any, rawId, importer, normalizedOptions),
+        handler.call(ctx, rawId, importer, normalizedOptions),
       )
       if (!result) continue
 
@@ -492,8 +493,13 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   ): Promise<LoadResultWithMetadata | LoadResult | null> {
     let ssr = this.environment.config.consumer === 'server'
     const topLevelConfig = this.environment.getTopLevelConfig()
-    const options = { ssr, rawId: id, attributes: {} }
-    const ctx = new LoadPluginContext(this)
+    const options = {
+      ssr,
+      rawId: id,
+      attributes: {},
+      phase: 'evaluation' as const,
+    }
+    const ctx = new LoadPluginContext(this, id)
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
         throwClosedServerError()
@@ -525,9 +531,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       }
 
       const handler = getPluginHookHandler(plugin, 'load')
-      const result = await this.handleHookPromise(
-        handler.call(ctx as any, id, options),
-      )
+      let result: LoadResult | undefined
+      try {
+        result = await this.handleHookPromise(handler.call(ctx, id, options))
+      } catch (e) {
+        ctx.error(e)
+      }
       if (result != null) {
         if (isObject(result)) {
           ctx._updateModuleInfo(id, result)
@@ -564,6 +573,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       moduleType: options?.moduleType ?? 'js',
       rawId: id,
       attributes: {},
+      phase: 'evaluation' as const,
       ssr,
     }
     const inMap = options?.inMap
@@ -599,13 +609,13 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         })
       }
 
-      ctx._updateActiveInfo(plugin, id, code)
+      ctx._updateActiveInfo(plugin, code)
       const start = debugPluginTransform ? performance.now() : 0
       let result: TransformResult | string | undefined
       const handler = getPluginHookHandler(plugin, 'transform')
       try {
         result = await this.handleHookPromise(
-          handler.call(ctx as any, code, id, optionsWithSSR),
+          handler.call(ctx, code, id, optionsWithSSR),
         )
       } catch (e) {
         ctx.error(e)
@@ -784,7 +794,7 @@ const fsModule: RollupFsModule = {
 
 class PluginContext
   extends MinimalPluginContext
-  implements Omit<RollupPluginContext, 'cache'>
+  implements RollupPluginContext
 {
   ssr = false
   _scan = false
@@ -868,9 +878,12 @@ class PluginContext
     this._updateModuleInfo(options.id, options)
 
     const loadResult = await this._container.load(options.id)
-    const code = typeof loadResult === 'string' ? loadResult : loadResult?.code
-    if (code != null) {
-      await this._container.transform(code, options.id)
+    const source =
+      typeof loadResult === 'string' ? { code: loadResult } : loadResult
+    if (source?.code != null) {
+      await this._container.transform(source.code, options.id, {
+        moduleType: source.moduleType,
+      })
     }
 
     const moduleInfo = this.getModuleInfo(options.id)
@@ -908,6 +921,11 @@ class PluginContext
         id,
         this.environment.config.root,
       )
+  }
+
+  /** not implemented */
+  markNotCacheable(_reason?: string): void {
+    throw new Error('Not implemented')
   }
 
   getWatchFiles(): string[] {
@@ -966,7 +984,7 @@ class PluginContext
     if (err.pluginCode) {
       return err // The plugin likely called `this.error`
     }
-    err.plugin = this._plugin.name
+    err.plugin ??= this._plugin.name
     if (this._activeId && !err.id) err.id = this._activeId
     if (this._activeCode) {
       err.pluginCode = this._activeCode
@@ -1089,8 +1107,9 @@ class ResolveIdContext extends PluginContext {
 class LoadPluginContext extends PluginContext {
   _addedImports: Set<string> | null = null
 
-  constructor(container: EnvironmentPluginContainer) {
+  constructor(container: EnvironmentPluginContainer, id: string) {
     super(null!, container)
+    this._activeId = id
   }
 
   override addWatchFile(id: string): void {
@@ -1104,7 +1123,7 @@ class LoadPluginContext extends PluginContext {
 
 class TransformPluginContext
   extends LoadPluginContext
-  implements Omit<RollupTransformPluginContext, 'cache'>
+  implements RollupTransformPluginContext
 {
   filename: string
   originalCode: string
@@ -1118,7 +1137,7 @@ class TransformPluginContext
     code: string,
     inMap?: SourceMap | string,
   ) {
-    super(container)
+    super(container, id)
 
     this.filename = id
     this.originalCode = code
@@ -1207,9 +1226,8 @@ class TransformPluginContext
     return map
   }
 
-  _updateActiveInfo(plugin: Plugin, id: string, code: string): void {
+  _updateActiveInfo(plugin: Plugin, code: string): void {
     this._plugin = plugin
-    this._activeId = id
     this._activeCode = code
   }
 }
