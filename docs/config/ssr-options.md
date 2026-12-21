@@ -13,6 +13,8 @@ If `true`, all dependencies including linked dependencies are externalized.
 
 Note that the explicitly listed dependencies (using `string[]` type) will always take priority if they're also listed in `ssr.noExternal` (using any type).
 
+With the Environment API, configure this per environment using [`environments.<name>.resolve.external`](/guide/api-environment#environments) (not under `build`).
+
 ## ssr.noExternal
 
 - **Type:** `string | RegExp | (string | RegExp)[] | true`
@@ -23,6 +25,8 @@ Prevent listed dependencies from being externalized for SSR, which they will get
 If `true`, no dependencies are externalized. However, dependencies explicitly listed in `ssr.external` (using `string[]` type) can take priority and still be externalized. If `ssr.target: 'node'` is set, Node.js built-ins will also be externalized by default.
 
 Note that if both `ssr.noExternal: true` and `ssr.external: true` are configured, `ssr.noExternal` takes priority and no dependencies are externalized.
+
+With the Environment API, configure this per environment using [`environments.<name>.resolve.noExternal`](/guide/api-environment#environments) (not under `build`).
 
 ## ssr.target
 
