@@ -233,7 +233,9 @@ async function handleMessage(payload: HotPayload) {
           // using relative paths so we need to use link.href to grab the full
           // URL for the include check.
           const el = Array.from(
-            document.querySelectorAll<HTMLLinkElement>('link'),
+            document.querySelectorAll<HTMLLinkElement>(
+              'link[rel~="stylesheet" i]',
+            ),
           ).find(
             (e) =>
               !outdatedLinkTags.has(e) && cleanUrl(e.href).includes(searchUrl),

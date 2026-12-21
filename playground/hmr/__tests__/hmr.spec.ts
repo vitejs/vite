@@ -460,6 +460,27 @@ if (!isBuild) {
     await expect.poll(() => page.locator('link').count()).toBe(1)
   })
 
+  test(
+    'css link update ignores non-stylesheet links',
+    cssLinkUnsupported,
+    async () => {
+      await page.goto(viteTestUrl + '/css-non-stylesheet-link/index.html')
+      await expect
+        .poll(() => getColor('.test-css-non-stylesheet-link'))
+        .toBe('orange')
+
+      editFile('css-non-stylesheet-link/styles.css', (code) =>
+        code.replace('color: orange;', 'color: blue;'),
+      )
+      await expect
+        .poll(() => getColor('.test-css-non-stylesheet-link'))
+        .toBe('blue')
+      expect(
+        await page.locator('link[rel="canonical"]').getAttribute('href'),
+      ).toBe('https://example.com/css-non-stylesheet-link/styles.css/')
+    },
+  )
+
   test('not loaded dynamic import', async () => {
     await page.goto(viteTestUrl + '/counter/index.html', { waitUntil: 'load' })
 
