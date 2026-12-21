@@ -540,6 +540,15 @@ test('Unknown extension assets import with ?inline', async () => {
   )
 })
 
+test('fetching an extensionless asset returns its contents', async () => {
+  const url = await page.textContent('.extensionless')
+  const content = await page.evaluate(
+    async (url) => (await fetch(url)).text(),
+    url,
+  )
+  expect(content).toBe('asset content\n')
+})
+
 test('Asset matched by a relative path in assetsInclude import', async () => {
   expect(await page.textContent('.relative-path-assets-include')).toMatch(
     isBundled

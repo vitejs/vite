@@ -35,6 +35,7 @@ import {
   getHash,
   injectQuery,
   isCSSRequest,
+  isJSRequest,
   normalizePath,
   rawRE,
   removeUrlQuery,
@@ -504,6 +505,15 @@ export async function fileToDevUrl(
     }
   }
 
+  // Extensionless paths are otherwise treated as JS module requests.
+  if (
+    !publicFile &&
+    !path.extname(cleanedId) &&
+    config.assetsInclude(cleanedId) &&
+    isJSRequest(id)
+  ) {
+    id = injectQuery(id, 'direct')
+  }
   const moduleUrl = publicFile ? id : fileToModuleUrl(id, config.root)
   const base = joinUrlSegments(config.server.origin ?? '', config.decodedBase)
   return moduleUrlToBrowserUrl(moduleUrl, base)

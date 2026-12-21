@@ -15,7 +15,11 @@ export default defineConfig({
       fragment: path.resolve(import.meta.dirname, 'nested/fragment-bg.svg'),
     },
   },
-  assetsInclude: ['**/*.unknown', './nested/*.custom'],
+  assetsInclude: [
+    '**/*.unknown',
+    './nested/*.custom',
+    './nested/extensionless',
+  ],
   plugins: [
     {
       name: 'emitted-worker-url',

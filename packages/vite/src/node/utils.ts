@@ -299,14 +299,15 @@ export const virtualModulePrefix = 'virtual-module:'
 const knownJsSrcRE =
   /\.(?:[jt]sx?|m[jt]s|vue|marko|svelte|astro|imba|mdx)(?:$|\?)/
 export const isJSRequest = (url: string): boolean => {
-  url = cleanUrl(url)
-  if (knownJsSrcRE.test(url)) {
+  const pathname = cleanUrl(url)
+  if (knownJsSrcRE.test(pathname)) {
     return true
   }
-  if (!path.extname(url) && url.at(-1) !== '/') {
-    return true
-  }
-  return false
+  return (
+    !path.extname(pathname) &&
+    pathname.at(-1) !== '/' &&
+    !directRequestRE.test(url)
+  )
 }
 
 export const isCSSRequest = (request: string): boolean =>

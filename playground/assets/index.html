@@ -295,6 +295,9 @@
 <code class="unknown-ext"></code>
 <code class="unknown-ext-inline"></code>
 
+<h2>Extensionless asset</h2>
+<code class="extensionless"></code>
+
 <h2>Asset matched by a relative path in assetsInclude</h2>
 <code class="relative-path-assets-include"></code>
 <code class="relative-path-assets-include-inline"></code>
@@ -596,6 +599,9 @@
 
   import unknownExtInlineUrl from './nested/foo.unknown?inline'
   text('.unknown-ext-inline', unknownExtInlineUrl)
+
+  import extensionlessUrl from './nested/extensionless'
+  text('.extensionless', extensionlessUrl)
 
   import relativePathCustomUrl from './nested/relative-path.custom'
   text('.relative-path-assets-include', relativePathCustomUrl)
