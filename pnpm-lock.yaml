@@ -676,6 +676,9 @@ importers:
       '@vitejs/test-dep-licence-cc0':
         specifier: file:./dep-licence-cc0
         version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0
+      '@vitejs/test-dep-license-directory':
+        specifier: file:./dep-license-directory
+        version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-directory
       '@vitejs/test-dep-license-mit':
         specifier: file:./dep-license-mit
         version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-mit
@@ -684,6 +687,8 @@ importers:
         version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker
 
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0: {}
+
+  packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-directory: {}
 
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-mit:
     dependencies:
@@ -4672,6 +4677,9 @@ packages:
 
   '@vitejs/test-dep-licence-cc0@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0':
     resolution: {directory: packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0, type: directory}
+
+  '@vitejs/test-dep-license-directory@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-directory':
+    resolution: {directory: packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-directory, type: directory}
 
   '@vitejs/test-dep-license-mit@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-mit':
     resolution: {directory: packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-mit, type: directory}
@@ -10169,6 +10177,8 @@ snapshots:
   '@vitejs/test-dep-incompatible@file:playground/optimize-deps/dep-incompatible': {}
 
   '@vitejs/test-dep-licence-cc0@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0': {}
+
+  '@vitejs/test-dep-license-directory@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-directory': {}
 
   '@vitejs/test-dep-license-mit@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-mit':
     dependencies:
