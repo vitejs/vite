@@ -176,6 +176,8 @@ Learn more about Vercel’s [Git Integration](https://vercel.com/docs/concepts/g
 
 #### Cloudflare CLI (`cf`)
 
+To add Cloudflare Workers to an existing Vite project, run `cf init .` from your project directory.
+
 1. Install the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) globally using the latest patch of a supported Node.js LTS release (or run commands with `npx cf@latest`):
 
    ```bash
