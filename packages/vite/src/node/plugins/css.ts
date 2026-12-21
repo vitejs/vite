@@ -2962,9 +2962,10 @@ async function rebaseUrls(
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
-  file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
-  const fileDir = path.dirname(file)
+  // rootFile is a module id (normalized to posix slashes), so normalize
+  // fileDir to posix slashes as well before comparing
+  const fileDir = normalizePath(path.dirname(file))
   const rootDir = path.dirname(rootFile)
   if (fileDir === rootDir) {
     return { file }
