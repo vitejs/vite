@@ -20,8 +20,6 @@ export function nodeResolveWithVite(
     root: options.root,
     isBuild: true,
     isProduction: true,
-    preferRelative: false,
-    tryIndex: true,
     mainFields: [],
     conditions: [
       'node',
