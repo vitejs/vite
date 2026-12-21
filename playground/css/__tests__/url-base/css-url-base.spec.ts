@@ -51,9 +51,8 @@ for (const [prefix, names] of [
   ['local-function', ['pathUrl', 'pathSet', 'urlSet', 'combined']],
   ['imported-function', ['pathUrl', 'pathSet', 'urlSet']],
 ] as const) {
-  test.each(names)(
-    `${prefix} expands %s before resolving its URL`,
-    async (name) => {
+  for (const name of names) {
+    test(`${prefix} expands ${name} before resolving its URL`, async () => {
       const selector = `.${prefix}-${name}`
       await page.waitForSelector(selector)
       const { urls, widths } = await getImageWidths(selector)
@@ -61,8 +60,8 @@ for (const [prefix, names] of [
       if (!isBundled) {
         expect(new URL(urls[0]).pathname).toBe('/probe/values/image.svg')
       }
-    },
-  )
+    })
+  }
 }
 
 test('composed modules expand value names inside URL functions and image sets', async () => {
