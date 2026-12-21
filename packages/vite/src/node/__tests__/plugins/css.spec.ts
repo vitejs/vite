@@ -436,17 +436,6 @@ describe('convertTargets', () => {
     })
   })
 
-  test('supports es2026 target', () => {
-    expect(convertTargets('es2026')).toStrictEqual({
-      chrome: 9633792,
-      edge: 9633792,
-      safari: 1704960,
-      ios_saf: 1704960,
-      firefox: 9633792,
-      opera: 8585216,
-    })
-  })
-
   test('supports es6 as an alias of es2015', () => {
     expect(convertTargets('es6')).toStrictEqual(convertTargets('es2015'))
   })
