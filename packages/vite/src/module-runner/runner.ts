@@ -651,6 +651,7 @@ export class ModuleRunner {
    * the browser client, it gets a new context, which drops the accept
    * callbacks of the version that ran before. `hot.data` is kept.
    */
+  // oxlint-disable-next-line no-unused-private-class-members used in hooks above
   private createBundledModuleHotContext(runtime: DevRuntime, id: string) {
     const client = this._bundledDevHmrClient
     if (!client) {
