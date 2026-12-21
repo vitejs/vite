@@ -3,7 +3,7 @@ import colors from 'picocolors'
 import type { RolldownError, RolldownLog, SourceMap } from 'rolldown'
 import { viteTransformPlugin as nativeTransformPlugin } from 'rolldown/experimental'
 import type {
-  TransformOptions as OxcTransformOptions,
+  TransformOptions as RolldownTransformOptions,
   TransformResult as OxcTransformResult,
 } from 'rolldown/utils'
 import { transformSync } from 'rolldown/utils'
@@ -27,6 +27,10 @@ export const UMD_BEGIN_RE: RegExp =
 
 const jsxExtensionsRE = /\.(?:j|t)sx\b/
 const validExtensionRE = /\.\w+$/
+
+type OxcTransformOptions = RolldownTransformOptions & {
+  decorator?: { lower?: boolean }
+}
 
 export interface OxcOptions extends Omit<
   OxcTransformOptions,
@@ -249,6 +253,12 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
     jsxRefreshExclude,
     ...oxcTransformOptions
   } = options
+  if (oxcTransformOptions.target === undefined) {
+    oxcTransformOptions.decorator = {
+      lower: true,
+      ...oxcTransformOptions.decorator,
+    }
+  }
 
   const filter = createFilter(include || /\.(m?ts|[jt]sx)$/, exclude || /\.js$/)
   const jsxRefreshFilter =

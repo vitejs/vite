@@ -9,6 +9,27 @@ import {
 } from '../../plugins/oxc'
 
 describe('oxcPlugin', () => {
+  test('lowers standard decorators and auto-accessors by default in dev', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      `
+        function decorate() {}
+        export class Example {
+          @decorate method() {}
+          accessor value = 1
+        }
+      `,
+      '/project/decorators.ts',
+    )
+
+    expect(result.code).not.toContain('@decorate')
+    expect(result.code).not.toContain('accessor value')
+  })
+
   test('preserves the language of modules with extensions in queries', async () => {
     const config = await resolveConfig(
       {
