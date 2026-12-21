@@ -50,6 +50,13 @@
   <span class="result"></span>
 </div>
 
+<div class="direct-wasm-collision-names">
+  <h3>
+    Direct wasm import with export names colliding with generated identifiers
+  </h3>
+  <span class="result"></span>
+</div>
+
 <div class="direct-wasm-with-imports">
   <h3>Direct wasm import with wasm imports, result should be 42</h3>
   <span class="result"></span>
@@ -98,6 +105,13 @@
 <script type="module">
   import { add } from './add.wasm'
   import source addModule from './add.wasm'
+  import {
+    '__vite__initWasm' as viteInitWasm,
+    '__vite__wasmExport_0' as viteWasmExport0,
+    '__vite__wasmModule' as viteWasmModule,
+    '__vite__wasmUrl' as viteWasmUrl,
+    'invalid-name' as invalidName,
+  } from './collision-names.wasm'
   import { getAnswerPlusOne, readCounter } from './global-consumer.wasm'
   import { answer } from './global.wasm'
   import { bumpCounter } from './global.wasm'
@@ -125,6 +139,10 @@
   text(
     '.direct-wasm-reserved-names .result',
     `${argumentsValue()} ${awaitValue()} ${evalValue()}`,
+  )
+  text(
+    '.direct-wasm-collision-names .result',
+    `${invalidName()} ${viteWasmExport0()} ${viteInitWasm()} ${viteWasmUrl()} ${viteWasmModule()}`,
   )
 
   exported_func()

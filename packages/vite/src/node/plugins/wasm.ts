@@ -496,5 +496,9 @@ const RESERVED_WORDS = new Set([
 ])
 
 function isValidJsDeclareName(name: string): boolean {
-  return !RESERVED_WORDS.has(name) && VALID_JS_IDENTIFIER.test(name)
+  return (
+    !RESERVED_WORDS.has(name) &&
+    !name.startsWith('__vite__') &&
+    VALID_JS_IDENTIFIER.test(name)
+  )
 }
