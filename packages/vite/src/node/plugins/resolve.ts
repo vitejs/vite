@@ -18,7 +18,6 @@ import {
   ENV_ENTRY,
   SPECIAL_QUERY_RE,
 } from '../constants'
-import { canExternalizeFile } from '../external'
 import {
   isDepOptimizationDisabled,
   optimizedDepInfoFromFile,
@@ -723,8 +722,6 @@ export function tryNodeResolve(
   id: string,
   importer: string | null | undefined,
   options: InternalResolveOptions,
-  depsOptimizer?: DepsOptimizer,
-  externalize?: boolean,
 ): PartialResolvedId | undefined {
   const { root, dedupe, isBuild, preserveSymlinks, packageCache } = options
 
@@ -793,42 +790,15 @@ export function tryNodeResolve(
   const resolveId = deepMatch ? resolveDeepImport : resolvePackageEntry
   const unresolvedId = deepMatch ? '.' + id.slice(pkgId.length) : id
 
-  let resolved = resolveId(unresolvedId, pkg, options, externalize)
+  const resolved = resolveId(unresolvedId, pkg, options)
   if (!resolved) {
     return
   }
 
-  const processResult = (resolved: PartialResolvedId) => {
-    if (!externalize) {
-      return resolved
-    }
-    if (!canExternalizeFile(resolved.id)) {
-      return resolved
-    }
-
-    let resolvedId = id
-    if (
-      deepMatch &&
-      !pkg.data.exports &&
-      path.extname(id) !== path.extname(resolved.id)
-    ) {
-      // id date-fns/locale
-      // resolve.id ...date-fns/esm/locale/index.js
-      const index = resolved.id.indexOf(id)
-      if (index > -1) {
-        resolvedId = resolved.id.slice(index)
-        debug?.(
-          `[processResult] ${colors.cyan(id)} -> ${colors.dim(resolvedId)}`,
-        )
-      }
-    }
-    return { ...resolved, id: resolvedId, external: true }
-  }
-
-  if (!options.idOnly && ((!options.scan && isBuild) || externalize)) {
+  if (!options.idOnly && !options.scan && isBuild) {
     // Resolve package side effects for build so that rollup can better
     // perform tree-shaking
-    return processResult({
+    return {
       id: resolved,
       moduleSideEffects: pkg.hasSideEffects(resolved),
       packageJsonPath: findNearestPackagePath(
@@ -837,44 +807,7 @@ export function tryNodeResolve(
         options.packageCache,
         isBuild,
       ),
-    })
-  }
-
-  if (
-    !isInNodeModules(resolved) || // linked
-    !depsOptimizer || // resolving before listening to the server
-    options.scan // initial esbuild scan phase
-  ) {
-    return { id: resolved }
-  }
-
-  // if we reach here, it's a valid dep import that hasn't been optimized.
-  const isJsType = isOptimizable(resolved, depsOptimizer.options)
-  const exclude = depsOptimizer.options.exclude
-
-  const skipOptimization =
-    depsOptimizer.options.noDiscovery ||
-    !isJsType ||
-    (importer && isInNodeModules(importer)) ||
-    exclude?.includes(pkgId) ||
-    exclude?.includes(id) ||
-    SPECIAL_QUERY_RE.test(resolved)
-
-  if (skipOptimization) {
-    // excluded from optimization
-    // Inject a version query to npm deps so that the browser
-    // can cache it without re-validation, but only do so for known js types.
-    // otherwise we may introduce duplicated modules for externalized files
-    // from pre-bundled deps.
-    const versionHash = depsOptimizer.metadata.browserHash
-    if (versionHash && isJsType) {
-      resolved = injectQuery(resolved, `v=${versionHash}`)
     }
-  } else {
-    // this is a missing import, queue optimize-deps re-run and
-    // get a resolved its optimized info
-    const optimizedInfo = depsOptimizer.registerMissingImport(id, resolved)
-    resolved = depsOptimizer.getOptimizedDepId(optimizedInfo)
   }
 
   return { id: resolved }
@@ -935,11 +868,10 @@ export async function tryOptimizedResolve(
   }
 }
 
-export function resolvePackageEntry(
+function resolvePackageEntry(
   id: string,
   { dir, data, setResolvedCache, getResolvedCache }: PackageData,
   options: InternalResolveOptions,
-  externalize?: boolean,
 ): string | undefined {
   const { file: idWithoutPostfix, postfix } = splitFileAndPostfix(id)
 
@@ -954,13 +886,7 @@ export function resolvePackageEntry(
     // resolve exports field with highest priority
     // using https://github.com/lukeed/resolve.exports
     if (data.exports) {
-      entryPoint = resolveExportsOrImports(
-        data,
-        '.',
-        options,
-        'exports',
-        externalize,
-      )
+      entryPoint = resolveExportsOrImports(data, '.', options, 'exports')
     }
 
     // fallback to mainFields if still not resolved
@@ -1067,13 +993,12 @@ function resolveExportsOrImports(
   key: string,
   options: Pick<
     InternalResolveOptions,
-    'conditions' | 'externalConditions' | 'isProduction' | 'isRequire'
+    'conditions' | 'isProduction' | 'isRequire'
   >,
   type: 'imports' | 'exports',
-  externalize?: boolean,
 ) {
   const conditions = getConditions(
-    externalize ? options.externalConditions : options.conditions,
+    options.conditions,
     options.isProduction,
     options.isRequire,
   )
@@ -1087,7 +1012,6 @@ function resolveDeepImport(
   id: string,
   { setResolvedCache, getResolvedCache, dir, data }: PackageData,
   options: InternalResolveOptions,
-  externalize?: boolean,
 ): string | undefined {
   const cache = getResolvedCache(id, options)
   if (cache) {
@@ -1102,13 +1026,7 @@ function resolveDeepImport(
     if (isObject(exportsField) && !Array.isArray(exportsField)) {
       // resolve without postfix (see #7098)
       const { file, postfix } = splitFileAndPostfix(relativeId)
-      const exportsId = resolveExportsOrImports(
-        data,
-        file,
-        options,
-        'exports',
-        externalize,
-      )
+      const exportsId = resolveExportsOrImports(data, file, options, 'exports')
       if (exportsId !== undefined) {
         relativeId = exportsId + postfix
       } else {
