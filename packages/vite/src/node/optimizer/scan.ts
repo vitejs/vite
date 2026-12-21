@@ -18,6 +18,7 @@ import {
 } from '../constants'
 import { transformGlobImport } from '../plugins/importMetaGlob'
 import { getRollupJsxPresets } from '../plugins/oxc'
+import { getAliasPatternMatcher } from '../plugins/preAlias'
 import type { DevEnvironment } from '../server/environment'
 import type { EnvironmentPluginContainer } from '../server/pluginContainer'
 import {
@@ -374,7 +375,8 @@ function rolldownScanPlugin(
   entries: string[],
   jsxOptions: OxcTransformOptions['jsx'],
 ): Plugin[] {
-  const seen = new Map<string, string | undefined>()
+  const seen = new Map<string, PartialResolvedId | null>()
+  const matchesAlias = getAliasPatternMatcher(environment.config.resolve.alias)
   async function resolveId(
     id: string,
     importer?: string,
@@ -386,7 +388,7 @@ function rolldownScanPlugin(
       { scan: true, ...options },
     )
   }
-  const resolve = async (
+  const resolveCached = async (
     id: string,
     importer?: string,
     options?: Parameters<typeof resolveId>[2],
@@ -400,10 +402,11 @@ function rolldownScanPlugin(
       return seen.get(key)
     }
     const resolved = await resolveId(id, importer, options)
-    const res = resolved?.id
-    seen.set(key, res)
-    return res
+    seen.set(key, resolved)
+    return resolved
   }
+  const resolve = async (...args: Parameters<typeof resolveCached>) =>
+    (await resolveCached(...args))?.id
 
   const optimizeDepsOptions = environment.config.optimizeDeps
   const include = optimizeDepsOptions.include
@@ -630,23 +633,30 @@ function rolldownScanPlugin(
         }
 
         // bare imports: record and externalize ----------------------------------
+        // An absolute alias can resolve through a bare import. Register the
+        // replacement under the same name the dev resolver will optimize.
+        const alias =
+          path.isAbsolute(id) && matchesAlias(id)
+            ? await resolveCached(id, importer)
+            : undefined
+        const depId = alias?.meta?.['vite:alias']?.replacement ?? id
         // avoid matching windows volume
-        if (/^[\w@][^:]/.test(id)) {
-          if (moduleListContains(exclude, id)) {
+        if (/^[\w@][^:]/.test(depId)) {
+          if (moduleListContains(exclude, depId)) {
             return externalUnlessEntry({ path: id })
           }
-          if (depImports[id]) {
+          if (depImports[depId]) {
             return externalUnlessEntry({ path: id })
           }
-          const resolved = await resolve(id, importer)
+          const resolved = alias?.id ?? (await resolve(id, importer))
           if (resolved) {
-            if (shouldExternalizeDep(resolved, id)) {
+            if (shouldExternalizeDep(resolved, depId)) {
               return externalUnlessEntry({ path: id })
             }
-            if (isInNodeModules(resolved) || include?.includes(id)) {
+            if (isInNodeModules(resolved) || include?.includes(depId)) {
               // dependency or forced included, externalize and stop crawling
               if (isOptimizable(resolved, optimizeDepsOptions)) {
-                depImports[id] = resolved
+                depImports[depId] = resolved
               }
               return externalUnlessEntry({ path: id })
             } else if (isScannable(resolved, optimizeDepsOptions.extensions)) {

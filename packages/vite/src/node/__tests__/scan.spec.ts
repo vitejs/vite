@@ -499,3 +499,28 @@ test('scan import.meta.glob package imports patterns', async (ctx) => {
 
   await expect(result).resolves.toStrictEqual({ deps: {}, missing: {} })
 })
+
+test('scan records the bare import behind an absolute alias', async (ctx) => {
+  const server = await createServer({
+    configFile: false,
+    logLevel: 'error',
+    root: path.join(import.meta.dirname, 'fixtures', 'scan-absolute-alias'),
+    server: { middlewareMode: true, hmr: false },
+    resolve: {
+      alias: { '/vendor/picocolors': 'picocolors' },
+    },
+    optimizeDeps: {
+      entries: ['entry.js'],
+      exclude: ['picocolors/picocolors.browser.js'],
+    },
+  })
+  ctx.onTestFinished(() => server.close())
+
+  const { cancel, result } = scanImports(
+    devToScanEnvironment(server.environments.client),
+  )
+  ctx.onTestFinished(cancel)
+  expect(Object.keys((await result).deps)).toStrictEqual([
+    'picocolors/picocolors.js',
+  ])
+})
