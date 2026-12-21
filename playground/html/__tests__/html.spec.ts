@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import {
   browserLogs,
@@ -8,6 +9,7 @@ import {
   isServe,
   page,
   readFile,
+  rootDir,
   serverLogs,
   untilBrowserLogAfter,
   viteServer,
@@ -280,6 +282,16 @@ describe.runIf(isServe)('SPA fallback', () => {
     const content = await page.content()
     expect(content).toContain('Transformed')
     expect(content).not.toContain('This is test.js')
+  })
+
+  test('serves the SPA for a route that matches a filesystem root directory', async () => {
+    // #24240 reproduces with an HTML request without Sec-Fetch-Dest: document.
+    const [directory] = path
+      .relative(path.parse(rootDir).root, rootDir)
+      .split(path.sep)
+    const response = await fetchHtml(`/${encodeURIComponent(directory)}`)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('index.html (fallback)')
   })
 })
 

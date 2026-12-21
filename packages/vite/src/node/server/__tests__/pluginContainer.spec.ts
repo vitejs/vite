@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import MagicString from 'magic-string'
 import { describe, expect, it, vi } from 'vitest'
@@ -6,6 +7,7 @@ import type { UserConfig } from '../../config'
 import { resolveConfig } from '../../config'
 import { createLogger } from '../../logger'
 import type { Plugin } from '../../plugin'
+import { normalizePath } from '../../utils'
 import { DevEnvironment } from '../environment'
 
 describe('plugin container', () => {
@@ -64,6 +66,37 @@ describe('plugin container', () => {
       await environment.pluginContainer.close()
 
       expect(metaArray).toStrictEqual([{ x: 1 }, { x: 2 }, { x: 3 }])
+    })
+
+    it('resolveId metadata for imports with a query (#6766)', async () => {
+      const root = path.resolve(import.meta.dirname, 'fixtures/resolve-id-meta')
+      const depId = normalizePath(path.join(root, 'dep.js'))
+      const onTransform = vi.fn()
+      const plugin: Plugin = {
+        name: 'resolve-id-meta',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === './dep.js?xoption=21') {
+            return { id: depId, meta: { x: 21 } }
+          }
+        },
+        transform(_code, id) {
+          if (id === depId) {
+            onTransform(this.getModuleInfo(id)?.meta.x)
+          }
+        },
+      }
+      await using environment = await getDevEnvironment({
+        root,
+        plugins: [plugin],
+        optimizeDeps: { noDiscovery: true },
+      })
+
+      const entry = await environment.transformRequest('/entry.js')
+      expect(entry?.code).toMatch(/["']\/dep\.js["']/)
+
+      await environment.transformRequest('/dep.js')
+      expect(onTransform).toHaveBeenCalledWith(21)
     })
 
     it('can pass metadata between plugins', async () => {
@@ -226,6 +259,41 @@ describe('plugin container', () => {
       })
     }
 
+    it('forwards the module type from this.load() to the transform hook', async () => {
+      const entryId = '/x.js'
+      const dataId = '\0virtual.data'
+      const transformJson = vi.fn()
+      await using environment = await getDevEnvironment({
+        plugins: [
+          {
+            name: 'load-data',
+            resolveId(id) {
+              if (id === dataId) return id
+            },
+            async load(id) {
+              if (id === entryId) await this.load({ id: dataId })
+              if (id === dataId) return { code: '"hello"', moduleType: 'json' }
+            },
+          },
+          {
+            name: 'transform-json',
+            transform: {
+              filter: { moduleType: ['json'] },
+              handler: transformJson,
+            },
+          },
+        ],
+      })
+
+      await environment.pluginContainer.load(entryId)
+
+      expect(transformJson).toHaveBeenCalledExactlyOnceWith(
+        '"hello"',
+        dataId,
+        expect.objectContaining({ moduleType: 'json' }),
+      )
+    })
+
     it('can resolve a secondary module', async () => {
       const entryUrl = '/x.js'
 
@@ -330,7 +398,8 @@ describe('plugin container', () => {
         expect(mockedFn).toHaveBeenCalledOnce()
         expect(stripVTControlCharacters(mockedFn.mock.calls[0][0])).toBe(
           `${logFunction === 'warn' ? 'warning' : logFunction}: test\n` +
-            '  Plugin: p1',
+            '  Plugin: p1\n' +
+            '  File: foo',
         )
       })
     }
@@ -348,6 +417,7 @@ describe('plugin container', () => {
       await expect(() => environment.pluginContainer.load('foo')).rejects
         .toThrowErrorMatchingInlineSnapshot(`
         {
+          "id": "foo",
           "message": "test",
           "plugin": "p1",
           "pos": 12,

@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import colors from 'picocolors'
 import type {
@@ -27,6 +28,7 @@ import {
   ChunkMetadataMap,
   build,
   createBuilder,
+  injectEnvironmentToHooks,
   onRollupLog,
   resolveBuildOutputs,
   resolveLibFilename,
@@ -386,7 +388,75 @@ describe('build', () => {
     expect(Object.values(imports).every((file) => outputFiles.has(file))).toBe(
       true,
     )
+    for (const output of result[1].output) {
+      if (output.type === 'chunk') {
+        expect(output.code).not.toMatch(
+          /import\s*["'][^"']*shared-style-.*\.js/,
+        )
+      }
+    }
   })
+
+  for (const modulePreload of [true, false]) {
+    test(`file hash should change when a chunk behind a mapped chunk changes (modulePreload: ${modulePreload})`, async () => {
+      const buildProject = async (lazy: string, color: string) => {
+        const modules: Record<string, string> = {
+          'entry.js': `window.loadLazy = () => import('lazy.js')`,
+          'lazy.js': `
+            import { dep } from 'dep.js'
+            export const lazy = dep + '${lazy}'`,
+          'dep.js': `
+            import 'dep.css'
+            export const dep = 'dep'.repeat(64)`,
+          'dep.css': `.dep { color: ${color} }`,
+        }
+        return (await build({
+          root: resolve(dirname, 'packages/build-project'),
+          logLevel: 'silent',
+          input: 'entry.js',
+          build: {
+            chunkImportMap: true,
+            modulePreload,
+            minify: false,
+            write: false,
+            rolldownOptions: {
+              experimental: { chunkImportMap: { include: '_lazy' } },
+              output: {
+                codeSplitting: { groups: [{ name: 'dep', test: /dep\./ }] },
+              },
+            },
+          },
+          plugins: [
+            {
+              name: 'partial-chunk-import-map',
+              resolveId(id) {
+                if (id in modules) return `\0${id}`
+              },
+              load(id) {
+                return modules[id.slice(1)]
+              },
+            },
+          ],
+        })) as RolldownOutput
+      }
+
+      const [base, lazyChanged, depChanged] = await Promise.all([
+        buildProject('a', 'red'),
+        buildProject('b', 'red'),
+        buildProject('a', 'blue'),
+      ])
+      expect(getOutputHashChanges(base, lazyChanged).changed).toStrictEqual([
+        '_lazy',
+      ])
+      assertOutputHashContentChange(base, lazyChanged)
+      expect(getOutputHashChanges(base, depChanged).changed).toStrictEqual([
+        '_entry',
+        '_lazy',
+        'dep',
+        'dep.css',
+      ])
+    })
+  }
 
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
@@ -603,7 +673,7 @@ describe('build', () => {
             input: { a: join(root, 'a.js'), b: join(root, 'b.js') },
             output: {
               codeSplitting: {
-                experimentalInlineCommonChunks: { maxSize: 256 },
+                inlineChunks: { maxSize: 256 },
               },
             },
           },
@@ -715,7 +785,7 @@ describe('build', () => {
           input: [resolve(root, 'a.js'), resolve(root, 'b.js')],
           output: {
             codeSplitting: {
-              experimentalInlineCommonChunks: { maxSize: 10_000 },
+              inlineChunks: { maxSize: 10_000 },
             },
           },
         },
@@ -834,16 +904,15 @@ describe('build', () => {
     })
   }
 
-  test.for([
+  for (const [stringify, namedExports] of [
     [true, true],
     [true, false],
     [false, true],
     [false, false],
     ['auto', true],
     ['auto', false],
-  ] as const)(
-    'large json object files should have tree-shaking (json.stringify: %s, json.namedExports: %s)',
-    async ([stringify, namedExports]) => {
+  ] as const) {
+    test(`large json object files should have tree-shaking (json.stringify: ${stringify}, json.namedExports: ${namedExports})`, async () => {
       const esBundle = (await build({
         mode: 'development',
         root: resolve(dirname, 'packages/build-project'),
@@ -894,8 +963,8 @@ describe('build', () => {
       ) as OutputChunk
       expect(foo.code).not.toContain('JSON_ARR')
       expect(foo.code).not.toContain('JSON_OBJ')
-    },
-  )
+    })
+  }
 
   test('external modules should not be hoisted in library build', async () => {
     const [esBundle] = (await build({
@@ -1637,9 +1706,8 @@ test('default sharedConfigBuild true on build api', async () => {
   expect(counter).toBe(1)
 })
 
-test.for([true, false])(
-  'minify per environment (builder.sharedPlugins: %s)',
-  async (sharedPlugins) => {
+for (const sharedPlugins of [true, false]) {
+  test(`minify per environment (builder.sharedPlugins: ${sharedPlugins})`, async () => {
     const root = resolve(dirname, 'fixtures/shared-plugins/minify')
     const builder = await createBuilder({
       root,
@@ -1693,8 +1761,8 @@ test.for([true, false])(
         (o) => o.output[0].code.split('\n').length,
       ),
     ).toStrictEqual([1, 7, 1, 7])
-  },
-)
+  })
+}
 
 test('chunkImportMap per environment with shared plugins', async () => {
   const root = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
@@ -1918,6 +1986,9 @@ test('chunkImportMap handles unhashed output', async () => {
         output.type === 'asset' && output.fileName === 'importmap.json',
     ),
   ).toBe(false)
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(result.output[0].code).toContain(css.fileName)
 })
 
 test('chunkImportMap handles pure CSS with unhashed output', async () => {
@@ -1966,6 +2037,9 @@ test('chunkImportMap handles pure CSS with unhashed output', async () => {
   assert(entry)
   expect(entry.code).not.toContain('import(')
   expect(entry.code).toContain('Promise.resolve')
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(entry.code).toContain(css.fileName)
 })
 
 test('chunkImportMap removes pure CSS dynamic chunks for SSR', async () => {
@@ -2270,9 +2344,8 @@ describe('onRollupLog', () => {
     ).rejects.toThrowError(/Rolldown failed to resolve import/)
   })
 
-  test.each([[`Unsupported expression`], [`statically analyzed`]])(
-    'should ignore dynamic import warnings (%s)',
-    async (message: string) => {
+  for (const message of ['Unsupported expression', 'statically analyzed']) {
+    test(`should ignore dynamic import warnings (${message})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2282,12 +2355,11 @@ describe('onRollupLog', () => {
         plugin: 'rollup-plugin-dynamic-import-variables',
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 
-  test.each([[`CIRCULAR_DEPENDENCY`], [`THIS_IS_UNDEFINED`]])(
-    'should ignore some warnings (%s)',
-    async (code: string) => {
+  for (const code of ['CIRCULAR_DEPENDENCY', 'THIS_IS_UNDEFINED']) {
+    test(`should ignore some warnings (${code})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2297,8 +2369,8 @@ describe('onRollupLog', () => {
         plugin: pluginName,
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 })
 
 test('watch rebuild manifest', async (ctx) => {
@@ -2356,6 +2428,113 @@ test('watch rebuild manifest', async (ctx) => {
     ]
   `)
 })
+
+test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
+  const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
+  const entry = resolve(root, 'entry.js')
+  const original = await fsp.readFile(entry, 'utf-8')
+
+  let builds = 0
+  const closedBundles: number[] = []
+  const waitForBuilds = (count: number) =>
+    vi.waitFor(() => {
+      expect(builds).toBe(count)
+    }, 10_000)
+  const waitForClosedBundles = (count: number) =>
+    vi.waitFor(() => {
+      expect(closedBundles).toStrictEqual(
+        Array.from({ length: count }, (_, i) => i + 1),
+      )
+    }, 10_000)
+
+  const watcher = await build({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    input: '/entry.js',
+    build: {
+      write: false,
+      watch: {},
+    },
+    plugins: [
+      {
+        name: 'test-closeBundle-on-watch-error',
+        buildStart() {
+          builds++
+        },
+        generateBundle() {
+          if (builds === 2) throw new Error('generateBundle failed')
+        },
+        closeBundle() {
+          closedBundles.push(builds)
+        },
+      },
+    ],
+  })
+  assert('on' in watcher)
+  ctx.onTestFinished(async () => {
+    await watcher.close()
+    await fsp.writeFile(entry, original)
+  })
+
+  // build 1 passes
+  await waitForBuilds(1)
+  await waitForClosedBundles(1)
+
+  // build 2 fails in `generateBundle` — `closeBundle` must still run
+  await fsp.writeFile(entry, original + '\n// rebuild 2\n')
+  await waitForBuilds(2)
+  await waitForClosedBundles(2)
+
+  // build 3 passes
+  await fsp.writeFile(entry, original + '\n// rebuild 3\n')
+  await waitForBuilds(3)
+  await waitForClosedBundles(3)
+
+  expect(closedBundles).toStrictEqual([1, 2, 3])
+})
+
+for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
+  test(`watch mode awaits closeBundle on ${expectedEvent} to avoid unhandled rejections`, async () => {
+    const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
+    const events: string[] = []
+    const watcher = await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      input: '/entry.js',
+      build: { watch: {} },
+      plugins: [
+        {
+          name: 'test-await-closeBundle',
+          generateBundle() {
+            if (expectedEvent === 'ERROR') {
+              throw new Error('generateBundle failed')
+            }
+          },
+          async closeBundle() {
+            await setImmediate()
+            events.push('closeBundle')
+          },
+        },
+      ],
+    })
+    assert('on' in watcher)
+    onTestFinished(() => watcher.close())
+
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+        events.push(event.code)
+      }
+    })
+
+    await vi.waitFor(
+      () => expect(events.length).toBeGreaterThanOrEqual(2),
+      10_000,
+    )
+    expect(events.slice(0, 2)).toStrictEqual(['closeBundle', expectedEvent])
+  })
+}
 
 test('environment.manifest is populated when build.manifest is disabled without emitting a file', async () => {
   const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
@@ -2477,6 +2656,172 @@ test('copies public directory after building same environment with write false f
   await expect(
     fsp.readFile(resolve(root, 'dist/favicon.svg'), 'utf-8'),
   ).resolves.toBe('<svg></svg>')
+})
+
+describe('injectEnvironmentToHooks', () => {
+  test('injects ssr in place for eligible options and clones otherwise', async () => {
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        environments: { ssr: {} },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const ssrEnv = new BuildEnvironment('ssr', config)
+    const chunkMetadataMap = new ChunkMetadataMap()
+
+    const received: Record<string, any>[] = []
+    const plugin = {
+      name: 'ssr-test',
+      resolveId(_id: string, _importer: string | undefined, options: any) {
+        received.push(options)
+        return null
+      },
+      load(_id: string, options: any) {
+        received.push(options)
+        return null
+      },
+      transform(_code: string, _id: string, options: any) {
+        received.push(options)
+        return null
+      },
+    }
+
+    const clientWrapped = injectEnvironmentToHooks(
+      clientEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ssrWrapped = injectEnvironmentToHooks(
+      ssrEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ctx = { meta: {} } as any
+
+    ;(clientWrapped.load as any).call(ctx, 'a.js', undefined)
+    expect(received.at(-1)).toStrictEqual({ ssr: false })
+
+    const resolveOpts = { isEntry: true, custom: { foo: 1 } }
+    ;(clientWrapped.resolveId as any).call(ctx, 'a.js', undefined, resolveOpts)
+    expect(received.at(-1)).toBe(resolveOpts)
+    expect({ ...received.at(-1), skipSelf: true }).toStrictEqual({
+      isEntry: true,
+      custom: { foo: 1 },
+      ssr: false,
+      skipSelf: true,
+    })
+
+    let lazyGetterCalls = 0
+    const meta: Record<string, any> = { moduleType: 'js' }
+    Object.defineProperty(meta, 'magicString', {
+      get() {
+        lazyGetterCalls++
+        return 'lazy-ms'
+      },
+    })
+    ;(ssrWrapped.transform as any).call(ctx, '', 'a.js', meta)
+    expect(received.at(-1)).toBe(meta)
+    expect(lazyGetterCalls).toBe(0)
+    expect({ ...received.at(-1) }).toStrictEqual({
+      moduleType: 'js',
+      ssr: true,
+    })
+    expect(received.at(-1)!.magicString).toBe('lazy-ms')
+    expect(lazyGetterCalls).toBe(1)
+
+    const frozen = Object.freeze({ isEntry: false })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, frozen)
+    expect(received.at(-1)).not.toBe(frozen)
+    expect(received.at(-1)).toStrictEqual({ isEntry: false, ssr: true })
+    expect('ssr' in frozen).toBe(false)
+
+    let callerSsrGetterCalls = 0
+    const forwarded: Record<string, any> = { isEntry: true }
+    Object.defineProperty(forwarded, 'ssr', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        callerSsrGetterCalls++
+        return false
+      },
+    })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, forwarded)
+    expect(callerSsrGetterCalls).toBe(0)
+    expect(Object.is(received.at(-1), forwarded)).toBe(false)
+    expect(received.at(-1)!.ssr).toBe(true)
+    expect(forwarded.ssr).toBe(false)
+    expect(callerSsrGetterCalls).toBe(1)
+  })
+
+  test('warns on options.ssr access when future.removePluginHookSsrArgument is enabled', async () => {
+    const warnings: string[] = []
+    const customLogger = createLogger('warn')
+    customLogger.warnOnce = (msg) => {
+      warnings.push(stripVTControlCharacters(msg))
+    }
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        customLogger,
+        future: { removePluginHookSsrArgument: 'warn' },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const received: Record<string, any>[] = []
+    const wrapped = injectEnvironmentToHooks(
+      clientEnv,
+      new ChunkMetadataMap(),
+      {
+        name: 'warn-ssr-plugin',
+        load(_id, options) {
+          received.push(options)
+          return null
+        },
+      },
+    )
+    const ctx = { meta: {} } as any
+
+    const opts = { rawId: 'a.js' }
+    ;(wrapped.load as any).call(ctx, 'a.js', opts)
+    const inPlace = received.at(-1)!
+    expect(Object.is(inPlace, opts)).toBe(true)
+    const descriptor = Object.getOwnPropertyDescriptor(inPlace, 'ssr')
+    expect(descriptor?.enumerable).toBe(true)
+    expect(descriptor?.configurable).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(Object.keys({ ...inPlace })).toContain('ssr')
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+    inPlace.ssr = true
+    expect(inPlace.ssr).toBe(true)
+
+    warnings.length = 0
+    ;(wrapped.load as any).call(ctx, 'b.js', undefined)
+    const undefOpts = received.at(-1)!
+    expect(Object.getOwnPropertyDescriptor(undefOpts, 'ssr')?.enumerable).toBe(
+      true,
+    )
+    expect(warnings).toHaveLength(0)
+    expect(undefOpts.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+
+    warnings.length = 0
+    const frozen = Object.freeze({ rawId: 'c.js' })
+    ;(wrapped.load as any).call(ctx, 'c.js', frozen)
+    const frozenClone = received.at(-1)!
+    expect(Object.is(frozenClone, frozen)).toBe(false)
+    expect(frozenClone.rawId).toBe('c.js')
+    expect(
+      Object.getOwnPropertyDescriptor(frozenClone, 'ssr')?.enumerable,
+    ).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(frozenClone.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+  })
 })
 
 async function buildProjectWithRenderBuiltUrl(

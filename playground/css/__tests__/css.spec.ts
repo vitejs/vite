@@ -6,6 +6,7 @@ import {
   isBuild,
   isBundled,
   page,
+  untilBrowserLogAfterNavigation,
   viteTestUrl,
 } from '~utils'
 import { tests } from './tests'
@@ -22,6 +23,31 @@ test('postcss plugin that injects url() at OnceExit', async () => {
     isBundled ? /base64/ : '/injected-source/injected-bg.png',
   )
 })
+
+test('linked CSS with bare query flags', async () => {
+  await page.goto(viteTestUrl)
+  expect(await getColor('.linked-query')).toBe('blue')
+})
+
+test.runIf(!isBundled)(
+  'linked CSS HMR preserves bare query flags',
+  async () => {
+    await untilBrowserLogAfterNavigation(
+      () => page.goto(viteTestUrl),
+      /\[vite\] connected\./,
+    )
+    const styled = await page.$('.linked-query')
+    expect(await getColor(styled)).toBe('blue')
+
+    editFile('linked-query.scss-source', (code) => code.replace('blue', 'red'))
+
+    const link = page.locator('link[href*="linked-query.scss-source"]').last()
+    await expect
+      .poll(() => link.getAttribute('href'))
+      .toMatch(/\?vue&type=style&index=0&lang\.scss&t=\d+$/)
+    await expect.poll(() => getColor(styled)).toBe('red')
+  },
+)
 
 test('composed CSS module asset URLs', async () => {
   await page.goto(`${viteTestUrl}/composed/`)
