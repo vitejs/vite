@@ -21,6 +21,11 @@ exports[`json 1`] = `
     "text": "MIT License\\n\\nCopyright (c) ..."
   },
   {
+    "name": "@vitejs/test-dep-licenses-dir",
+    "version": "0.0.0",
+    "identifier": "Apache-2.0"
+  },
+  {
     "name": "@vitejs/test-dep-nested-license-isc",
     "version": "0.0.0",
     "identifier": "ISC",
@@ -51,6 +56,8 @@ Copyright (c) ...
 MIT License
 
 Copyright (c) ...
+
+## @vitejs/test-dep-licenses-dir - 0.0.0 (Apache-2.0)
 
 ## @vitejs/test-dep-nested-license-isc - 0.0.0 (ISC)
 

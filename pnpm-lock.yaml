@@ -682,6 +682,9 @@ importers:
       '@vitejs/test-dep-license-type-marker':
         specifier: file:./dep-license-type-marker
         version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker
+      '@vitejs/test-dep-licenses-dir':
+        specifier: file:./dep-licenses-dir
+        version: file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licenses-dir
 
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licence-cc0: {}
 
@@ -696,6 +699,8 @@ importers:
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker/build/devtools: {}
 
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker/build/esm: {}
+
+  packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licenses-dir: {}
 
   packages/vite/src/node/__tests__/plugins/fixtures/license/dep-nested-license-isc: {}
 
@@ -4678,6 +4683,9 @@ packages:
 
   '@vitejs/test-dep-license-type-marker@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker':
     resolution: {directory: packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker, type: directory}
+
+  '@vitejs/test-dep-licenses-dir@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licenses-dir':
+    resolution: {directory: packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licenses-dir, type: directory}
 
   '@vitejs/test-dep-lodash-es@file:playground/optimize-deps/dep-lodash-es':
     resolution: {directory: playground/optimize-deps/dep-lodash-es, type: directory}
@@ -10175,6 +10183,8 @@ snapshots:
       '@vitejs/test-dep-nested-license-isc': file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-nested-license-isc
 
   '@vitejs/test-dep-license-type-marker@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-license-type-marker': {}
+
+  '@vitejs/test-dep-licenses-dir@file:packages/vite/src/node/__tests__/plugins/fixtures/license/dep-licenses-dir': {}
 
   '@vitejs/test-dep-lodash-es@file:playground/optimize-deps/dep-lodash-es': {}
 
