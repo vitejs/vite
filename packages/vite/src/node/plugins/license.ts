@@ -144,11 +144,10 @@ The app bundles dependencies which contain the following licenses:
 }
 
 function findLicenseFile(pkgDir: string) {
-  const files = fs.readdirSync(pkgDir)
-  const matchedFile = files.find((file) =>
-    licenseFiles.some((re) => re.test(file)),
-  )
-  if (matchedFile) {
-    return path.join(pkgDir, matchedFile)
+  const entries = fs.readdirSync(pkgDir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (licenseFiles.some((re) => re.test(entry.name)) && entry.isFile()) {
+      return path.join(pkgDir, entry.name)
+    }
   }
 }

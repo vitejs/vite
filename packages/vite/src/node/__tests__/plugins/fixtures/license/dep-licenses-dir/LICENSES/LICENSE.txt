@@ -1,0 +1,1 @@
+directory-entry license text that must not be read
