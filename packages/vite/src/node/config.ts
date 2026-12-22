@@ -926,15 +926,6 @@ const configDefaults = Object.freeze({
     hmrPartialAccept: false,
     bundledDev: false,
   },
-  future: {
-    removePluginHookHandleHotUpdate: undefined,
-    removePluginHookSsrArgument: undefined,
-    removeServerModuleGraph: undefined,
-    removeServerHot: undefined,
-    removeServerTransformRequest: undefined,
-    removeServerWarmupRequest: undefined,
-    removeSsrLoadModule: undefined,
-  },
   legacy: {
     skipWebSocketTokenCheck: false,
   },
