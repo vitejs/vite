@@ -1964,6 +1964,10 @@ export async function createBuilder(
         config.logger,
       )
 
+      for (const hook of config.getSortedPluginHooks('buildAppStart')) {
+        await hook.call(pluginContext)
+      }
+
       // order 'pre' and 'normal' hooks are run first, then config.builder.buildApp, then 'post' hooks
       let configBuilderBuildAppCalled = false
       for (const p of config.getSortedPlugins('buildApp')) {
@@ -1992,7 +1996,8 @@ export async function createBuilder(
           await builder.build(environment)
         }
       }
-      for (const hook of config.getSortedPluginHooks('postBuildApp')) {
+
+      for (const hook of config.getSortedPluginHooks('buildAppEnd')) {
         await hook.call(pluginContext)
       }
     },
@@ -2090,6 +2095,10 @@ export type BuildAppHook = (
   builder: ViteBuilder,
 ) => Promise<void>
 
-export type PostBuildAppHook = (
+export type BuildAppStartHook = (
+  this: MinimalPluginContextWithoutEnvironment,
+) => Promise<void>
+
+export type BuildAppEndHook = (
   this: MinimalPluginContextWithoutEnvironment,
 ) => Promise<void>

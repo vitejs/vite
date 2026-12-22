@@ -1682,7 +1682,7 @@ describe('resolveBuildOutputs', () => {
 })
 
 describe('ViteBuilder app hooks', () => {
-  test('runs postBuildApp after the app build in hook order', async () => {
+  test('runs buildAppStart and buildAppEnd around the app build in hook order', async () => {
     const calls: string[] = []
 
     const builder = await createBuilder({
@@ -1704,63 +1704,66 @@ describe('ViteBuilder app hooks', () => {
           calls.push('builder')
         },
       },
+      // The `post` plugin is listed first and the `pre` plugin last so that the
+      // expected order can only come from the `order` of each hook
       plugins: [
         {
-          name: 'build-pre',
-          buildApp: {
-            order: 'pre',
+          name: 'post',
+          buildAppStart: {
+            order: 'post',
             async handler() {
-              calls.push('build:pre')
+              calls.push('start:post')
             },
           },
-        },
-        {
-          name: 'build-normal',
-          async buildApp() {
-            calls.push('build:normal')
-          },
-        },
-        {
-          name: 'build-post',
           buildApp: {
             order: 'post',
             async handler() {
               calls.push('build:post')
             },
           },
-        },
-        {
-          name: 'post-build-pre',
-          postBuildApp: {
-            order: 'pre',
+          buildAppEnd: {
+            order: 'post',
             async handler() {
-              expect(builder.environments.client.isBuilt).toBe(true)
-              calls.push('post:pre:start')
-              await Promise.resolve()
-              calls.push('post:pre:end')
+              calls.push('end:post')
             },
           },
         },
         {
-          name: 'post-build-normal',
-          async postBuildApp() {
-            expect(this).toMatchObject({
-              debug: expect.any(Function),
-              info: expect.any(Function),
-              warn: expect.any(Function),
-              error: expect.any(Function),
-              meta: expect.any(Object),
-            })
-            expect(this).not.toHaveProperty('environment')
-            calls.push('post:normal')
+          name: 'normal',
+          async buildAppStart() {
+            calls.push('start:normal')
+          },
+          async buildApp() {
+            calls.push('build:normal')
+          },
+          async buildAppEnd() {
+            calls.push('end:normal')
           },
         },
         {
-          name: 'post-build-post',
-          postBuildApp: {
-            order: 'post',
+          name: 'pre',
+          buildAppStart: {
+            order: 'pre',
             async handler() {
-              calls.push('post:post')
+              calls.push('start:pre:begin')
+              await Promise.resolve()
+              calls.push('start:pre:finish')
+            },
+          },
+          buildApp: {
+            order: 'pre',
+            async handler() {
+              calls.push('build:pre')
+            },
+          },
+          buildAppEnd: {
+            order: 'pre',
+            async handler() {
+              // built by the fallback as no `buildApp` built an environment
+              expect(builder.environments.client.isBuilt).toBe(true)
+              calls.push('end:pre:begin')
+              await Promise.resolve()
+              calls.push('end:pre:finish')
             },
           },
         },
@@ -1770,19 +1773,48 @@ describe('ViteBuilder app hooks', () => {
     await builder.buildApp()
 
     expect(calls).toStrictEqual([
+      'start:pre:begin',
+      'start:pre:finish',
+      'start:normal',
+      'start:post',
       'build:pre',
       'build:normal',
       'builder',
       'build:post',
-      'post:pre:start',
-      'post:pre:end',
-      'post:normal',
-      'post:post',
+      'end:pre:begin',
+      'end:pre:finish',
+      'end:normal',
+      'end:post',
     ])
   })
 
-  test('does not run postBuildApp when the app build fails', async () => {
-    const postBuildApp = vi.fn()
+  test('does not start the app build when buildAppStart fails', async () => {
+    const buildApp = vi.fn(async () => {})
+    const buildAppEnd = vi.fn(async () => {})
+    const builder = await createBuilder({
+      configFile: false,
+      root: resolve(dirname, 'fixtures/emit-assets'),
+      logLevel: 'warn',
+      builder: { buildApp },
+      plugins: [
+        {
+          name: 'build-app-start-error',
+          async buildAppStart() {
+            throw new Error('start failed')
+          },
+          buildApp,
+          buildAppEnd,
+        },
+      ],
+    })
+
+    await expect(builder.buildApp()).rejects.toThrow('start failed')
+    expect(buildApp).not.toHaveBeenCalled()
+    expect(buildAppEnd).not.toHaveBeenCalled()
+  })
+
+  test('does not run buildAppEnd when the app build fails', async () => {
+    const buildAppEnd = vi.fn(async () => {})
     const builder = await createBuilder({
       configFile: false,
       root: resolve(dirname, 'fixtures/emit-assets'),
@@ -1792,18 +1824,11 @@ describe('ViteBuilder app hooks', () => {
           throw new Error('build failed')
         },
       },
-      plugins: [
-        {
-          name: 'post-build',
-          async postBuildApp() {
-            postBuildApp()
-          },
-        },
-      ],
+      plugins: [{ name: 'build-app-end', buildAppEnd }],
     })
 
     await expect(builder.buildApp()).rejects.toThrow('build failed')
-    expect(postBuildApp).not.toHaveBeenCalled()
+    expect(buildAppEnd).not.toHaveBeenCalled()
   })
 })
 

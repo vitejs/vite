@@ -361,6 +361,50 @@ describe('supports plugin context', () => {
     })
   })
 
+  test('buildAppStart hook', async () => {
+    expect.assertions(5)
+
+    await buildAppWithPlugin({
+      name: 'test',
+      async buildAppStart() {
+        expect(this).toMatchObject({
+          debug: expect.any(Function),
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          meta: expect.any(Object),
+        })
+        expect(this.meta.rollupVersion).toBeTypeOf('string')
+        expect(this.meta.viteVersion).toBeTypeOf('string')
+        expect(this.meta.watchMode).toBe(false)
+        // Global hooks don't have an environment.
+        expect(this).not.toHaveProperty('environment')
+      },
+    })
+  })
+
+  test('buildAppEnd hook', async () => {
+    expect.assertions(5)
+
+    await buildAppWithPlugin({
+      name: 'test',
+      async buildAppEnd() {
+        expect(this).toMatchObject({
+          debug: expect.any(Function),
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          meta: expect.any(Object),
+        })
+        expect(this.meta.rollupVersion).toBeTypeOf('string')
+        expect(this.meta.viteVersion).toBeTypeOf('string')
+        expect(this.meta.watchMode).toBe(false)
+        // Global hooks don't have an environment.
+        expect(this).not.toHaveProperty('environment')
+      },
+    })
+  })
+
   test('this.fs is supported in dev', async () => {
     expect.hasAssertions()
 
