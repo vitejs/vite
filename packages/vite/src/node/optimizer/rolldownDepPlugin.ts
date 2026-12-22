@@ -183,8 +183,7 @@ export function rolldownDepPlugin(
       // See #8459 for more details about this require-import conversion
       resolveId: {
         filter: { id: allExternalTypesReg },
-        async handler(id, importer, options) {
-          const { attributes, kind } = options
+        async handler(id, importer, { attributes, kind }) {
           // if the prefix exist, it is already converted to `import`, so set `external: true`
           if (id.startsWith(convertedExternalPrefix)) {
             return {
@@ -336,8 +335,8 @@ export function rolldownDepPlugin(
         filter: {
           code: assetImportMetaUrlRE,
         },
-        handler(code, id, options) {
-          if (options.attributes.type !== undefined) return
+        handler(code, id, { attributes }) {
+          if (attributes.type !== undefined) return
           let s: MagicString | undefined
           const re = new RegExp(assetImportMetaUrlRE)
           const cleanString = stripLiteral(code)
@@ -430,14 +429,14 @@ export function rolldownCjsExternalPlugin(
     name: 'cjs-external',
     resolveId: {
       filter: { id: [prefixRegex(nonFacadePrefix), filter] },
-      async handler(id, importer, options) {
+      async handler(id, importer, { kind }) {
         if (id.startsWith(nonFacadePrefix)) {
           return {
             id: id.slice(nonFacadePrefix.length),
             external: 'absolute',
           }
         }
-        if (options.kind === 'require-call') {
+        if (kind === 'require-call') {
           // A missing optional peer must throw when require() runs, not when
           // an eager ESM facade is evaluated. Reuse the pre-bundler's CJS stub
           // so the dependency's try/catch can still select its fallback.
