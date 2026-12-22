@@ -91,10 +91,12 @@ describe('oxcPlugin', () => {
       config: config.environments.client,
     }
     const transform = plugin.transform as any
+    const id = '/project/counter.ts'
     const result = await transform.call(
       { environment },
       'class Counter { #value = 1 }',
-      '/project/counter.ts',
+      id,
+      { rawId: id, attributes: {} },
     )
 
     expect(result.code).toMatch(
