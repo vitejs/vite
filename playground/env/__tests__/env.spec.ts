@@ -65,6 +65,14 @@ test('ssr', async () => {
   expect(await page.textContent('.ssr')).toBe('false')
 })
 
+test('command', async () => {
+  expect(await page.textContent('.command')).toBe(isBuild ? 'build' : 'serve')
+})
+
+test('environment', async () => {
+  expect(await page.textContent('.environment')).toBe('client')
+})
+
 test('env object', async () => {
   const env = JSON.parse(await page.textContent('.env-object'))
   expect(env).not.toHaveProperty([
@@ -86,6 +94,8 @@ test('env object', async () => {
     MODE: mode,
     DEV: !isBuild,
     PROD: isBuild,
+    COMMAND: isBuild ? 'build' : 'serve',
+    ENVIRONMENT: 'client',
     VITE_NUMBER: 123,
     VITE_STRING: '{"123",}',
     VITE_STRINGIFY_OBJECT: {

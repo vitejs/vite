@@ -206,4 +206,22 @@ describe('native definePlugin', () => {
       /const env = .*;\nexport \{ env \};\n/s,
     )
   })
+
+  test('replace import.meta.env.COMMAND and ENVIRONMENT', async () => {
+    const transform = await createDefinePluginTransform()
+    expect(
+      await transform(
+        'export const command = import.meta.env.COMMAND; export const environment = import.meta.env.ENVIRONMENT;',
+      ),
+    ).toBe(
+      'const command = "build";\nconst environment = "client";\nexport { command, environment };\n',
+    )
+  })
+
+  test('include COMMAND and ENVIRONMENT in bare import.meta.env', async () => {
+    const transform = await createDefinePluginTransform()
+    expect(await transform('export const env = import.meta.env;')).toMatch(
+      /"COMMAND": "build".*"ENVIRONMENT": "client"/s,
+    )
+  })
 })

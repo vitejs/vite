@@ -9,6 +9,18 @@ const nonJsRe = /\.json(?:$|\?)/
 const isNonJsRequest = (request: string): boolean => nonJsRe.test(request)
 const escapedDotRE = /(?<!\\)\\\./g
 
+export function getImportMetaEnvKeys(
+  config: ResolvedConfig,
+  environmentName: string,
+): Record<string, string> {
+  const importMetaEnvKeys: Record<string, string> = {}
+  for (const key in config.env) {
+    importMetaEnvKeys[key] = JSON.stringify(config.env[key])
+  }
+  importMetaEnvKeys.ENVIRONMENT = JSON.stringify(environmentName)
+  return importMetaEnvKeys
+}
+
 export function definePlugin(config: ResolvedConfig): Plugin {
   const isBuild = config.command === 'build'
   const isBuildLib = isBuild && config.build.lib
@@ -39,10 +51,12 @@ export function definePlugin(config: ResolvedConfig): Plugin {
       importMetaKeys['import.meta.hot'] = `undefined`
     }
     if (isBundled) {
-      for (const key in config.env) {
-        const val = JSON.stringify(config.env[key])
-        importMetaKeys[`import.meta.env.${key}`] = val
-        importMetaEnvKeys[key] = val
+      Object.assign(
+        importMetaEnvKeys,
+        getImportMetaEnvKeys(config, environment.name),
+      )
+      for (const key in importMetaEnvKeys) {
+        importMetaKeys[`import.meta.env.${key}`] = importMetaEnvKeys[key]
       }
       // these will be set to a proper value below
       importMetaKeys['import.meta.env.SSR'] = `undefined`

@@ -31,6 +31,8 @@
 <p>import.meta.env.VITE_EXPAND_A: <code class="expand-a"></code></p>
 <p>import.meta.env.VITE_EXPAND_B: <code class="expand-b"></code></p>
 <p>import.meta.env.SSR: <code class="ssr"></code></p>
+<p>import.meta.env.COMMAND: <code class="command"></code></p>
+<p>import.meta.env.ENVIRONMENT: <code class="environment"></code></p>
 <p>import.meta.env: <span class="pre env-object"></span></p>
 <p>
   ${import.meta.env}:
@@ -60,6 +62,8 @@
   text('.string', typeof import.meta.env.VITE_STRING)
   text('.stringify-object', typeof import.meta.env.VITE_STRINGIFY_OBJECT)
   text('.ssr', import.meta.env.SSR)
+  text('.command', import.meta.env.COMMAND)
+  text('.environment', import.meta.env.ENVIRONMENT)
   text('.node-env', process.env.NODE_ENV)
   text('.global-node-env', global.process.env.NODE_ENV)
   text('.global-this-node-env', globalThis.process.env.NODE_ENV)

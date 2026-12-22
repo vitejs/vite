@@ -2140,6 +2140,7 @@ export async function resolveConfig(
       MODE: mode,
       DEV: !isProduction,
       PROD: isProduction,
+      COMMAND: command,
     },
     assetsInclude(file: string) {
       return DEFAULT_ASSETS_RE.test(file) || assetsFilter(file)

@@ -72,7 +72,7 @@ import {
   urlRE,
 } from '../utils'
 import { isDirectCSSRequest } from './css'
-import { serializeDefine } from './define'
+import { getImportMetaEnvKeys, serializeDefine } from './define'
 import { throwOutdatedRequest } from './optimizedDeps'
 import { getAliasPatternMatcher } from './preAlias'
 import { browserExternalId } from './resolve'
@@ -188,30 +188,28 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
   const enablePartialAccept = config.experimental.hmrPartialAccept
   const matchAlias = getAliasPatternMatcher(config.resolve.alias)
 
-  let _env: string | undefined
-  let _ssrEnv: string | undefined
-  function getEnv(ssr: boolean) {
-    if (!_ssrEnv || !_env) {
-      const importMetaEnvKeys: Record<string, any> = {}
+  const envCache = new Map<string, string>()
+  function getEnv(ssr: boolean, environmentName: string) {
+    const cacheKey = `${ssr}:${environmentName}`
+    let env = envCache.get(cacheKey)
+    if (!env) {
+      const importMetaEnvKeys = getImportMetaEnvKeys(config, environmentName)
       const userDefineEnv: Record<string, any> = {}
-      for (const key in config.env) {
-        importMetaEnvKeys[key] = JSON.stringify(config.env[key])
-      }
       for (const key in config.define) {
         // non-import.meta.env.* is handled in `clientInjection` plugin
         if (key.startsWith('import.meta.env.')) {
           userDefineEnv[key.slice(16)] = config.define[key]
         }
       }
-      const env = `import.meta.env = ${serializeDefine({
+      const envTemplate = `import.meta.env = ${serializeDefine({
         ...importMetaEnvKeys,
         SSR: '__vite_ssr__',
         ...userDefineEnv,
       })};`
-      _ssrEnv = env.replace('__vite_ssr__', 'true')
-      _env = env.replace('__vite_ssr__', 'false')
+      env = envTemplate.replace('__vite_ssr__', ssr ? 'true' : 'false')
+      envCache.set(cacheKey, env)
     }
-    return ssr ? _ssrEnv : _env
+    return env
   }
 
   return {
@@ -785,7 +783,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
 
       if (hasEnv && !isClassicWorker) {
         // inject import.meta.env
-        str().prepend(getEnv(ssr))
+        str().prepend(getEnv(ssr, environment.name))
       }
 
       if (hasHMR && !ssr && !isClassicWorker) {

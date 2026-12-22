@@ -855,4 +855,36 @@ describe('the dev server', () => {
     // The user-facing server retains the config from the forced follow-up.
     expect(server.config.environments.client.optimizeDeps.force).toBe(true)
   })
+
+  test('injects COMMAND and ENVIRONMENT into import.meta.env per environment', async () => {
+    const id = '\0import-meta-env-entry.js'
+    const server = await createTestServer({
+      configFile: false,
+      root: import.meta.dirname,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, ws: false },
+      environments: { custom: {} },
+      plugins: [
+        {
+          name: 'import-meta-env-entry',
+          resolveId(source) {
+            if (source === '/env-entry.js') return id
+          },
+          load(source) {
+            if (source === id) {
+              return 'export const command = import.meta.env.COMMAND\nexport const environment = import.meta.env.ENVIRONMENT\n'
+            }
+          },
+        },
+      ],
+    })
+
+    for (const name of ['client', 'ssr', 'custom']) {
+      const environment = server.environments[name]
+      const result = await environment.transformRequest('/env-entry.js')
+      expect(result?.code).toMatch(/\.env = \{/)
+      expect(result?.code).toContain('"COMMAND": "serve"')
+      expect(result?.code).toContain(`"ENVIRONMENT": ${JSON.stringify(name)}`)
+    }
+  })
 })

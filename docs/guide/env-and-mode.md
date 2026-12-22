@@ -29,6 +29,10 @@ Some built-in constants are available in all cases:
 
 - **`import.meta.env.SSR`**: {boolean} whether the app is running in the [server](./ssr.md#conditional-logic).
 
+- **`import.meta.env.COMMAND`**: {'serve' | 'build'} the command Vite is running with (`'serve'` for dev and preview, `'build'` for build).
+
+- **`import.meta.env.ENVIRONMENT`**: {string} the name of the current [environment](/guide/api-environment) (for example `'client'` or `'ssr'`).
+
 ## Env Variables
 
 Vite exposes env variables under the `import.meta.env` object as strings automatically.

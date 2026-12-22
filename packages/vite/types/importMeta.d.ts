@@ -17,6 +17,8 @@ interface ImportMetaEnv extends Record<ImportMetaEnvFallbackKey, any> {
   DEV: boolean
   PROD: boolean
   SSR: boolean
+  COMMAND: 'serve' | 'build'
+  ENVIRONMENT: string
 }
 
 interface ImportMeta {
