@@ -87,7 +87,6 @@ function parseDynamicImportVarsOptions(source: string) {
   const property = withProperty ?? assertion
   return {
     attributes: property && parseImportAttributeObject(property.value),
-    assertStart: assertion?.key.start,
   }
 }
 
