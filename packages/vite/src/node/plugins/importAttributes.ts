@@ -11,12 +11,12 @@ export function importAttributeLoadersPlugin(): Plugin {
     },
     load: {
       order: 'post',
+      filter: { id: { exclude: /^\0/ } },
       async handler(_id, { rawId, attributes }) {
         if (attributes.type !== 'text' && attributes.type !== 'bytes') return
         const asBytes = attributes.type === 'bytes'
 
         const file = cleanUrl(rawId)
-        if (file.startsWith('\0')) return
         let value: string
         try {
           value = await fsp.readFile(file, asBytes ? 'base64' : 'utf-8')
