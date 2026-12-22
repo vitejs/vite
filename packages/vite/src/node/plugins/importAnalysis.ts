@@ -117,7 +117,7 @@ function getStaticPropertyName({
 }
 
 // The es-module-lexer locates dynamic import options without parsing them.
-function parseDynamicImportAttributes(
+export function parseDynamicImportAttributes(
   source: string,
 ): Record<string, string> | undefined {
   let ast: ESTree.Program

@@ -6,8 +6,39 @@ import {
 } from '../../es-module-lexer'
 import {
   interopNamedImports,
+  parseDynamicImportAttributes,
   transformCjsImport,
 } from '../../plugins/importAnalysis'
+
+describe('parseDynamicImportAttributes', () => {
+  for (const [source, expected] of [
+    ["import('dep', { with: { type: 'json' } })", { type: 'json' }],
+    [
+      String.raw`import('dep', /* options */ { 'with': { type: '\u006ason', 'data-mode': 'raw' } })`,
+      { type: 'json', 'data-mode': 'raw' },
+    ],
+    ["import('dep', {})", {}],
+    ["import('dep', { with: {} })", {}],
+    ["import('dep')", undefined],
+    ["import('dep', options)", undefined],
+    ["import('dep', { with: attributes })", undefined],
+    ["import('dep', { with: {}, extra: true })", undefined],
+    ["import('dep', { ...options })", undefined],
+    ["import('dep', { ['with']: {} })", undefined],
+    ["import('dep', { with: { ...attributes } })", undefined],
+    ["import('dep', { with: { ['type']: 'json' } })", undefined],
+    ["import('dep', { with: { get type() { return 'json' } } })", undefined],
+    ["import('dep', { with: { type: format } })", undefined],
+    ["import('dep', { with: { type: 1 } })", undefined],
+    ["import('dep', { with: { __proto__: 'json' } })", undefined],
+    ["load('dep', { with: {} })", undefined],
+    ["import('dep', { with:", undefined],
+  ] as const) {
+    test(source, () => {
+      expect(parseDynamicImportAttributes(source)).toStrictEqual(expected)
+    })
+  }
+})
 
 describe('runTransform', () => {
   const config: any = {
