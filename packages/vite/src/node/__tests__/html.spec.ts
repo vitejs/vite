@@ -319,4 +319,23 @@ describe('injectToHead', () => {
     expect(result.indexOf('<base')).toBeLessThan(result.indexOf('<script'))
     expect(result.indexOf('<script')).toBeLessThan(result.indexOf('<title'))
   })
+
+  test('commented-out base tag does not place prepended tags inside the comment (#18154)', () => {
+    const html = `<!DOCTYPE html>
+<html>
+  <head>
+    <!-- <base href="/" /> -->
+    <title>Title</title>
+  </head>
+  <body></body>
+</html>`
+    const result = injectToHead(
+      html,
+      [{ tag: 'script', attrs: { src: './polyfills.js' } }],
+      true,
+    )
+    expect(result).toContain('<!-- <base href="/" /> -->')
+    expect(result.indexOf('<script')).toBeLessThan(result.indexOf('<!--'))
+    expect(result.indexOf('<script')).toBeLessThan(result.indexOf('<title'))
+  })
 })

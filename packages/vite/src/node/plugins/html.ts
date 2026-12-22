@@ -1617,7 +1617,12 @@ export function injectToHead(
           headOpenEnd,
           headOpenEnd + headCloseOffset,
         )
-        const baseMatch = /[ \t]*<base\b[^>]*>/i.exec(headContent)
+        // ignore commented-out <base> tags
+        const headWithoutComments = headContent.replace(
+          /<!--[\s\S]*?-->/g,
+          (comment) => ' '.repeat(comment.length),
+        )
+        const baseMatch = /[ \t]*<base\b[^>]*>/i.exec(headWithoutComments)
         if (baseMatch) {
           const insertIndex =
             headOpenEnd + baseMatch.index + baseMatch[0].length
