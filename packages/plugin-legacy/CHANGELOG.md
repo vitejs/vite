@@ -1,3 +1,9 @@
+## <small>6.1.2 (2026-12-22)</small>
+
+* fix(legacy): avoid DOM clobbering (#24563) ([80db6f0](https://github.com/vitejs/vite/commit/80db6f059fbe429a47e9aad0ce19b8140d068464)), closes [#24563](https://github.com/vitejs/vite/issues/24563)
+
+
+
 ## <small>6.1.1 (2025-04-28)</small>
 
 * fix(legacy): use unbuild 3.4 for now (#19928) ([96f73d1](https://github.com/vitejs/vite/commit/96f73d16c8501013be57aee1c8a2353a56460281)), closes [#19928](https://github.com/vitejs/vite/issues/19928)
