@@ -223,6 +223,7 @@ export function createDepsOptimizer(
               try {
                 discover = discoverProjectDependencies(
                   devToScanEnvironment(environment),
+                  manuallyIncludedDeps,
                 )
                 deps = await discover.result
                 discover = undefined

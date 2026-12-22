@@ -13,7 +13,7 @@ import {
 } from 'rolldown'
 import { isDynamicPattern } from 'tinyglobby'
 import type { DepsOptimizerEsbuildOptions } from '#types/internal/esbuildOptions'
-import { isWindows, withTrailingSlash } from '../../shared/utils'
+import { cleanUrl, isWindows, withTrailingSlash } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
@@ -21,6 +21,12 @@ import {
 } from '../constants'
 import type { Environment } from '../environment'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
+import type { PackageCache } from '../packages'
+import {
+  findNearestMainPackageData,
+  findNearestPackageData,
+  resolvePackageData,
+} from '../packages'
 import { transformWithOxc } from '../plugins/oxc'
 import { fileToModuleUrl } from '../server/moduleUrl'
 import {
@@ -29,6 +35,7 @@ import {
   createDebugger,
   flattenId,
   getHash,
+  getNpmPackageName,
   isOptimizable,
   lookupFile,
   normalizeId,
@@ -452,11 +459,14 @@ export async function loadCachedDepOptimizationMetadata(
  * Initial optimizeDeps at server start. Perform a fast scan using esbuild to
  * find deps to pre-bundle and include user hard-coded dependencies
  */
-export function discoverProjectDependencies(environment: ScanEnvironment): {
+export function discoverProjectDependencies(
+  environment: ScanEnvironment,
+  includedDeps?: Record<string, string>,
+): {
   cancel: () => Promise<void>
   result: Promise<Record<string, string>>
 } {
-  const { cancel, result } = scanImports(environment)
+  const { cancel, result } = scanImports(environment, includedDeps)
 
   return {
     cancel,
@@ -1420,6 +1430,61 @@ export function optimizedDepInfoFromId(
   return (
     metadata.optimized[id] || metadata.discovered[id] || metadata.chunks[id]
   )
+}
+
+/**
+ * `optimizeDeps` ids are import specifiers, so when packages in a monorepo depend on
+ * different versions of `foo`, both versions would end up with the id `foo`.
+ *
+ * Given the entry that already uses `id`, returns `undefined` if `importer` can use
+ * that entry, or a distinct id (e.g. `foo@2.0.0/sub`) if `importer` depends on another
+ * version of the same package.
+ *
+ * Instances of the same version in different locations keep sharing a single entry.
+ */
+export function getVersionedDepId(
+  id: string,
+  entrySrc: string | undefined,
+  importer: string | undefined,
+  options: Pick<ResolvedConfig['resolve'], 'dedupe' | 'preserveSymlinks'>,
+  packageCache?: PackageCache,
+): string | undefined {
+  if (!entrySrc || !importer) return
+  importer = cleanUrl(importer)
+  if (!path.isAbsolute(importer)) return
+
+  const pkgName = getNpmPackageName(id)
+  if (!pkgName || options.dedupe.includes(pkgName)) return
+
+  // Start from the package root of the importer instead of its directory, so that the fs
+  // is only checked once per package instead of once per directory
+  const importerDir = path.dirname(importer)
+  const basedir =
+    findNearestPackageData(importerDir, packageCache)?.dir ?? importerDir
+  const pkg = resolvePackageData(
+    pkgName,
+    basedir,
+    options.preserveSymlinks,
+    packageCache,
+  )
+  if (!pkg?.data.version || entrySrc.startsWith(withTrailingSlash(pkg.dir))) {
+    return
+  }
+
+  const entryPkg = findNearestMainPackageData(
+    path.dirname(entrySrc),
+    packageCache,
+  )
+  if (
+    !entryPkg?.data.version ||
+    entryPkg.data.version === pkg.data.version ||
+    // the entry was redirected to another package, e.g. by a plugin
+    entryPkg.data.name !== pkg.data.name
+  ) {
+    return
+  }
+
+  return `${pkgName}@${pkg.data.version}${id.slice(pkgName.length)}`
 }
 
 export function optimizedDepInfoFromFile(

@@ -19,6 +19,7 @@ import {
   SPECIAL_QUERY_RE,
 } from '../constants'
 import {
+  getVersionedDepId,
   isDepOptimizationDisabled,
   optimizedDepInfoFromFile,
   optimizedDepInfoFromId,
@@ -320,8 +321,22 @@ export function oxcResolvePlugin(
                 } else {
                   // this is a missing import, queue optimize-deps re-run and
                   // get a resolved its optimized info
-                  const optimizedInfo = depsOptimizer!.registerMissingImport(
+                  const existingSrc = optimizedDepInfoFromId(
+                    depsOptimizer.metadata,
                     rawId,
+                  )?.src
+                  const versionedId =
+                    existingSrc !== newId
+                      ? getVersionedDepId(
+                          rawId,
+                          existingSrc,
+                          importer ?? undefined,
+                          options,
+                          options.packageCache,
+                        )
+                      : undefined
+                  const optimizedInfo = depsOptimizer!.registerMissingImport(
+                    versionedId ?? rawId,
                     newId,
                   )
                   newId = depsOptimizer!.getOptimizedDepId(optimizedInfo)
@@ -464,6 +479,7 @@ function optimizerResolvePlugin(
                 importer,
                 options.preserveSymlinks,
                 options.packageCache,
+                options.dedupe,
               ))
             ) {
               return res
@@ -805,6 +821,11 @@ export async function tryOptimizedResolve(
   importer?: string,
   preserveSymlinks?: boolean,
   packageCache?: PackageCache,
+  /**
+   * Pass this to check that the optimized dep has the version `importer` depends on.
+   * Leave it out for aliased ids, as these don't depend on the importer.
+   */
+  dedupe?: string[],
 ): Promise<string | undefined> {
   // TODO: we need to wait until scanning is done here as this function
   // is used in the preAliasPlugin to decide if an aliased dep is optimized,
@@ -815,11 +836,28 @@ export async function tryOptimizedResolve(
   const metadata = depsOptimizer.metadata
 
   const depInfo = optimizedDepInfoFromId(metadata, id)
-  if (depInfo) {
+  const versionedId =
+    depInfo && dedupe
+      ? getVersionedDepId(
+          id,
+          depInfo.src,
+          importer,
+          { dedupe, preserveSymlinks: !!preserveSymlinks },
+          packageCache,
+        )
+      : undefined
+  if (depInfo && !versionedId) {
     return depsOptimizer.getOptimizedDepId(depInfo)
   }
 
   if (!importer) return
+
+  if (versionedId) {
+    const versionedDepInfo = optimizedDepInfoFromId(metadata, versionedId)
+    if (versionedDepInfo) {
+      return depsOptimizer.getOptimizedDepId(versionedDepInfo)
+    }
+  }
 
   // further check if id is imported by nested dependency
   let idPkgDir: string | undefined
@@ -851,6 +889,15 @@ export async function tryOptimizedResolve(
     if (optimizedData.src.startsWith(withTrailingSlash(idPkgDir))) {
       return depsOptimizer.getOptimizedDepId(optimizedData)
     }
+  }
+
+  // If the right version won't be discovered, it would be served unoptimized, which
+  // breaks if it's CJS. Prefer the version that is optimized in this case.
+  if (
+    depInfo &&
+    (depsOptimizer.options.noDiscovery || isInNodeModules(importer))
+  ) {
+    return depsOptimizer.getOptimizedDepId(depInfo)
   }
 }
 

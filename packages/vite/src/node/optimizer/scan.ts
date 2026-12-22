@@ -16,6 +16,7 @@ import {
   KNOWN_ASSET_TYPES,
   SPECIAL_QUERY_RE,
 } from '../constants'
+import { findNearestPackageData } from '../packages'
 import { transformGlobImport } from '../plugins/importMetaGlob'
 import { getRollupJsxPresets } from '../plugins/oxc'
 import type { DevEnvironment } from '../server/environment'
@@ -41,6 +42,7 @@ import {
   virtualModulePrefix,
   virtualModuleRE,
 } from '../utils'
+import { getVersionedDepId } from './index'
 
 export class ScanEnvironment extends BaseEnvironment {
   mode = 'scan' as const
@@ -113,7 +115,10 @@ const htmlTypesRE = /\.(?:html|vue|svelte|astro|imba)$/
 export const importsRE: RegExp =
   /(?<!\/\/.*)(?<=^|;|\*\/)\s*import(?!\s+type\b)(?:[\w*{}\n\r\t, ]+from)?\s*("[^"]+"|'[^']+')\s*(?=$|;|\/\/|\/\*)/gm
 
-export function scanImports(environment: ScanEnvironment): {
+export function scanImports(
+  environment: ScanEnvironment,
+  includedDeps: Record<string, string> = {},
+): {
   cancel: () => Promise<void>
   result: Promise<{
     deps: Record<string, string>
@@ -161,6 +166,7 @@ export function scanImports(environment: ScanEnvironment): {
       entries,
       deps,
       missing,
+      includedDeps,
     )
     if (scanContext.cancelled) return
 
@@ -263,6 +269,7 @@ async function prepareRolldownScanner(
   entries: string[],
   deps: Record<string, string>,
   missing: Record<string, string>,
+  includedDeps: Record<string, string>,
 ): Promise<{ build: () => Promise<void> }> {
   const { plugins: pluginsFromConfig = [], ...rolldownOptions } =
     environment.config.optimizeDeps.rolldownOptions ?? {}
@@ -290,6 +297,7 @@ async function prepareRolldownScanner(
       missing,
       entries,
       transformSyncJsxOptions,
+      includedDeps,
     ),
   )
 
@@ -373,6 +381,7 @@ function rolldownScanPlugin(
   missing: Record<string, string>,
   entries: string[],
   jsxOptions: OxcTransformOptions['jsx'],
+  includedDeps: Record<string, string>,
 ): Plugin[] {
   const seen = new Map<string, string | undefined>()
   async function resolveId(
@@ -412,6 +421,48 @@ function rolldownScanPlugin(
     '@vite/client',
     '@vite/env',
   ]
+
+  const { packageCache } = environment.getTopLevelConfig()
+  const getDepId = (
+    id: string,
+    importer: string | undefined,
+    resolved?: string,
+  ) => {
+    // manually included deps are registered before the scan and own their id
+    const existingSrc = includedDeps[id] ?? depImports[id]
+    if (existingSrc === resolved) return id
+    return (
+      getVersionedDepId(
+        id,
+        existingSrc,
+        importer,
+        environment.config.resolve,
+        packageCache,
+      ) ?? id
+    )
+  }
+
+  // Versions only have to be compared once per importing package. This keeps the ids that
+  // are already registered with the version a package depends on, by package directory.
+  const registeredIdsByPkg = new Map<string, Set<string>>()
+  let lastImporter: string | undefined
+  let lastRegisteredIds: Set<string> | undefined
+  const getRegisteredIds = (importer: string | undefined) => {
+    // imports of a module are resolved one after another
+    if (lastRegisteredIds && importer === lastImporter) return lastRegisteredIds
+    const importerDir = importer ? path.dirname(importer) : ''
+    const pkgDir = importer
+      ? (findNearestPackageData(importerDir, packageCache)?.dir ?? importerDir)
+      : ''
+    let ids = registeredIdsByPkg.get(pkgDir)
+    if (!ids) {
+      ids = new Set()
+      registeredIdsByPkg.set(pkgDir, ids)
+    }
+    lastImporter = importer
+    lastRegisteredIds = ids
+    return ids
+  }
 
   const externalUnlessEntry = ({ path }: { path: string }) => ({
     id: path,
@@ -635,7 +686,12 @@ function rolldownScanPlugin(
           if (moduleListContains(exclude, id)) {
             return externalUnlessEntry({ path: id })
           }
-          if (depImports[id]) {
+          const registeredIds = getRegisteredIds(importer)
+          if (registeredIds.has(id)) {
+            return externalUnlessEntry({ path: id })
+          }
+          if (depImports[getDepId(id, importer)]) {
+            registeredIds.add(id)
             return externalUnlessEntry({ path: id })
           }
           const resolved = await resolve(id, importer)
@@ -646,7 +702,8 @@ function rolldownScanPlugin(
             if (isInNodeModules(resolved) || include?.includes(id)) {
               // dependency or forced included, externalize and stop crawling
               if (isOptimizable(resolved, optimizeDepsOptions)) {
-                depImports[id] = resolved
+                depImports[getDepId(id, importer, resolved)] ??= resolved
+                registeredIds.add(id)
               }
               return externalUnlessEntry({ path: id })
             } else if (isScannable(resolved, optimizeDepsOptions.extensions)) {
