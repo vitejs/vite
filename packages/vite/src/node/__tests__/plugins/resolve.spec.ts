@@ -1,7 +1,40 @@
+import { join } from 'node:path'
 import type { LoadResult } from 'rolldown'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
-import { browserExternalId, optionalPeerDepId } from '../../plugins/resolve'
+import type { InternalResolveOptions } from '../../plugins/resolve'
+import {
+  browserExternalId,
+  optionalPeerDepId,
+  tryNodeResolve,
+} from '../../plugins/resolve'
 import { createServer } from '../../server'
+import { normalizePath } from '../../utils'
+
+test('externalizes a package entry mapped to false in the browser field', () => {
+  const root = join(import.meta.dirname, '../fixtures/resolve-browser-false')
+  const name = 'resolve-browser-false'
+  const options: InternalResolveOptions = {
+    root,
+    isBuild: false,
+    isProduction: false,
+    mainFields: ['browser'],
+    conditions: [],
+    externalConditions: [],
+    extensions: ['.js'],
+    dedupe: [],
+    noExternal: [],
+    external: [],
+    builtins: [],
+    preserveSymlinks: true,
+    tsconfigPaths: false,
+    packageCache: new Map(),
+  }
+
+  expect(tryNodeResolve(name, undefined, options)?.id).toBe(browserExternalId)
+  expect(
+    tryNodeResolve(name, undefined, { ...options, mainFields: [] })?.id,
+  ).toBe(normalizePath(join(root, 'node_modules', name, 'index.js')))
+})
 
 describe('externalized module error stubs escape module names', () => {
   // If this payload is interpolated into the generated code without escaping,

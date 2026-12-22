@@ -18,6 +18,18 @@
   <span class="result"></span>
 </div>
 
+<div class="hmr-wasm">
+  <h3>?init HMR, result should be 42, then 24 after the file is replaced</h3>
+  <span class="result"></span>
+</div>
+
+<div class="hmr-source-wasm">
+  <h3>
+    import source, result should be 42, then 24 after the file is replaced
+  </h3>
+  <span class="result"></span>
+</div>
+
 <div>
   <h3>Importing as URL</h3>
   <span class="url"></span>
@@ -30,6 +42,11 @@
 
 <div class="direct-wasm">
   <h3>Direct wasm import, result should be 3</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-reserved-names">
+  <h3>Direct wasm import with reserved export names</h3>
   <span class="result"></span>
 </div>
 
@@ -85,11 +102,17 @@
   import { answer } from './global.wasm'
   import { bumpCounter } from './global.wasm'
   import heavy from './heavy.wasm?init'
+  import source hmrSourceModule from './hmr.wasm'
   import { getResult } from './imports.js'
   import { imported_func } from './imports.js'
   import { exported_func } from './light-with-imports.wasm'
   import source lightWithImportsModule from './light-with-imports.wasm'
   import light from './light.wasm?init'
+  import {
+    arguments as argumentsValue,
+    await as awaitValue,
+    eval as evalValue,
+  } from './reserved-names.wasm'
   import { helloLength } from './string-constants.wasm'
   import myWorker from './worker?worker'
 
@@ -99,6 +122,10 @@
   })
 
   text('.direct-wasm .result', add(1, 2))
+  text(
+    '.direct-wasm-reserved-names .result',
+    `${argumentsValue()} ${awaitValue()} ${evalValue()}`,
+  )
 
   exported_func()
   text('.direct-wasm-with-imports .result', getResult())
@@ -154,6 +181,26 @@
         res instanceof WebAssembly.Instance,
       )
     })
+
+  import hmrInit from './hmr.wasm?init'
+  testWasm(hmrInit, document.querySelector('.hmr-wasm .result'))
+  import.meta.hot?.accept('./hmr.wasm?init', (m) => {
+    testWasm(m.default, document.querySelector('.hmr-wasm .result'))
+  })
+
+  async function testSourceWasm(module, resultElement) {
+    const instance = await WebAssembly.instantiate(module, {
+      imports: {
+        imported_func: (result) => (resultElement.textContent = result),
+      },
+    })
+    instance.exports.exported_func()
+  }
+
+  testSourceWasm(
+    hmrSourceModule,
+    document.querySelector('.hmr-source-wasm .result'),
+  )
 
   import lightUrl from './light.wasm?url'
   text('.url', lightUrl)

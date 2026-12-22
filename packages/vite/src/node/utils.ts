@@ -107,8 +107,10 @@ export const normalizeId = (id: string): string =>
 const NODE_BUILTIN_NAMESPACE = 'node:'
 // Supported by Bun
 const BUN_BUILTIN_NAMESPACE = 'bun:'
-// Some runtimes like Bun injects namespaced modules here, which is not a node builtin
-const nodeBuiltins = builtinModules.filter((id) => !id.includes(':'))
+// Some runtimes like Bun inject their own modules here (`bun`, `bun:*`), which are not node builtins
+const nodeBuiltins = builtinModules.filter(
+  (id) => !id.includes(':') && id !== 'bun',
+)
 
 const isBuiltinCache = new WeakMap<
   (string | RegExp)[],
@@ -127,6 +129,7 @@ export function isBuiltin(builtins: (string | RegExp)[], id: string): boolean {
 export const nodeLikeBuiltins: (string | RegExp)[] = [
   ...nodeBuiltins,
   new RegExp(`^${NODE_BUILTIN_NAMESPACE}`),
+  'bun',
   new RegExp(`^${BUN_BUILTIN_NAMESPACE}`),
 ]
 
@@ -616,7 +619,7 @@ export function generateCodeFrame(
 }
 
 export function isFileReadable(filename: string): boolean {
-  if (!tryStatSync(filename)) {
+  if (!tryStatSync(filename)?.isFile()) {
     return false
   }
 
@@ -731,6 +734,7 @@ export async function recursiveReaddir(dir: string): Promise<string[]> {
 export let safeRealpathSync:
   | typeof windowsSafeRealPathSync
   | typeof windowsLazyRealpathSync
+  | typeof windowsNativeRealpathSync
   | typeof windowsMappedRealpathSync
   | typeof fs.realpathSync.native = isWindows
   ? windowsSafeRealPathSync
@@ -740,11 +744,30 @@ export let safeRealpathSync:
 // MIT License, Copyright (c) 2017 Larry Bahr
 const windowsNetworkMap = new Map()
 
+// `fs.realpathSync.native` returns the drive letter in its canonical
+// (uppercase) form, while `process.cwd()` / `import.meta.url` may carry the
+// drive letter as it was spelled (e.g. `c:\project`). Keep the input's drive
+// letter case so that paths derived from them stay identical.
+// https://github.com/vitejs/vite/issues/24145
+function windowsNativeRealpathSync(input: string): string {
+  const realPath = fs.realpathSync.native(input)
+  const inputDrive = input[0]
+  const realDrive = realPath[0]
+  if (
+    inputDrive !== realDrive &&
+    input[1] === ':' &&
+    realPath[1] === ':' &&
+    inputDrive.toLowerCase() === realDrive.toLowerCase()
+  ) {
+    return inputDrive + realPath.slice(1)
+  }
+  return realPath
+}
+
 function windowsMappedRealpathSync(path: string): string {
-  const realPath = fs.realpathSync.native(path)
+  const realPath = windowsNativeRealpathSync(path)
   if (!realPath.startsWith('\\\\')) {
-    // local path, `fs.realpathSync.native` resolves it the same way as
-    // `fs.realpathSync`
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
     return realPath
   }
   for (const [network, volume] of windowsNetworkMap) {
@@ -758,10 +781,9 @@ let windowsNetUseStarted = false
 const parseNetUseRE = /^\w* +(\w:) +([^ ]+)\s/
 
 function windowsLazyRealpathSync(path: string): string {
-  const realPath = fs.realpathSync.native(path)
+  const realPath = windowsNativeRealpathSync(path)
   if (!realPath.startsWith('\\\\')) {
-    // local path, `fs.realpathSync.native` resolves it the same way as
-    // `fs.realpathSync`
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
     return realPath
   }
   if (!windowsNetUseStarted) {
@@ -781,7 +803,7 @@ function windowsLazyRealpathSync(path: string): string {
       safeRealpathSync =
         windowsNetworkMap.size > 0
           ? windowsMappedRealpathSync
-          : fs.realpathSync.native
+          : windowsNativeRealpathSync
     })
   }
   // `fs.realpathSync` does not resolve mapped drive letters into UNC paths
@@ -948,8 +970,9 @@ export function combineSourcemaps(
   // We don't declare type here so we can convert/fake/map as RawSourceMap
   let map //: SourceMap
   let mapIndex = 1
-  const useArrayInterface =
-    sourcemapList.slice(0, -1).find((m) => m.sources.length !== 1) === undefined
+  const useArrayInterface = !sourcemapList
+    .slice(0, -1)
+    .some((m) => m.sources.length !== 1)
   if (useArrayInterface) {
     map = remapping(sourcemapList, () => null)
   } else {
@@ -1508,8 +1531,6 @@ function mergeWithDefaultsRecursively<
   return merged as MergeWithDefaultsResult<D, V>
 }
 
-const environmentPathRE = /^environments\.[^.]+$/
-
 export function mergeWithDefaults<
   D extends Record<string, any>,
   V extends Record<string, any>,
@@ -1734,13 +1755,12 @@ function mergeConfigRecursively(
       continue
     }
     if (isObject(existing) && isObject(value)) {
+      const nestedPath = rootPath ? `${rootPath}.${key}` : key
       merged[key] = mergeConfigRecursively(
         existing,
         value,
-        // treat environment.* as root
-        rootPath && !environmentPathRE.test(rootPath)
-          ? `${rootPath}.${key}`
-          : key,
+        // Treat each environment as a config root.
+        rootPath === 'environments' ? '' : nestedPath,
       )
       continue
     }
