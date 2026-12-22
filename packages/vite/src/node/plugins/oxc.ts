@@ -271,7 +271,7 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   ): OxcTransformOptions => {
     const result: OxcTransformOptions = {
       ...oxcTransformOptions,
-      // Use ESM imports for Oxc runtime helpers in dev.
+      // Use ESM imports for Oxc runtime helpers
       sourceType: 'module',
       sourcemap:
         environment.mode !== 'build' || !!environment.config.build.sourcemap,
