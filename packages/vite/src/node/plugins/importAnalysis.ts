@@ -671,7 +671,11 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 attributes = parseDynamicImportAttributes(
                   source.slice(expStart, expEnd),
                 )
-                if (!attributes && !hasViteIgnore) {
+                if (
+                  !isInNodeModules(rawImporter) &&
+                  !attributes &&
+                  !hasViteIgnore
+                ) {
                   this.warn(
                     'Vite cannot statically analyze these dynamic import options. ' +
                       'Use a literal `with` object with string-valued attributes or add ' +
