@@ -243,10 +243,13 @@ function describeIncompatibility(item: NativeConfigIncompatibility): string {
   // 1-based column so terminals can link `file:line:column` to the exact
   // position. Compute the path relative to `process.cwd()` so the result
   // is resolvable from the terminal's working directory; fall back to the
-  // absolute path when the file lives outside cwd.
-  const relativePath = normalizePath(path.relative(process.cwd(), item.file))
+  // absolute path when the file lives outside cwd (or on another drive).
+  const relative = path.relative(process.cwd(), item.file)
+  const relativePath = normalizePath(relative)
   const loc = `${
-    relativePath.startsWith('..')
+    path.isAbsolute(relative) ||
+    relativePath === '..' ||
+    relativePath.startsWith('../')
       ? normalizePath(item.file)
       : `./${relativePath}`
   }:${item.line}:${item.column + 1}`
