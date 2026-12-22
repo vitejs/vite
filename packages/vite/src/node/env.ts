@@ -15,12 +15,24 @@ export function getEnvFilesForMode(
   envDir: string | false,
 ): string[] {
   if (envDir !== false) {
+    const envDirPath = path.resolve(envDir)
     return [
       /** default file */ `.env`,
       /** local file */ `.env.local`,
       /** mode file */ `.env.${mode}`,
       /** mode local file */ `.env.${mode}.local`,
-    ].map((file) => normalizePath(path.join(envDir, file)))
+    ].map((file) => {
+      const filePath = path.resolve(envDir, file)
+      const relativePath = path.relative(envDirPath, filePath)
+      if (
+        relativePath === '..' ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+      ) {
+        throw new Error(`env file for mode "${mode}" is outside envDir`)
+      }
+      return normalizePath(path.join(envDir, file))
+    })
   }
 
   return []

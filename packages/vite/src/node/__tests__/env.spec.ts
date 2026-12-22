@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { loadEnv } from '../env'
@@ -78,5 +80,23 @@ describe('loadEnv', () => {
           "VITE_USER_NODE_ENV": "test",
         }
       `)
+  })
+
+  test('does not load env files outside envDir', () => {
+    const tempDir = fs.mkdtempSync(join(os.tmpdir(), 'vite-env-'))
+    const envDir = join(tempDir, 'env')
+    fs.mkdirSync(envDir)
+    fs.writeFileSync(
+      join(tempDir, 'outside'),
+      'VITE_AUDIT_OUTSIDE=loaded',
+    )
+
+    try {
+      expect(() =>
+        loadEnv('../../../outside', envDir, 'VITE_AUDIT_'),
+      ).toThrow(/outside envDir/)
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })
