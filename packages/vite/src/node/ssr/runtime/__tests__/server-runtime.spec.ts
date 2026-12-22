@@ -46,7 +46,7 @@ for (const { fullBundle, title } of [
       './fixtures/has-error.js',
       './fixtures/basic.js',
       './fixtures/simple.js?raw',
-      './fixtures/simple.js?url',
+      './fixtures/simple.js?url&no-inline',
       './fixtures/test.css?inline',
       './fixtures/oxc-runtime-helper.ts',
 
@@ -124,11 +124,15 @@ for (const { fullBundle, title } of [
       import.meta.hot?.accept()
       "
     `)
-      const url = await runner.import('/fixtures/simple.js?url')
+      // `simple.js` is an entry too. Without `no-inline`, the url is a data URL
+      // when it loads before that entry is resolved.
+      const url = await runner.import('/fixtures/simple.js?url&no-inline')
       if (fullBundle.length) {
         expect(url.default).toMatch('/assets')
       } else {
-        expect(url.default).toMatchInlineSnapshot(`"/fixtures/simple.js"`)
+        expect(url.default).toMatchInlineSnapshot(
+          `"/fixtures/simple.js?no-inline"`,
+        )
       }
       const inline = await runner.import('/fixtures/test.css?inline')
       expect(inline.default).toMatchInlineSnapshot(`
