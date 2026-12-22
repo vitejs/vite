@@ -135,9 +135,16 @@ function parseDynamicImportAttributes(
   }
 
   const options = statement.expression.options
-  if (options?.type !== 'ObjectExpression' || options.properties.length !== 1) {
+  if (options?.type !== 'ObjectExpression') {
     return
   }
+  if (options.properties.length === 0) {
+    return {}
+  }
+  if (options.properties.length !== 1) {
+    return
+  }
+
   const [withProperty] = options.properties
   if (
     withProperty.type !== 'Property' ||
