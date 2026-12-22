@@ -1,9 +1,7 @@
 import path from 'node:path'
-import type { DecodedSourceMap, RawSourceMap } from '@jridgewell/remapping'
+import type { RawSourceMap } from '@jridgewell/remapping'
 import convertSourceMap from 'convert-source-map'
 import type { DynamicImport } from 'es-module-lexer'
-import { init, parse as parseImports } from 'es-module-lexer'
-import MagicString from 'magic-string'
 import type { RenderedChunk, SourceMap } from 'rolldown'
 import { viteBuildImportAnalysisPlugin as nativeBuildImportAnalysisPlugin } from 'rolldown/experimental'
 import { cleanUrl } from '../../shared/utils'
@@ -11,10 +9,11 @@ import type { PartialEnvironment } from '../baseEnvironment'
 import { toOutputFilePathInJS } from '../build'
 import type { ResolvedConfig } from '../config'
 import { perEnvironmentState } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { type Plugin, perEnvironmentPlugin } from '../plugin'
 import { genSourceMapUrl } from '../server/sourcemap'
 import {
-  combineSourcemaps,
+  SourcemapEditor,
   generateCodeFrame,
   getFileStartIndex,
   normalizePath,
@@ -129,7 +128,10 @@ export const preloadMethod = `__vitePreload`
 export const preloadMarker = `__VITE_PRELOAD__`
 
 export const preloadHelperId = '\0vite/preload-helper.js'
-const preloadMarkerRE = /__VITE_PRELOAD__(?:[\da-f]{32})?/g
+// With `chunkImportMap.include`, `renderChunk` adds a marker with a string
+// argument, like `__VITE_PRELOAD__("a.js,b.js")`.
+const preloadMarkerRE =
+  /__VITE_PRELOAD__(?:[\da-f]{32})?(?:\((["'`])(?:\\.|(?!\1).)*\1\))?/g
 
 export function isCssPreloadUrl(url: URL): boolean {
   return url.pathname.endsWith('.css')
@@ -420,6 +422,13 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
     !config.isWorker &&
     !config.build.lib
 
+  // With `chunkImportMap.include`, only some chunks are in the import map.
+  const hasPartialImportMap = (environment: PartialEnvironment) => {
+    const options =
+      environment.config.build.rolldownOptions.experimental?.chunkImportMap
+    return typeof options === 'object' && options.include != null
+  }
+
   const renderBuiltUrl = config.experimental.renderBuiltUrl
   const isRelativeBase = config.base === './' || config.base === ''
 
@@ -437,8 +446,15 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
     >(),
   }))
 
-  const plugin: Plugin = {
-    name: 'vite:build-import-analysis',
+  const preloadHashPlugin: Plugin = {
+    name: 'vite:build-import-analysis-chunk-hash',
+
+    applyToEnvironment(environment) {
+      return (
+        getInsertPreload(environment) &&
+        !!environment.config.build.chunkImportMap
+      )
+    },
 
     renderStart() {
       const graph = getPreloadHashGraph(this)
@@ -448,40 +464,51 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
     },
 
     renderChunk(code, chunk, { format }, { chunks }) {
-      if (
-        format === 'es' &&
-        getInsertPreload(this.environment) &&
-        this.environment.config.build.chunkImportMap
-      ) {
-        const graph = getPreloadHashGraph(this)
-        graph.chunks = chunks
-        const importedCssCount = chunk.viteMetadata?.importedCss.size ?? 0
-        graph.chunkInfo.set(chunk.fileName, {
-          importedCssCount,
-          isPureCss: code === '' && importedCssCount > 0,
-        })
-      }
+      if (format !== 'es') return
 
-      // make sure we only perform the preload logic in modern builds.
-      if (code.includes(isModernFlag)) {
-        const re = new RegExp(isModernFlag, 'g')
-        const isModern = String(format === 'es')
-        const isModernWithPadding =
-          isModern + ' '.repeat(isModernFlag.length - isModern.length)
-        return {
-          code: code.replace(re, isModernWithPadding),
-          map: null,
+      const graph = getPreloadHashGraph(this)
+      graph.chunks = chunks
+      const importedCssCount = chunk.viteMetadata?.importedCss.size ?? 0
+      graph.chunkInfo.set(chunk.fileName, {
+        importedCssCount,
+        isPureCss: code === '' && importedCssCount > 0,
+      })
+
+      // Vite includes emitted CSS filenames in the hash of their owning JS
+      // chunk. Without an import map, ordinary imports propagate that hash.
+      // With a full map, mapped JS and CSS preload URLs stay stable across
+      // content changes, and augmentChunkHash tracks preload keys and CSS counts.
+      //
+      // With a partial map, a dynamic import can use a stable URL while its
+      // preload list uses hashed JS and CSS URLs for an unmapped dependency.
+      // generateBundle writes those URLs after hashing. The marker puts the
+      // preliminary JS filenames in the code so Rolldown can follow their
+      // hash placeholders and pick up both JS and CSS changes.
+      if (hasPartialImportMap(this.environment)) {
+        const files = new Set(
+          chunk.dynamicImports.flatMap((dynamicImport) =>
+            collectPreloadDependencies(
+              dynamicImport,
+              chunk.fileName,
+              (fileName) =>
+                chunks[fileName] && {
+                  fileName,
+                  js: fileName,
+                  imports: chunks[fileName].imports,
+                },
+            ),
+          ),
+        )
+        if (files.size) {
+          code += `\n${preloadMarker}(${JSON.stringify([...files].join(','))})`
+          return { code, map: null }
         }
       }
-      return null
     },
 
     augmentChunkHash(chunk) {
       const environment = this.environment
-      if (!getInsertPreload(environment)) return
-      const { chunkImportMap, modulePreload } = environment.config.build
-      if (!chunkImportMap) return
-
+      const { modulePreload } = environment.config.build
       const graph = getPreloadHashGraph(this)
       const owner = graph.chunks[chunk.fileName]
       if (!owner) return
@@ -532,6 +559,25 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         return JSON.stringify([pureCssImports, preloadSignatures])
       }
     },
+  }
+
+  const plugin: Plugin = {
+    name: 'vite:build-import-analysis',
+
+    renderChunk: {
+      filter: { code: isModernFlag },
+      handler(code, _chunk, { format }) {
+        // make sure we only perform the preload logic in modern builds.
+        const re = new RegExp(isModernFlag, 'g')
+        const isModern = String(format === 'es')
+        const isModernWithPadding =
+          isModern + ' '.repeat(isModernFlag.length - isModern.length)
+        return {
+          code: code.replace(re, isModernWithPadding),
+          map: null,
+        }
+      },
+    },
 
     async generateBundle(opts, bundle) {
       const { format } = opts
@@ -539,7 +585,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
         return
       }
 
-      await init()
+      await initEsModuleLexer()
 
       const importMap = getImportMap(bundle, this.environment.config)
       if (importMap) {
@@ -568,7 +614,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
               const code = chunk.code
               let imports!: DynamicImport[]
               try {
-                imports = parseImports(code)[0].filter(
+                imports = parseWithEsModuleLexer(code)[0].filter(
                   (i): i is DynamicImport => i.type === 'dynamic',
                 )
               } catch (e: any) {
@@ -652,7 +698,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           const code = chunk.code
           let imports!: DynamicImport[]
           try {
-            imports = parseImports(code)[0].filter(
+            imports = parseWithEsModuleLexer(code)[0].filter(
               (i): i is DynamicImport => i.type === 'dynamic',
             )
           } catch (e: any) {
@@ -668,7 +714,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             })
           }
 
-          const s = new MagicString(code)
+          const s = new SourcemapEditor(code)
           const rewroteMarkerStartPos = new Set() // position of the leading double quote
 
           const fileDeps: FileDep[] = []
@@ -847,11 +893,8 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             const mapDepsCode = `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${fileDepsCode})))=>i.map(i=>d[i]);\n`
 
             // inject extra code at the top or next line of hashbang
-            if (code.startsWith('#!')) {
-              s.prependLeft(getFileStartIndex(code), mapDepsCode)
-            } else {
-              s.prepend(mapDepsCode)
-            }
+            const fileStartIndex = getFileStartIndex(code)
+            s.prependLeft(fileStartIndex, mapDepsCode)
           }
 
           // there may still be markers due to inlined dynamic imports, remove
@@ -872,19 +915,14 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           if (s.hasChanged()) {
             chunk.code = s.toString()
             if (buildSourcemap && chunk.map) {
-              const nextMap = s.generateDecodedMap({
-                source: chunk.fileName,
-                hires: 'boundary',
-              })
               const originalFile = chunk.map.file
-              const map = combineSourcemaps(chunk.fileName, [
-                nextMap as DecodedSourceMap,
+              const map = s.generateMap(
+                chunk.fileName,
                 chunk.map as RawSourceMap,
-              ]) as SourceMap
+              ) as SourceMap
+              map.toString = () => JSON.stringify(map)
               map.toUrl = () => genSourceMapUrl(map)
-              if (originalFile) {
-                map.file = originalFile
-              }
+              map.file = originalFile || chunk.fileName
 
               const originalDebugId = chunk.map.debugId
               chunk.map = map
@@ -912,6 +950,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
   }
 
   return [
+    preloadHashPlugin,
     plugin,
     perEnvironmentPlugin('native:import-analysis-build', (environment) => {
       const preloadCode = getPreloadCode(
@@ -922,8 +961,6 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
       return nativeBuildImportAnalysisPlugin({
         preloadCode,
         insertPreload: getInsertPreload(environment),
-        // this field looks redundant, put a dummy value for now
-        optimizeModulePreloadRelativePaths: false,
         renderBuiltUrl: !!renderBuiltUrl,
         isRelativeBase,
       })

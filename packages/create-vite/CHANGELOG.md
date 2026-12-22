@@ -1,3 +1,55 @@
+## <small>[9.4.2](https://github.com/vitejs/vite/compare/create-vite%409.4.1...create-vite%409.4.2) (2026-12-21)</small>
+### Features
+
+* **create-vite:** update to TypeScript 7.1 ([#24542](https://github.com/vitejs/vite/issues/24542)) ([3c8690f](https://github.com/vitejs/vite/commit/3c8690f784171d4627e567d5f4718788c54389f5))
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#24529](https://github.com/vitejs/vite/issues/24529)) ([034c7fc](https://github.com/vitejs/vite/commit/034c7fc2648c9d7a4fa3eb38fab4839cb53a2655))
+* **deps:** update rolldown-related dependencies ([#24432](https://github.com/vitejs/vite/issues/24432)) ([9a95c18](https://github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))
+
+### Miscellaneous Chores
+
+* **deps:** update rolldown-related dependencies ([#24528](https://github.com/vitejs/vite/issues/24528)) ([6b1b977](https://github.com/vitejs/vite/commit/6b1b9770f7c99de3742e80e382eae2f5958a376a))
+
+## <small>[9.4.1](https://github.com/vitejs/vite/compare/create-vite%409.4.0...create-vite%409.4.1) (2026-12-14)</small>
+### Bug Fixes
+
+* **create-vite:** type the Svelte JS mount target ([#24351](https://github.com/vitejs/vite/issues/24351)) ([2b68154](https://github.com/vitejs/vite/commit/2b68154375ca367c85166c3d4c7b6f36e10c2cc9))
+* **deps:** update all non-major dependencies ([#24252](https://github.com/vitejs/vite/issues/24252)) ([781d558](https://github.com/vitejs/vite/commit/781d55843e9a51d324a844b66c6e485d14a9a22c))
+* **deps:** update all non-major dependencies ([#24335](https://github.com/vitejs/vite/issues/24335)) ([98c7103](https://github.com/vitejs/vite/commit/98c71031821fe664ba8de27f24c2277d0e689c4e))
+* **deps:** update all non-major dependencies ([#24431](https://github.com/vitejs/vite/issues/24431)) ([694a698](https://github.com/vitejs/vite/commit/694a698c9a8fb92dadbe17999474f5b4aa6a7339))
+* **deps:** update rolldown-related dependencies ([#24341](https://github.com/vitejs/vite/issues/24341)) ([4d017ed](https://github.com/vitejs/vite/commit/4d017ed3ff294b07718a0450f6c29e9ef3110ca8))
+* fallback to non-wasm es-module-lexer if wasm simd is not available ([#24234](https://github.com/vitejs/vite/issues/24234)) ([fe22a73](https://github.com/vitejs/vite/commit/fe22a738265a85ca063572b4159a4d4b7c2c125b))
+
+## [9.4.0](https://github.com/vitejs/vite/compare/create-vite%409.3.4...create-vite%409.4.0) (2026-11-26)
+### Features
+
+* **create-vite:** add devtools option ([#23833](https://github.com/vitejs/vite/issues/23833)) ([f0a0b5a](https://github.com/vitejs/vite/commit/f0a0b5a42b62289b172632a0103ce2dda78c0829))
+* **create-vite:** support Vite+ (vp) package manager ([#22788](https://github.com/vitejs/vite/issues/22788)) ([4d21dc4](https://github.com/vitejs/vite/commit/4d21dc4ebcabecc13a35d73ef7dcac704cdbc817))
+* **create-vite:** use Solid 2 in solid templates ([#24130](https://github.com/vitejs/vite/issues/24130)) ([3dfda24](https://github.com/vitejs/vite/commit/3dfda249604d6b6e13911debe2cc0cf5e4c334f4))
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#24027](https://github.com/vitejs/vite/issues/24027)) ([a13aa04](https://github.com/vitejs/vite/commit/a13aa045d1cf2a28e9a5dd2bcb008236f4eaf19a))
+* **deps:** update all non-major dependencies ([#24103](https://github.com/vitejs/vite/issues/24103)) ([c11a671](https://github.com/vitejs/vite/commit/c11a671c2af3a0fa8db8345e684798a91fa105d7))
+* **deps:** update all non-major dependencies ([#24190](https://github.com/vitejs/vite/issues/24190)) ([87d8a5a](https://github.com/vitejs/vite/commit/87d8a5a96f048ae3bbcd2d19e0449d176e636107))
+* **deps:** update rolldown-related dependencies ([#24028](https://github.com/vitejs/vite/issues/24028)) ([a1b813b](https://github.com/vitejs/vite/commit/a1b813be91d48b0a978aaacab875b274770d7bf4))
+
+### Documentation
+
+* **create-vite:** recommend `tsrs` instead of `oxlint-tsgolint` ([#24201](https://github.com/vitejs/vite/issues/24201)) ([39452c4](https://github.com/vitejs/vite/commit/39452c4f7fc8924f7b8e3c4716f602189bdf80ca))
+
+### Miscellaneous Chores
+
+* **deps:** update dependency @types/node to v26 ([#24029](https://github.com/vitejs/vite/issues/24029)) ([dd780cd](https://github.com/vitejs/vite/commit/dd780cd761221a0c5fa4810335f0190ecb9c7294))
+* enable more lint rules ([#24035](https://github.com/vitejs/vite/issues/24035)) ([72f86e5](https://github.com/vitejs/vite/commit/72f86e57dab05e87641599bff041d68821c837f3))
+* enable vitest style rules in Oxlint ([#24053](https://github.com/vitejs/vite/issues/24053)) ([b8c8270](https://github.com/vitejs/vite/commit/b8c8270f3f01a9dbf02c336e7468bf6f1df0f5ad))
+
+### Code Refactoring
+
+* use `tinyexec` instead of `execa` ([#24079](https://github.com/vitejs/vite/issues/24079)) ([39c3cb8](https://github.com/vitejs/vite/commit/39c3cb864c5a2c9c2cff5b94455245152cf17228))
+
 ## <small>[9.3.4](https://github.com/vitejs/vite/compare/create-vite%409.3.3...create-vite%409.3.4) (2026-11-05)</small>
 ### Bug Fixes
 

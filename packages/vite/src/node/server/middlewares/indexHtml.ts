@@ -7,6 +7,7 @@ import type { DefaultTreeAdapterMap, Token } from 'parse5'
 import type { SourceMapInput } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
 import type { PreviewServer, ResolvedConfig, ViteDevServer } from '../..'
+import { BUNDLED_DEV_GENERATION_META_NAME } from '../../../shared/constants'
 import { cleanUrl, moduleUrlToBrowserUrl } from '../../../shared/utils'
 import { getNodeAssetAttributes } from '../../assetSource'
 import { CLIENT_PUBLIC_PATH, FS_PREFIX } from '../../constants'
@@ -21,6 +22,7 @@ import {
   htmlEnvHook,
   htmlProxyResult,
   injectCspNonceMetaTagHook,
+  injectToHead,
   injectNonceAttributeTagHook,
   nodeIsElement,
   overwriteAttrValue,
@@ -260,6 +262,11 @@ const devHtmlHook: IndexHtmlTransformHook = async (
     const moduleUrl = `${proxyModuleUrl}?html-proxy&index=${inlineModuleIndex}.${ext}`
     inlineModuleUrls.push(moduleUrl)
     const browserUrl = moduleUrlToBrowserUrl(moduleUrl, decodedBase)
+    if (config.server.fs.strict === 'extended') {
+      safeModulePathRegistrations.push(
+        addHtmlRequestToSafeModulePaths(moduleUrl, server!, 'script'),
+      )
+    }
 
     s.update(
       node.sourceCodeLocation!.startOffset,
@@ -454,6 +461,7 @@ export function indexHtmlMiddleware(
         const filePath = pathname.slice(1) // remove first /
 
         let file = fullBundle.memoryFiles.get(filePath)
+        let isOutputFile = true
         if (!file && fullBundle.hasBuildOutput) {
           return next()
         }
@@ -466,12 +474,22 @@ export function indexHtmlMiddleware(
           '',
           undefined,
         ].includes(secFetchDest)
-        if (
-          isDocumentRequest &&
-          ((await fullBundle.triggerBundleRegenerationIfStale()) ||
-            file === undefined)
-        ) {
-          file = { source: await generateFallbackHtml(server as ViteDevServer) }
+        if (isDocumentRequest) {
+          if (await fullBundle.prepareOutputForPageLoad()) {
+            file = undefined
+          } else {
+            // the output may have been rebuilt meanwhile
+            file = fullBundle.memoryFiles.get(filePath)
+            if (!file && fullBundle.hasBuildOutput) {
+              return next()
+            }
+          }
+          if (!file) {
+            file = {
+              source: await generateFallbackHtml(server),
+            }
+            isOutputFile = false
+          }
         }
         if (!file) {
           return next()
@@ -480,9 +498,30 @@ export function indexHtmlMiddleware(
         const html =
           typeof file.source === 'string'
             ? file.source
-            : Buffer.from(file.source)
+            : Buffer.from(file.source).toString('utf-8')
         const headers = server.config.server.headers
-        return send(req, res, html, 'html', { headers, etag: file.etag })
+        const generation = fullBundle.outputGeneration
+        if (generation === undefined || !isOutputFile) {
+          return send(req, res, html, 'html', { headers, etag: file.etag })
+        }
+        // The page starts at the generation of the output it loads. It goes
+        // in the HTML, so that the output code stays the same when only the
+        // generation moved. The etag is then calculated from this HTML.
+        const htmlWithGeneration = injectToHead(
+          html,
+          [
+            {
+              tag: 'meta',
+              attrs: {
+                name: BUNDLED_DEV_GENERATION_META_NAME,
+                content: String(generation),
+              },
+              injectTo: 'head-prepend',
+            },
+          ],
+          true,
+        )
+        return send(req, res, htmlWithGeneration, 'html', { headers })
       }
 
       let filePath: string
@@ -538,7 +577,7 @@ export function indexHtmlMiddleware(
 function preTransformRequest(server: ViteDevServer, url: string) {
   if (!server.config.server.preTransformRequests) return
 
-  server.warmupRequest(url)
+  server.environments.client.warmupRequest(url)
 }
 
 async function generateFallbackHtml(server: ViteDevServer) {

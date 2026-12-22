@@ -181,3 +181,22 @@ test.runIf(isServe)(
     await expect.poll(() => page.locator('vite-error-overlay').count()).toBe(0)
   },
 )
+// Under bundled dev, the frame is in a lazy payload, whose map only the
+// payload route keeps
+test.runIf(isServe)('lazily imported module uses source map path', async () => {
+  const logIndex = serverLogs.length
+  await page.click('#test-lazy-error')
+  await expect.poll(() => normalizeLogs(serverLogs.slice(logIndex)))
+    .toContain(`\
+[Unhandled rejection] Error: this is test lazy error
+ > throwLazyError src/lazy-error.ts:2:8
+    1  |  export function throwLazyError() {
+    2  |    throw new Error('this is test lazy error')
+       |          ^
+    3  |  }
+    4  |
+`)
+  expect(normalizeLogs(serverLogs.slice(logIndex))).not.toContain(
+    '__rolldown_hmr_patch',
+  )
+})

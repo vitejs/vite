@@ -24,7 +24,7 @@ export interface CustomEventMap {
   /** @internal */
   'vite:module-loaded': { modules: string[]; clientId: string }
   /** @internal */
-  'vite:client-connected': { clientId: string }
+  'vite:client-connected': { clientId: string; fallback?: boolean }
   /** @internal */
   'vite:bundled-dev:reload-needed': { reason: string }
 

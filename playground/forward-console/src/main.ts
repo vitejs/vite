@@ -62,3 +62,7 @@ function testConsoleError() {
 function testRuntimeOverlay() {
   throw new Error('this is runtime overlay error')
 }
+
+document.getElementById('test-lazy-error').addEventListener('click', () => {
+  import('./lazy-error').then(({ throwLazyError }) => throwLazyError())
+})
