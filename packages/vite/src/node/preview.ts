@@ -1,17 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import sirv from 'sirv'
 import compression from '@polka/compression'
+import { disableCache } from '@voidzero-dev/vite-task-client'
 import connect from 'connect'
 import corsMiddleware from 'cors'
-import { disableCache } from '@voidzero-dev/vite-task-client'
+import sirv from 'sirv'
 import type { Connect } from '#dep-types/connect'
-import type {
-  HttpServer,
-  ResolvedServerOptions,
-  ResolvedServerUrls,
-} from './server'
-import { createServerCloseFn } from './server'
+import { resolveConfig } from './config'
+import type { InlineConfig, ResolvedConfig } from './config'
+import { DEFAULT_PREVIEW_PORT } from './constants'
 import type { CommonServerOptions } from './http'
 import {
   httpServerStart,
@@ -19,12 +16,28 @@ import {
   resolveHttpsConfig,
   setClientErrorHandler,
 } from './http'
-import { openBrowser } from './server/openBrowser'
+import { printServerUrls } from './logger'
+import type { MinimalPluginContextWithoutEnvironment } from './plugin'
+import type {
+  HttpServer,
+  ResolvedServerOptions,
+  ResolvedServerUrls,
+} from './server'
+import { createServerCloseFn } from './server'
 import { baseMiddleware } from './server/middlewares/base'
+import { hostValidationMiddleware } from './server/middlewares/hostCheck'
 import { htmlFallbackMiddleware } from './server/middlewares/htmlFallback'
 import { indexHtmlMiddleware } from './server/middlewares/indexHtml'
 import { notFoundMiddleware } from './server/middlewares/notFound'
 import { proxyMiddleware } from './server/middlewares/proxy'
+import { openBrowser } from './server/openBrowser'
+import {
+  BasicMinimalPluginContext,
+  basePluginContextMeta,
+} from './server/pluginContainer'
+import { bindCLIShortcuts } from './shortcuts'
+import type { BindCLIShortcutsOptions, ShortcutsState } from './shortcuts'
+import type { RequiredExceptFor } from './typeUtils'
 import {
   getServerUrlByHost,
   normalizePath,
@@ -34,19 +47,6 @@ import {
   shouldServeFile,
   teardownSIGTERMListener,
 } from './utils'
-import { printServerUrls } from './logger'
-import { bindCLIShortcuts } from './shortcuts'
-import type { BindCLIShortcutsOptions, ShortcutsState } from './shortcuts'
-import { resolveConfig } from './config'
-import type { InlineConfig, ResolvedConfig } from './config'
-import { DEFAULT_PREVIEW_PORT } from './constants'
-import type { RequiredExceptFor } from './typeUtils'
-import { hostValidationMiddleware } from './server/middlewares/hostCheck'
-import {
-  BasicMinimalPluginContext,
-  basePluginContextMeta,
-} from './server/pluginContainer'
-import type { MinimalPluginContextWithoutEnvironment } from './plugin'
 
 export interface PreviewOptions extends CommonServerOptions {}
 
@@ -121,6 +121,10 @@ export type PreviewServerHook = (
   server: PreviewServer,
 ) => (() => void) | void | Promise<(() => void) | void>
 
+export type ClosePreviewServerHook = (
+  this: MinimalPluginContextWithoutEnvironment,
+) => void | Promise<void>
+
 /**
  * Starts the Vite server in preview mode, to simulate a production deployment
  */
@@ -144,7 +148,10 @@ export async function preview(
   if (
     !fs.existsSync(distDir) &&
     // error if no plugins implement `configurePreviewServer`
-    config.plugins.every((plugin) => !plugin.configurePreviewServer) &&
+    config.plugins.every(
+      (plugin) =>
+        !plugin.configurePreviewServer || plugin.name === 'vite:command-lock',
+    ) &&
     // error if called in CLI only. programmatic usage could access `httpServer`
     // and affect file serving
     process.argv[1]?.endsWith(path.normalize('bin/vite.js')) &&
@@ -169,8 +176,20 @@ export async function preview(
   let closeServerPromise: Promise<void> | undefined
   const closeServer = async () => {
     teardownSIGTERMListener(closeServerAndExit)
+
     await closeHttpServer()
     server.resolvedUrls = null
+
+    // Run `closePreviewServer` plugin hooks after the server has been torn down.
+    const closePreviewServerContext = new BasicMinimalPluginContext(
+      { ...basePluginContextMeta, watchMode: false },
+      config.logger,
+    )
+    await Promise.all(
+      config
+        .getSortedPluginHooks('closePreviewServer')
+        .map((hook) => hook.call(closePreviewServerContext)),
+    )
   }
 
   const server: PreviewServer = {
@@ -207,106 +226,125 @@ export async function preview(
 
   setupSIGTERMListener(closeServerAndExit)
 
-  // cors
-  const { cors } = config.preview
-  if (cors !== false) {
-    app.use(corsMiddleware(typeof cors === 'boolean' ? {} : cors))
-  }
-
-  // host check (to prevent DNS rebinding attacks)
-  const { allowedHosts } = config.preview
-  // no need to check for HTTPS as HTTPS is not vulnerable to DNS rebinding attacks
-  if (allowedHosts !== true && !config.preview.https) {
-    app.use(hostValidationMiddleware(allowedHosts, true))
-  }
-
-  // apply server hooks from plugins
-  const configurePreviewServerContext = new BasicMinimalPluginContext(
-    { ...basePluginContextMeta, watchMode: false },
-    config.logger,
-  )
-  const postHooks: ((() => void) | void)[] = []
-  for (const hook of config.getSortedPluginHooks('configurePreviewServer')) {
-    postHooks.push(await hook.call(configurePreviewServerContext, server))
-  }
-
-  // proxy
-  const { proxy } = config.preview
-  if (proxy) {
-    app.use(proxyMiddleware(httpServer, proxy, config))
-  }
-
-  app.use(compression())
-
-  // base
-  if (config.base !== '/') {
-    app.use(baseMiddleware(config.rawBase, false))
-  }
-
-  // static assets
-  const headers = config.preview.headers
-  const viteAssetMiddleware = (...args: readonly [any, any?, any?]) =>
-    sirv(distDir, {
-      etag: true,
-      dev: true,
-      extensions: [],
-      ignores: false,
-      setHeaders(res) {
-        if (headers) {
-          for (const name in headers) {
-            res.setHeader(name, headers[name]!)
-          }
-        }
-      },
-      shouldServe(filePath) {
-        return shouldServeFile(filePath, distDir)
-      },
-    })(...args)
-
-  app.use(viteAssetMiddleware)
-
-  // html fallback
-  if (config.appType === 'spa' || config.appType === 'mpa') {
-    app.use(htmlFallbackMiddleware(distDir, config.appType === 'spa'))
-  }
-
-  // apply post server hooks from plugins
-  postHooks.forEach((fn) => fn && fn())
-
-  if (config.appType === 'spa' || config.appType === 'mpa') {
-    // transform index.html
-    const normalizedDistDir = normalizePath(distDir)
-    app.use(indexHtmlMiddleware(normalizedDistDir, server))
-
-    // handle 404s
-    app.use(notFoundMiddleware())
-  }
-
-  const hostname = await resolveHostname(options.host)
-
-  await httpServerStart(httpServer, {
-    port: options.port,
-    strictPort: options.strictPort,
-    host: hostname.host,
-    logger,
-  })
-
-  server.resolvedUrls = resolveServerUrls(
-    httpServer,
-    config.preview,
-    hostname,
-    httpsOptions,
-    config,
-  )
-
-  if (options.open) {
-    const url = getServerUrlByHost(server.resolvedUrls, options.host)
-    if (url) {
-      const path =
-        typeof options.open === 'string' ? new URL(options.open, url).href : url
-      openBrowser(path, true, logger)
+  try {
+    // cors
+    const { cors } = config.preview
+    if (cors !== false) {
+      app.use(corsMiddleware(typeof cors === 'boolean' ? {} : cors))
     }
-  }
 
-  return server as PreviewServer
+    // host check (to prevent DNS rebinding attacks)
+    const { allowedHosts } = config.preview
+    // no need to check for HTTPS as HTTPS is not vulnerable to DNS rebinding attacks
+    if (allowedHosts !== true && !config.preview.https) {
+      app.use(hostValidationMiddleware(allowedHosts, true))
+    }
+
+    // apply server hooks from plugins
+    const configurePreviewServerContext = new BasicMinimalPluginContext(
+      { ...basePluginContextMeta, watchMode: false },
+      config.logger,
+    )
+    const postHooks: ((() => void) | void)[] = []
+    for (const hook of config.getSortedPluginHooks('configurePreviewServer')) {
+      postHooks.push(await hook.call(configurePreviewServerContext, server))
+    }
+
+    // proxy
+    const { proxy } = config.preview
+    if (proxy) {
+      app.use(proxyMiddleware(httpServer, proxy, config))
+    }
+
+    app.use(
+      compression({
+        // Compress text and structured data, plus mime-db types such as WebAssembly.
+        mimes: /text|javascript|\/json|xml|application\/wasm/i,
+      }),
+    )
+
+    // base
+    if (config.base !== '/') {
+      app.use(baseMiddleware(config.rawBase, false))
+    }
+
+    // static assets
+    const headers = config.preview.headers
+    const viteAssetMiddleware = (...args: readonly [any, any?, any?]) =>
+      sirv(distDir, {
+        etag: true,
+        dev: true,
+        extensions: [],
+        ignores: false,
+        setHeaders(res) {
+          if (headers) {
+            for (const name in headers) {
+              res.setHeader(name, headers[name]!)
+            }
+          }
+        },
+        shouldServe(filePath) {
+          return shouldServeFile(filePath, distDir)
+        },
+      })(...args)
+
+    app.use(viteAssetMiddleware)
+
+    // html fallback
+    if (config.appType === 'spa' || config.appType === 'mpa') {
+      app.use(htmlFallbackMiddleware(distDir, config.appType === 'spa'))
+    }
+
+    // apply post server hooks from plugins
+    postHooks.forEach((fn) => fn && fn())
+
+    if (config.appType === 'spa' || config.appType === 'mpa') {
+      // transform index.html
+      const normalizedDistDir = normalizePath(distDir)
+      app.use(indexHtmlMiddleware(normalizedDistDir, server))
+
+      // handle 404s
+      app.use(notFoundMiddleware())
+    }
+
+    const hostname = await resolveHostname(options.host)
+
+    httpServer.prependOnceListener('listening', () => {
+      server.resolvedUrls = resolveServerUrls(
+        httpServer,
+        config.preview,
+        hostname,
+        httpsOptions,
+        config,
+      )
+    })
+
+    await httpServerStart(httpServer, {
+      port: options.port,
+      strictPort: options.strictPort,
+      host: hostname.host,
+      logger,
+    })
+
+    if (options.open) {
+      const url = getServerUrlByHost(server.resolvedUrls, options.host)
+      if (url) {
+        const path =
+          typeof options.open === 'string'
+            ? new URL(options.open, url).href
+            : url
+        openBrowser(path, true, logger)
+      }
+    }
+
+    return server as PreviewServer
+  } catch (e) {
+    // close everything we started, because the caller never gets a server to call
+    // close() on when preview() rejects. This goes through server.close() because
+    // plugins wrap it, and the closePreviewServer hook releases what they started.
+    try {
+      await server.close()
+    } catch {}
+    throw e
+  }
 }

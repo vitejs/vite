@@ -18,7 +18,7 @@ export interface CustomEventMap {
   /** @internal */
   'vite:forward-console': ForwardConsolePayload
   /** @internal */
-  'vite:client-connected': { clientId: string }
+  'vite:client-connected': { clientId: string; fallback?: boolean }
   /** @internal */
   'vite:bundled-dev:reload-needed': { reason: string }
 
@@ -39,8 +39,10 @@ export interface WebSocketConnectionPayload {
 }
 
 export interface InvalidatePayload {
+  /** Module URL of the invalidated module */
   path: string
   message: string | undefined
+  /** Module URL of the first module that invalidated the update */
   firstInvalidatedBy: string
 }
 

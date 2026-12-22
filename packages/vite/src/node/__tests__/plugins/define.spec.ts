@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'vitest'
 import { rolldown } from 'rolldown'
-import { definePlugin } from '../../plugins/define'
-import { resolveConfig } from '../../config'
+import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../../baseEnvironment'
+import { resolveConfig } from '../../config'
+import { definePlugin } from '../../plugins/define'
 
 async function createDefinePluginTransform(
   define: Record<string, any> = {},
@@ -55,7 +55,11 @@ async function createDefinePluginTransform(
           attachDebugInfo: 'none',
         },
       })
-      return (await bundler.generate()).output[0].code
+      try {
+        return (await bundler.generate()).output[0].code
+      } finally {
+        await bundler.close()
+      }
     }
   }
 }
@@ -80,10 +84,19 @@ describe('definePlugin (SSR dev)', () => {
     const transform = await createJsDefinePluginTransform({
       __APP_VERSION__: JSON.stringify('1.0'),
     })
-    expect(await transform('export const version = "1.0";')).toBe(undefined)
+    expect(await transform('export const version = "1.0";')).toBeUndefined()
     expect(
       await transform('export const version = import.meta.SOMETHING'),
-    ).toBe(undefined)
+    ).toBeUndefined()
+  })
+
+  test('replaces define keys containing `$`', async () => {
+    const transform = await createJsDefinePluginTransform({
+      $FOO: JSON.stringify('bar'),
+    })
+    expect(await transform('export const x = $FOO;')).toBe(
+      'export const x = "bar";\n',
+    )
   })
 
   test('replace import.meta.env when it is a invalid json', async () => {

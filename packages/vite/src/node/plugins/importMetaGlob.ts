@@ -1,22 +1,22 @@
 import { isAbsolute, posix } from 'node:path'
-import picomatch from 'picomatch'
-import { stripLiteral } from 'strip-literal'
-import colors from 'picocolors'
-import type { ESTree } from 'rolldown/utils'
-import type { CustomPluginOptions, RollupError } from 'rolldown'
 import MagicString from 'magic-string'
-import { stringifyQuery } from 'ufo'
-import { parseAstAsync } from 'rolldown/parseAst'
-import { escapePath, glob } from 'tinyglobby'
+import colors from 'picocolors'
+import picomatch from 'picomatch'
+import type { CustomPluginOptions, RollupError } from 'rolldown'
 import { viteImportGlobPlugin as nativeImportGlobPlugin } from 'rolldown/experimental'
+import { parseAstAsync } from 'rolldown/parseAst'
+import type { ESTree } from 'rolldown/utils'
+import { stripLiteral } from 'strip-literal'
+import { escapePath, glob } from 'tinyglobby'
+import { stringifyQuery } from 'ufo'
 import type { GeneralImportGlobOptions } from '#types/importGlob'
+import { slash } from '../../shared/utils'
+import type { ResolvedConfig } from '../config'
+import type { Environment } from '../environment'
+import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
-import type { ResolvedConfig } from '../config'
 import { evalValue, normalizePath, transformStableResult } from '../utils'
-import type { Logger } from '../logger'
-import { slash } from '../../shared/utils'
-import type { Environment } from '../environment'
 
 export interface ParsedImportGlob {
   index: number
@@ -42,11 +42,14 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
 
   return {
     name: 'vite:import-glob',
+    perEnvironmentStartEndDuringDev: true,
     applyToEnvironment(environment) {
       if (environment.config.isBundled) {
         return nativeImportGlobPlugin({
           root: environment.config.root,
-          sourcemap: !!environment.config.build.sourcemap,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
           restoreQueryExtension:
             environment.config.experimental.importGlobRestoreExtension,
         })
@@ -54,7 +57,7 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
       return true
     },
     buildStart() {
-      importGlobMaps.clear()
+      importGlobMaps.delete(this.environment)
     },
     transform: {
       filter: { code: 'import.meta.glob' },
@@ -262,14 +265,14 @@ export async function parseImportGlob(
     // skip invalid js code
     return []
   }
-  const matches = Array.from(cleanCode.matchAll(importGlobRE))
+  const matches = [...cleanCode.matchAll(importGlobRE)]
 
   const tasks = matches.map(async (match, index) => {
     const start = match.index!
 
-    const err = (msg: string) => {
+    const err = (msg: string, pos: number = start) => {
       const e = new Error(`Invalid glob import syntax: ${msg}`)
-      ;(e as any).pos = start
+      ;(e as any).pos = pos
       return e
     }
 
@@ -293,7 +296,10 @@ export async function parseImportGlob(
       throw err(`Expect CallExpression, got ${ast.type}`)
     }
     if (ast.arguments.length < 1 || ast.arguments.length > 2)
-      throw err(`Expected 1-2 arguments, but got ${ast.arguments.length}`)
+      throw err(
+        `Expected 1-2 arguments, but got ${ast.arguments.length}`,
+        ast.arguments.length > 2 ? start + ast.arguments[2].start : start,
+      )
 
     const arg1 = ast.arguments[0]
     const arg2 = ast.arguments[1]
@@ -308,17 +314,19 @@ export async function parseImportGlob(
         if (typeof element.value !== 'string')
           throw err(
             `Expected glob to be a string, but got "${typeof element.value}"`,
+            start + element.start,
           )
         globs.push(element.value)
       } else if (element.type === 'TemplateLiteral') {
         if (element.expressions.length !== 0) {
           throw err(
             `Expected glob to be a string, but got dynamic template literal`,
+            start + element.start,
           )
         }
         globs.push(element.quasis[0].value.raw)
       } else {
-        throw err('Could only use literals')
+        throw err('Could only use literals', start + element.start)
       }
     }
 
@@ -336,6 +344,7 @@ export async function parseImportGlob(
       if (arg2.type !== 'ObjectExpression')
         throw err(
           `Expected the second argument to be an object literal, but got "${arg2.type}"`,
+          start + arg2.start,
         )
 
       options = parseGlobOptions(
@@ -720,6 +729,6 @@ export function getCommonBase(globsResolved: string[]): null | string {
 }
 
 export function isVirtualModule(id: string): boolean {
-  // https://vite.dev/guide/api-plugin.html#virtual-modules-convention
+  // https://rolldown.rs/apis/plugin-api#virtual-modules
   return id.startsWith('virtual:') || id[0] === '\0' || !id.includes('/')
 }

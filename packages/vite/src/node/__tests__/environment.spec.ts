@@ -1,10 +1,21 @@
 import path from 'node:path'
-import { describe, expect, onTestFinished, test } from 'vitest'
 import type { RolldownOutput } from 'rolldown'
-import { createServer } from '../server'
-import type { InlineConfig } from '../config'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { createBuilder } from '../build'
+import type { InlineConfig } from '../config'
+import { createServer } from '../server'
 import { createServerModuleRunner } from '../ssr/runtime/serverModuleRunner'
+
+test('waitForRequestsIdle resolves when the server closes', async () => {
+  const server = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  const idle = server.waitForRequestsIdle()
+  await server.close()
+  await expect(idle).resolves.toBeUndefined()
+})
 
 describe('custom environment conditions', () => {
   function getConfig({

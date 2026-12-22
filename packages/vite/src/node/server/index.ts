@@ -1,36 +1,54 @@
-import path from 'node:path'
-import fs from 'node:fs'
 import { execSync } from 'node:child_process'
-import type * as net from 'node:net'
+import fs from 'node:fs'
 import { get as httpGet } from 'node:http'
-import { get as httpsGet } from 'node:https'
 import type * as http from 'node:http'
-import { performance } from 'node:perf_hooks'
 import type { Http2SecureServer } from 'node:http2'
+import { get as httpsGet } from 'node:https'
+import type * as net from 'node:net'
+import path from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { disableCache, ignoreInput } from '@voidzero-dev/vite-task-client'
+import chokidar from 'chokidar'
 import connect from 'connect'
 import corsMiddleware from 'cors'
-import colors from 'picocolors'
-import chokidar from 'chokidar'
 import launchEditorMiddleware from 'launch-editor-middleware'
-import { determineAgent } from '@vercel/detect-agent'
-import { disableCache } from '@voidzero-dev/vite-task-client'
+import colors from 'picocolors'
 import type { SourceMap } from 'rolldown'
+import { detectAgent } from 'std-env'
 import type { ModuleRunner } from 'vite/module-runner'
-import type { FSWatcher, WatchOptions } from '#dep-types/chokidar'
+import type { FSWatcher } from '#dep-types/chokidar'
 import type { Connect } from '#dep-types/connect'
-import type { CommonServerOptions } from '../http'
 import type {
   ForwardConsoleOptions,
   ResolvedForwardConsoleOptions,
 } from '../../shared/forwardConsole'
+import type { InlineConfig, ResolvedConfig } from '../config'
+import { isResolvedConfig, resolveConfig } from '../config'
+import {
+  CLIENT_DIR,
+  DEFAULT_DEV_PORT,
+  defaultAllowedOrigins,
+} from '../constants'
+import { warnFutureDeprecation } from '../deprecations'
+import { getEnvFilesForMode } from '../env'
+import type { CommonServerOptions } from '../http'
 import {
   httpServerStart,
   resolveHttpServer,
   resolveHttpsConfig,
   setClientErrorHandler,
 } from '../http'
-import type { InlineConfig, ResolvedConfig } from '../config'
-import { isResolvedConfig, resolveConfig } from '../config'
+import type { Logger } from '../logger'
+import { printServerUrls } from '../logger'
+import type { MinimalPluginContextWithoutEnvironment } from '../plugin'
+import { reloadOnTsconfigChange } from '../plugins/esbuild'
+import { initPublicFiles } from '../publicDir'
+import { bindCLIShortcuts } from '../shortcuts'
+import type { BindCLIShortcutsOptions, ShortcutsState } from '../shortcuts'
+import { ssrLoadModule } from '../ssr/ssrModuleLoader'
+import { ssrFixStacktrace, ssrRewriteStacktrace } from '../ssr/ssrStacktrace'
+import { ssrTransform } from '../ssr/ssrTransform'
+import type { RequiredExceptFor } from '../typeUtils'
 import {
   type Hostname,
   diffDnsOrderChange,
@@ -48,69 +66,57 @@ import {
   setupSIGTERMListener,
   teardownSIGTERMListener,
 } from '../utils'
-import { ssrLoadModule } from '../ssr/ssrModuleLoader'
-import { ssrFixStacktrace, ssrRewriteStacktrace } from '../ssr/ssrStacktrace'
-import { ssrTransform } from '../ssr/ssrTransform'
-import { reloadOnTsconfigChange } from '../plugins/esbuild'
-import { bindCLIShortcuts } from '../shortcuts'
-import type { BindCLIShortcutsOptions, ShortcutsState } from '../shortcuts'
-import {
-  CLIENT_DIR,
-  DEFAULT_DEV_PORT,
-  defaultAllowedOrigins,
-} from '../constants'
-import type { Logger } from '../logger'
-import { printServerUrls } from '../logger'
-import { warnFutureDeprecation } from '../deprecations'
 import {
   createNoopWatcher,
   getResolvedOutDirs,
+  makeWatcherCloseFinal,
   resolveChokidarOptions,
   resolveEmptyOutDir,
 } from '../watch'
-import { initPublicFiles } from '../publicDir'
-import { getEnvFilesForMode } from '../env'
-import type { RequiredExceptFor } from '../typeUtils'
-import type { MinimalPluginContextWithoutEnvironment } from '../plugin'
+import type { ServerWatchOptions } from '../watch'
+import type { DevEnvironment } from './environment'
+import type { HmrOptions, NormalizedHotChannel, WsOptions } from './hmr'
+import { handleHMRUpdate, updateModules } from './hmr'
+import { baseMiddleware } from './middlewares/base'
+import {
+  bundledDevHaveMiddleware,
+  bundledDevPatchMiddleware,
+  bundledDevPayloadMapMiddleware,
+} from './middlewares/bundledDevPayload'
+import { errorMiddleware } from './middlewares/error'
+import { hostValidationMiddleware } from './middlewares/hostCheck'
+import { htmlFallbackMiddleware } from './middlewares/htmlFallback'
+import {
+  createDevHtmlTransformFn,
+  indexHtmlMiddleware,
+} from './middlewares/indexHtml'
+import { memoryFilesMiddleware } from './middlewares/memoryFiles'
+import { notFoundMiddleware } from './middlewares/notFound'
+import { proxyMiddleware } from './middlewares/proxy'
+import { rejectInvalidRequestMiddleware } from './middlewares/rejectInvalidRequest'
+import {
+  servePublicMiddleware,
+  serveRawFsMiddleware,
+  serveStaticMiddleware,
+} from './middlewares/static'
+import { isTimeDebugEnabled, timeMiddleware } from './middlewares/time'
+import {
+  cachedTransformMiddleware,
+  transformMiddleware,
+} from './middlewares/transform'
+import { ModuleGraph } from './mixedModuleGraph'
+import type { ModuleNode } from './mixedModuleGraph'
+import { openBrowser as _openBrowser } from './openBrowser'
 import type { PluginContainer } from './pluginContainer'
 import {
   BasicMinimalPluginContext,
   basePluginContextMeta,
   createPluginContainer,
 } from './pluginContainer'
+import { searchForPackageRoot, searchForWorkspaceRoot } from './searchRoot'
+import type { TransformOptions, TransformResult } from './transformRequest'
 import type { WebSocketServer } from './ws'
 import { createWebSocketServer } from './ws'
-import { baseMiddleware } from './middlewares/base'
-import { proxyMiddleware } from './middlewares/proxy'
-import { htmlFallbackMiddleware } from './middlewares/htmlFallback'
-import {
-  cachedTransformMiddleware,
-  transformMiddleware,
-} from './middlewares/transform'
-import {
-  createDevHtmlTransformFn,
-  indexHtmlMiddleware,
-} from './middlewares/indexHtml'
-import {
-  servePublicMiddleware,
-  serveRawFsMiddleware,
-  serveStaticMiddleware,
-} from './middlewares/static'
-import { timeMiddleware } from './middlewares/time'
-import { ModuleGraph } from './mixedModuleGraph'
-import type { ModuleNode } from './mixedModuleGraph'
-import { notFoundMiddleware } from './middlewares/notFound'
-import { errorMiddleware } from './middlewares/error'
-import type { HmrOptions, NormalizedHotChannel, WsOptions } from './hmr'
-import { handleHMRUpdate, updateModules } from './hmr'
-import { openBrowser as _openBrowser } from './openBrowser'
-import type { TransformOptions, TransformResult } from './transformRequest'
-import { searchForPackageRoot, searchForWorkspaceRoot } from './searchRoot'
-import type { DevEnvironment } from './environment'
-import { hostValidationMiddleware } from './middlewares/hostCheck'
-import { rejectInvalidRequestMiddleware } from './middlewares/rejectInvalidRequest'
-import { memoryFilesMiddleware } from './middlewares/memoryFiles'
-import { triggerLazyBundlingMiddleware } from './middlewares/triggerLazyBundling'
 
 const usedConfigs = new WeakSet<ResolvedConfig>()
 
@@ -139,10 +145,14 @@ export interface ServerOptions extends CommonServerOptions {
     ssrFiles?: string[]
   }
   /**
-   * chokidar watch options or null to disable FS watching
-   * https://github.com/paulmillr/chokidar/tree/3.6.0#api
+   * File system watcher options, or null to disable FS watching.
+   *
+   * Accepts chokidar options
+   * (https://github.com/paulmillr/chokidar/tree/3.6.0#api), which are used by
+   * the chokidar watcher, and Rolldown watch options, which are used by the
+   * Rolldown file watcher when bundled dev mode is enabled.
    */
-  watch?: WatchOptions | null
+  watch?: ServerWatchOptions | null
   /**
    * Create Vite dev server to be used as a middleware in an existing server
    * @default false
@@ -174,7 +184,8 @@ export interface ServerOptions extends CommonServerOptions {
   preTransformRequests?: boolean
   /**
    * Whether or not to ignore-list source files in the dev server sourcemap, used to populate
-   * the [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension).
+   * the `ignoreList` source map field (formerly known as the
+   * [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension)).
    *
    * By default, it excludes all paths containing `node_modules`. You can pass `false` to
    * disable this behavior, or, for full control, a function that takes the source path and
@@ -236,11 +247,12 @@ export interface FileSystemServeOptions {
   /**
    * Strictly restrict file accessing outside of allowing paths.
    *
-   * Set to `false` to disable the warning
+   * Set to `'extended'` to also check all modules before plugin load hooks.
+   * Set to `false` to disable the restrictions.
    *
    * @default true
    */
-  strict?: boolean
+  strict?: boolean | 'extended'
 
   /**
    * Restrict accessing files outside the allowed directories.
@@ -266,12 +278,26 @@ export type ServerHook = (
   server: ViteDevServer,
 ) => (() => void) | void | Promise<(() => void) | void>
 
+export interface CloseServerHookContext {
+  /**
+   * Whether the server is being restarted (e.g. a config change or
+   * `server.restart()`) or closed (e.g. the `q` shortcut, SIGTERM, stdin
+   * ending, or `server.close()`).
+   */
+  reason: 'restart' | 'close'
+}
+
+export type CloseServerHook = (
+  this: MinimalPluginContextWithoutEnvironment,
+  context: CloseServerHookContext,
+) => void | Promise<void>
+
 export type HttpServer = http.Server | Http2SecureServer
 
 export async function resolveForwardConsoleOptions(
   value: boolean | ForwardConsoleOptions | undefined,
 ): Promise<ResolvedForwardConsoleOptions> {
-  value ??= (await determineAgent()).isAgent
+  value ??= !!detectAgent().name
 
   if (value === false) {
     return {
@@ -297,6 +323,12 @@ export async function resolveForwardConsoleOptions(
     unhandledErrors,
     logLevels,
   }
+}
+
+interface ServerRestartState {
+  promise: Promise<void> | null
+  pending: boolean
+  forceOptimize: boolean
 }
 
 export interface ViteDevServer {
@@ -440,13 +472,12 @@ export interface ViteDevServer {
    */
   _setInternalServer(server: ViteDevServer): void
   /**
+   * Internal close implementation shared by `close()` and `restart()`. The
+   * `reason` is forwarded to `closeServer` plugin hooks so they can distinguish
+   * a restart from a real close.
    * @internal
    */
-  _restartPromise: Promise<void> | null
-  /**
-   * @internal
-   */
-  _forceOptimizeOnRestart: boolean
+  _closeServer(reason: 'restart' | 'close'): Promise<void>
   /**
    * @internal
    */
@@ -489,13 +520,18 @@ export async function _createServer(
     listen: boolean
     previousEnvironments?: Record<string, DevEnvironment>
     previousShortcutsState?: ShortcutsState<ViteDevServer>
-    previousRestartPromise?: Promise<void> | null
-    previousForceOptimizeOnRestart?: boolean
+    restartState?: ServerRestartState
   },
 ): Promise<ViteDevServer> {
   // The dev server is a long-running, interactive process whose outputs
   // (network responses, HMR updates) cannot be replayed from a cache.
   disableCache()
+
+  const restartState = options.restartState ?? {
+    promise: null,
+    pending: false,
+    forceOptimize: false,
+  }
 
   const config = isResolvedConfig(inlineConfig)
     ? inlineConfig
@@ -556,41 +592,28 @@ export async function _createServer(
   // eslint-disable-next-line eqeqeq
   const watchEnabled = serverConfig.watch !== null
   const watcher = watchEnabled
-    ? (chokidar.watch(
-        // config file dependencies and env file might be outside of root
-        [
-          ...(config.experimental.bundledDev ? [] : [root]),
-          ...config.configFileDependencies,
-          ...getEnvFilesForMode(config.mode, config.envDir),
-          // Watch the public directory explicitly because it might be outside
-          // of the root directory.
-          ...(publicDir && publicFiles ? [publicDir] : []),
-        ],
+    ? makeWatcherCloseFinal(
+        chokidar.watch(
+          // config file dependencies and env file might be outside of root
+          [
+            ...(config.experimental.bundledDev ? [] : [root]),
+            ...config.configFileDependencies,
+            ...getEnvFilesForMode(config.mode, config.envDir),
+            // Watch the public directory explicitly because it might be outside
+            // of the root directory.
+            ...(publicDir && publicFiles ? [publicDir] : []),
+          ],
 
-        resolvedWatchOptions,
-      ) as FSWatcher)
+          resolvedWatchOptions,
+        ) as FSWatcher,
+      )
     : createNoopWatcher(resolvedWatchOptions)
 
+  watcher.on('error', (error: Error) => {
+    config.logger.error(colors.red(`file watcher error: ${error.message}`))
+  })
+
   const environments: Record<string, DevEnvironment> = {}
-
-  await Promise.all(
-    Object.entries(config.environments).map(
-      async ([name, environmentOptions]) => {
-        const environment = await environmentOptions.dev.createEnvironment(
-          name,
-          config,
-          {
-            ws,
-          },
-        )
-        environments[name] = environment
-
-        const previousInstance =
-          options.previousEnvironments?.[environment.name]
-        await environment.init({ watcher, previousInstance })
-      },
-    ),
-  )
 
   // Backward compatibility
 
@@ -606,7 +629,7 @@ export async function _createServer(
 
   // Promise used by `server.close()` to ensure `closeServer()` is only called once
   let closeServerPromise: Promise<void> | undefined
-  const closeServer = async () => {
+  const closeServer = async (reason: 'restart' | 'close') => {
     if (!middlewareMode) {
       teardownSIGTERMListener(closeServerAndExit)
     }
@@ -624,6 +647,17 @@ export async function _createServer(
     ])
     server.resolvedUrls = null
     server._ssrCompatModuleRunner = undefined
+
+    // Run `closeServer` plugin hooks after the server has been torn down.
+    const closeServerContext = new BasicMinimalPluginContext(
+      { ...basePluginContextMeta, watchMode: true },
+      config.logger,
+    )
+    await Promise.all(
+      config
+        .getSortedPluginHooks('closeServer')
+        .map((hook) => hook.call(closeServerContext, { reason })),
+    )
   }
 
   let hot = ws
@@ -782,10 +816,7 @@ export async function _createServer(
       }
     },
     async close() {
-      if (!closeServerPromise) {
-        closeServerPromise = closeServer()
-      }
-      return closeServerPromise
+      return server._closeServer('close')
     },
     printUrls() {
       if (server.resolvedUrls) {
@@ -806,14 +837,24 @@ export async function _createServer(
       bindCLIShortcuts(server, options)
     },
     async restart(forceOptimize?: boolean) {
-      if (!server._restartPromise) {
-        server._forceOptimizeOnRestart = !!forceOptimize
-        server._restartPromise = restartServer(server).finally(() => {
-          server._restartPromise = null
-          server._forceOptimizeOnRestart = false
-        })
+      restartState.forceOptimize ||= !!forceOptimize
+      if (restartState.promise) {
+        restartState.pending = true
+        return restartState.promise
       }
-      return server._restartPromise
+      restartState.promise = (async () => {
+        try {
+          do {
+            restartState.pending = false
+            await restartServer(server, restartState)
+          } while (restartState.pending)
+        } finally {
+          restartState.promise = null
+          restartState.pending = false
+          restartState.forceOptimize = false
+        }
+      })()
+      return restartState.promise
     },
 
     waitForRequestsIdle(ignoredId?: string): Promise<void> {
@@ -825,8 +866,12 @@ export async function _createServer(
       // server instance after a restart
       server = _server
     },
-    _restartPromise: options.previousRestartPromise ?? null,
-    _forceOptimizeOnRestart: options.previousForceOptimizeOnRestart ?? false,
+    _closeServer(reason: 'restart' | 'close') {
+      if (!closeServerPromise) {
+        closeServerPromise = closeServer(reason)
+      }
+      return closeServerPromise
+    },
     _shortcutsState: options.previousShortcutsState,
   }
 
@@ -850,9 +895,118 @@ export async function _createServer(
     }
   }
 
-  if (!middlewareMode) {
-    setupSIGTERMListener(closeServerAndExit)
+  if (!middlewareMode && httpServer) {
+    httpServer.once('listening', () => {
+      // update actual port since this may be different from initial value
+      serverConfig.port = (httpServer.address() as net.AddressInfo).port
+    })
   }
+
+  // httpServer.listen can be called multiple times
+  // when port when using next port number
+  // this code is to avoid calling buildStart multiple times
+  let initingServer: Promise<void> | undefined
+  let serverInited = false
+  const initServer = async (onListen: boolean) => {
+    if (serverInited) return
+    if (initingServer) return initingServer
+
+    initingServer = (async function () {
+      if (!config.experimental.bundledDev) {
+        // For backward compatibility, we call buildStart for the client
+        // environment when initing the server. For other environments
+        // buildStart will be called when the first request is transformed
+        await environments.client.pluginContainer.buildStart()
+      }
+
+      // ensure ws server started
+      if (onListen || options.listen) {
+        await Promise.all(
+          Object.values(environments).map((e) => e.listen(server)),
+        )
+      }
+
+      initingServer = undefined
+      serverInited = true
+    })()
+    return initingServer
+  }
+
+  try {
+    await initEnvironments(server, options.previousEnvironments)
+
+    // Release previous environments after initialization to prevent memory leaks
+    // from retaining old server graphs across restarts.
+    options.previousEnvironments = undefined
+
+    if (!middlewareMode) {
+      setupSIGTERMListener(closeServerAndExit)
+    }
+
+    // these handlers read the server through reflexServer since a restart swaps in a different server object after they're set up
+    setupWatcherListeners(reflexServer, publicFiles)
+
+    await applyMiddlewares(server, reflexServer, publicFiles)
+
+    if (!middlewareMode && httpServer) {
+      // overwrite listen to init optimizer before server start
+      const listen = httpServer.listen.bind(httpServer)
+      httpServer.listen = (async (port: number, ...args: any[]) => {
+        try {
+          await initServer(true)
+        } catch (e) {
+          httpServer.emit('error', e)
+          return
+        }
+        return listen(port, ...args)
+      }) as any
+    } else {
+      await initServer(false)
+    }
+  } catch (e) {
+    // close everything we started, because the caller never gets a server to call
+    // close() on when createServer rejects.
+    // this goes through server.close() because plugins wrap it. @cloudflare/vite-plugin
+    // stops workerd from its wrapper so _closeServer() would skip that
+    try {
+      await server.close()
+    } catch {}
+    throw e
+  }
+
+  return server
+}
+
+async function initEnvironments(
+  server: ViteDevServer,
+  previousEnvironments: Record<string, DevEnvironment> | undefined,
+): Promise<void> {
+  const { config, ws, watcher, environments } = server
+  await Promise.all(
+    Object.entries(config.environments).map(
+      async ([name, environmentOptions]) => {
+        const environment = await environmentOptions.dev.createEnvironment(
+          name,
+          config,
+          {
+            ws,
+          },
+        )
+        environments[name] = environment
+
+        const previousInstance = previousEnvironments?.[environment.name]
+        await environment.init({ watcher, previousInstance })
+      },
+    ),
+  )
+}
+
+function setupWatcherListeners(
+  server: ViteDevServer,
+  publicFiles: Set<string> | undefined,
+): void {
+  const { watcher } = server
+  const { publicDir, server: serverConfig } = server.config
 
   const onHMRUpdate = async (
     type: 'create' | 'delete' | 'update',
@@ -927,18 +1081,21 @@ export async function _createServer(
   watcher.on('unlink', (file) => {
     onFileAddUnlink(file, true).catch((e) => server.config.logger.error(e))
   })
+}
 
-  if (!middlewareMode && httpServer) {
-    httpServer.once('listening', () => {
-      // update actual port since this may be different from initial value
-      serverConfig.port = (httpServer.address() as net.AddressInfo).port
-    })
-  }
+async function applyMiddlewares(
+  server: ViteDevServer,
+  reflexServer: ViteDevServer,
+  publicFiles: Set<string> | undefined,
+): Promise<void> {
+  const { config, middlewares, httpServer } = server
+  const { root, publicDir, server: serverConfig } = config
+  const { middlewareMode } = serverConfig
 
   // Pre applied internal middlewares ------------------------------------------
 
   // request timer
-  if (process.env.DEBUG) {
+  if (isTimeDebugEnabled) {
     middlewares.use(timeMiddleware(root))
   }
 
@@ -1008,7 +1165,9 @@ export async function _createServer(
   }
 
   if (config.experimental.bundledDev) {
-    middlewares.use(triggerLazyBundlingMiddleware(server))
+    middlewares.use(bundledDevHaveMiddleware(server))
+    middlewares.use(bundledDevPatchMiddleware(server))
+    middlewares.use(bundledDevPayloadMapMiddleware(server))
     middlewares.use(memoryFilesMiddleware(server))
   } else {
     // main transform middleware
@@ -1033,7 +1192,7 @@ export async function _createServer(
   // apply configureServer post hooks ------------------------------------------
 
   // This is applied before the html middleware so that user middleware can
-  // serve custom content instead of index.html.
+  // serve custom content in place of index.html.
   postHooks.forEach((fn) => fn && fn())
 
   if (config.appType === 'spa' || config.appType === 'mpa') {
@@ -1046,54 +1205,6 @@ export async function _createServer(
 
   // error handler
   middlewares.use(errorMiddleware(server, !!middlewareMode))
-
-  // httpServer.listen can be called multiple times
-  // when port when using next port number
-  // this code is to avoid calling buildStart multiple times
-  let initingServer: Promise<void> | undefined
-  let serverInited = false
-  const initServer = async (onListen: boolean) => {
-    if (serverInited) return
-    if (initingServer) return initingServer
-
-    initingServer = (async function () {
-      if (!config.experimental.bundledDev) {
-        // For backward compatibility, we call buildStart for the client
-        // environment when initing the server. For other environments
-        // buildStart will be called when the first request is transformed
-        await environments.client.pluginContainer.buildStart()
-      }
-
-      // ensure ws server started
-      if (onListen || options.listen) {
-        await Promise.all(
-          Object.values(environments).map((e) => e.listen(server)),
-        )
-      }
-
-      initingServer = undefined
-      serverInited = true
-    })()
-    return initingServer
-  }
-
-  if (!middlewareMode && httpServer) {
-    // overwrite listen to init optimizer before server start
-    const listen = httpServer.listen.bind(httpServer)
-    httpServer.listen = (async (port: number, ...args: any[]) => {
-      try {
-        await initServer(true)
-      } catch (e) {
-        httpServer.emit('error', e)
-        return
-      }
-      return listen(port, ...args)
-    }) as any
-  } else {
-    await initServer(false)
-  }
-
-  return server
 }
 
 async function startServer(
@@ -1250,12 +1361,15 @@ export async function resolveServerOptions(
     // search for package root to find a path that exists
     try {
       const enableGlobalCache =
-        execSync('yarn config get enableGlobalCache', { cwd })
+        execSync('yarn config get enableGlobalCache', {
+          cwd,
+          windowsHide: true,
+        })
           .toString()
           .trim() === 'true'
       const yarnCacheDir = execSync(
         `yarn config get ${enableGlobalCache ? 'globalFolder' : 'cacheFolder'}`,
-        { cwd },
+        { cwd, windowsHide: true },
       )
         .toString()
         .trim()
@@ -1278,6 +1392,10 @@ export async function resolveServerOptions(
     'node_modules',
     '.modules.yaml',
   )
+  // pnpm rewrites .modules.yaml on every install (e.g. its `prunedAt`
+  // timestamp). Tell Vite Task to ignore it, so an install alone doesn't
+  // invalidate cached builds.
+  ignoreInput(pnpmModulesYaml)
   try {
     const content = fs.readFileSync(pnpmModulesYaml, 'utf-8')
     const parsed = JSON.parse(content)
@@ -1343,11 +1461,14 @@ export async function resolveServerOptions(
   return server
 }
 
-async function restartServer(server: ViteDevServer) {
+async function restartServer(
+  server: ViteDevServer,
+  restartState: ServerRestartState,
+) {
   global.__vite_start_time = performance.now()
 
   let inlineConfig = server.config.inlineConfig
-  if (server._forceOptimizeOnRestart) {
+  if (restartState.forceOptimize) {
     inlineConfig = mergeConfig(inlineConfig, {
       forceOptimizeDeps: true,
     })
@@ -1366,8 +1487,7 @@ async function restartServer(server: ViteDevServer) {
         listen: false,
         previousEnvironments: server.environments,
         previousShortcutsState: server._shortcutsState,
-        previousRestartPromise: server._restartPromise,
-        previousForceOptimizeOnRestart: server._forceOptimizeOnRestart,
+        restartState,
       })
     } catch (err: any) {
       server.config.logger.error(err.message, {
@@ -1380,7 +1500,9 @@ async function restartServer(server: ViteDevServer) {
     // Detach readline so close handler skips it. Reused to avoid stdin issues
     server._shortcutsState = undefined
 
-    await server.close()
+    // Close with reason 'restart' so `closeServer` hooks can distinguish a
+    // restart from a real close.
+    await server._closeServer('restart')
 
     // Assign new server props to existing server instance
     const middlewares = server.middlewares

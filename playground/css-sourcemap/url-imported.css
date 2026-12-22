@@ -1,0 +1,5 @@
+@import '@/be-imported.css';
+
+.url-imported {
+  color: red;
+}

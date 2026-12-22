@@ -1,5 +1,14 @@
 import path from 'node:path'
 import { URL } from 'node:url'
+import escapeHtml from 'escape-html'
+import MagicString from 'magic-string'
+import type {
+  DefaultTreeAdapterMap,
+  ErrorCodes,
+  ParserError,
+  Token,
+} from 'parse5'
+import colors from 'picocolors'
 import type {
   OutputAsset,
   OutputBundle,
@@ -7,17 +16,17 @@ import type {
   RollupError,
   SourceMapInput,
 } from 'rolldown'
-import MagicString from 'magic-string'
-import colors from 'picocolors'
-import type {
-  DefaultTreeAdapterMap,
-  ErrorCodes,
-  ParserError,
-  Token,
-} from 'parse5'
 import { stripLiteral } from 'strip-literal'
-import escapeHtml from 'escape-html'
+import { cleanUrl } from '../../shared/utils'
+import { getNodeAssetAttributes } from '../assetSource'
+import { toOutputFilePathInHtml } from '../build'
+import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
+import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
+import { resolveEnvPrefix } from '../env'
+import { perEnvironmentState } from '../environment'
+import type { Logger } from '../logger'
 import type { MinimalPluginContextWithoutEnvironment, Plugin } from '../plugin'
+import { checkPublicFile } from '../publicDir'
 import type { ViteDevServer } from '../server'
 import {
   decodeURIIfPossible,
@@ -33,23 +42,16 @@ import {
   removeLeadingSlash,
   unique,
 } from '../utils'
-import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
-import { checkPublicFile } from '../publicDir'
-import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
-import { toOutputFilePathInHtml } from '../build'
-import { resolveEnvPrefix } from '../env'
-import { cleanUrl } from '../../shared/utils'
-import { perEnvironmentState } from '../environment'
-import { getNodeAssetAttributes } from '../assetSource'
-import type { Logger } from '../logger'
 import {
   assetUrlRE,
+  getAssetUrlPostfix,
   getPublicAssetFilename,
   publicAssetUrlRE,
   urlToBuiltUrl,
 } from './asset'
 import { cssBundleNameCache } from './css'
 import { modulePreloadPolyfillId } from './modulePreloadPolyfill'
+import { getPluginHookHandler } from './index'
 
 interface ScriptAssetsUrl {
   start: number
@@ -168,7 +170,23 @@ const noInlineLinkRels = new Set([
   'apple-touch-icon',
   'apple-touch-startup-image',
   'manifest',
+  'modulepreload',
+  'preload',
+  'prefetch',
 ])
+
+// If the node is a link, check if it can be inlined. If not, return `false` to
+// force no inline. `undefined` leaves it to the default heuristics.
+function getLinkShouldInline(
+  node: DefaultTreeAdapterMap['element'],
+  attributes: Record<string, string>,
+): false | undefined {
+  const isNoInlineLink =
+    node.nodeName === 'link' &&
+    attributes.rel &&
+    parseRelAttr(attributes.rel).some((v) => noInlineLinkRels.has(v))
+  return isNoInlineLink ? false : undefined
+}
 
 export const isAsyncScriptMap: WeakMap<
   ResolvedConfig,
@@ -375,6 +393,7 @@ export function getCssFilesForChunk(
   // Collect all CSS from imports (unfiltered for caching, filtered for return)
   const allFiles: string[] = []
   const filteredFiles: string[] = []
+  let complete = true
   chunk.imports.forEach((file) => {
     const importee = bundle[file]
     if (importee?.type === 'chunk') {
@@ -390,7 +409,11 @@ export function getCssFilesForChunk(
       if (analyzedImportedCssFiles.has(importee)) {
         allFiles.push(...analyzedImportedCssFiles.get(importee)!)
       } else {
-        allFiles.push(...importeeCss)
+        // The importee is still being analyzed (an import cycle), so its CSS
+        // is not known yet. The returned list is still right for this entry,
+        // which adds the importee's CSS further up the walk, but it must not
+        // be cached for other entries.
+        complete = false
       }
     }
   })
@@ -403,7 +426,9 @@ export function getCssFilesForChunk(
     }
   })
 
-  analyzedImportedCssFiles.set(chunk, unique(allFiles))
+  if (complete) {
+    analyzedImportedCssFiles.set(chunk, unique(allFiles))
+  }
 
   return filteredFiles
 }
@@ -462,9 +487,13 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           if (startOffset === 0) return 0
 
           // Gets the offset for the start of the line including the
-          // newline trailing the previous node
-          const lineStartOffset =
-            startOffset - node.sourceCodeLocation!.startCol
+          // newline trailing the previous node.
+          // Columns are one-based and offsets are zero-based, so their difference
+          // is -1 on the first line. Clamp to 0 because there is no preceding newline.
+          const lineStartOffset = Math.max(
+            0,
+            startOffset - node.sourceCodeLocation!.startCol,
+          )
 
           // <previous-line-node></previous-line-node>
           // <target-node></target-node>
@@ -479,7 +508,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           // previous newline, we cannot strip it out without risking content deletion.
           let isLineEmpty = false
           try {
-            const line = s.slice(Math.max(0, lineStartOffset), startOffset)
+            const line = s.slice(lineStartOffset, startOffset)
             isLineEmpty = !line.trim()
           } catch {
             // magic-string may throw if there's some content removed in the sliced string,
@@ -575,7 +604,15 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                         return this.load({
                           ...resolved,
                           moduleSideEffects: true,
-                        }).then(() => {})
+                        }).then(() => {
+                          // `this.load` ignores `moduleSideEffects` when another
+                          // importer already started loading the module, so set it
+                          // on the module info as well
+                          const loadedInfo = this.getModuleInfo(resolved.id)
+                          if (loadedInfo) {
+                            loadedInfo.moduleSideEffects = true
+                          }
+                        })
                       }
                     }),
                   )
@@ -592,7 +629,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                   addToHTMLProxyCache(config, filePath, inlineModuleIndex, {
                     code: contents,
                   })
-                  js += `\nimport "${id}?html-proxy&index=${inlineModuleIndex}.js"`
+                  js += `\nimport ${JSON.stringify(`${id}?html-proxy&index=${inlineModuleIndex}.js`)}`
                   shouldRemove = true
                 }
 
@@ -636,7 +673,10 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                         decodedUrl !== undefined &&
                         !isExcludedUrl(decodedUrl)
                       ) {
-                        const result = await processAssetUrl(url)
+                        const result = await processAssetUrl(
+                          decodedUrl,
+                          getLinkShouldInline(node, attr.attributes),
+                        )
                         return result !== decodedUrl
                           ? encodeURIPath(result)
                           : url
@@ -675,20 +715,11 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                   })
                   js += importExpression
                 } else {
-                  // If the node is a link, check if it can be inlined. If not, set `shouldInline`
-                  // to `false` to force no inline. If `undefined`, it leaves to the default heuristics.
-                  const isNoInlineLink =
-                    node.nodeName === 'link' &&
-                    attr.attributes.rel &&
-                    parseRelAttr(attr.attributes.rel).some((v) =>
-                      noInlineLinkRels.has(v),
-                    )
-                  const shouldInline = isNoInlineLink ? false : undefined
                   assetUrlsPromises.push(
                     (async () => {
                       const processedUrl = await processAssetUrl(
                         url,
-                        shouldInline,
+                        getLinkShouldInline(node, attr.attributes),
                       )
                       if (processedUrl !== url) {
                         overwriteAttrValue(
@@ -713,7 +744,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
             const filePath = id.replace(normalizePath(config.root), '')
             addToHTMLProxyCache(config, filePath, inlineModuleIndex, { code })
             // will transform with css plugin and cache result with css-post plugin
-            js += `\nimport "${id}?html-proxy&inline-css&style-attr&index=${inlineModuleIndex}.css"`
+            js += `\nimport ${JSON.stringify(`${id}?html-proxy&inline-css&style-attr&index=${inlineModuleIndex}.css`)}`
             const hash = getHash(cleanUrl(id))
             // will transform in `applyHtmlTransforms`
             overwriteAttrValue(
@@ -732,7 +763,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
             addToHTMLProxyCache(config, filePath, inlineModuleIndex, {
               code: styleNode.value,
             })
-            js += `\nimport "${id}?html-proxy&inline-css&index=${inlineModuleIndex}.css"`
+            js += `\nimport ${JSON.stringify(`${id}?html-proxy&inline-css&index=${inlineModuleIndex}.css`)}`
             const hash = getHash(cleanUrl(id))
             // will transform in `applyHtmlTransforms`
             s.update(
@@ -903,6 +934,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           (file) => toStyleSheetLinkTag(file, toOutputPath),
         )
 
+      const entryChunkMap = new Map<string, OutputChunk>()
+      for (const output of Object.values(bundle)) {
+        if (
+          output.type === 'chunk' &&
+          output.isEntry &&
+          output.facadeModuleId
+        ) {
+          const key = normalizePath(output.facadeModuleId)
+          if (!entryChunkMap.has(key)) {
+            entryChunkMap.set(key, output)
+          }
+        }
+      }
+
+      const sharedCssBundleName = !config.build.cssCodeSplit
+        ? cssBundleNameCache.get(config)
+        : undefined
+      const sharedCssChunk =
+        sharedCssBundleName &&
+        (Object.values(bundle).find(
+          (chunk) =>
+            chunk.type === 'asset' && chunk.names.includes(sharedCssBundleName),
+        ) as OutputAsset | undefined)
+
       for (const [normalizedId, html] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
           path.relative(config.root, normalizedId),
@@ -937,13 +992,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         let result = html
 
         // find corresponding entry chunk
-        const chunk = Object.values(bundle).find(
-          (chunk) =>
-            chunk.type === 'chunk' &&
-            chunk.isEntry &&
-            chunk.facadeModuleId &&
-            normalizePath(chunk.facadeModuleId) === normalizedId,
-        ) as OutputChunk | undefined
+        const chunk = entryChunkMap.get(normalizedId)
 
         let canInlineEntry = false
 
@@ -995,8 +1044,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         // prepend dev client runtime for bundled client build before other chunk scripts
         if (
           config.command === 'serve' &&
-          this.environment.config.consumer === 'client' &&
-          this.environment.config.isBundled
+          this.environment.config.consumer === 'client'
         ) {
           result = injectToHead(
             result,
@@ -1017,26 +1065,17 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         // inject css link when cssCodeSplit is false
-        if (!this.environment.config.build.cssCodeSplit) {
-          const cssBundleName = cssBundleNameCache.get(config)
-          const cssChunk =
-            cssBundleName &&
-            (Object.values(bundle).find(
-              (chunk) =>
-                chunk.type === 'asset' && chunk.names.includes(cssBundleName),
-            ) as OutputAsset | undefined)
-          if (cssChunk) {
-            result = injectToHead(result, [
-              {
-                tag: 'link',
-                attrs: {
-                  rel: 'stylesheet',
-                  crossorigin: true,
-                  href: toOutputAssetFilePath(cssChunk.fileName),
-                },
+        if (sharedCssChunk) {
+          result = injectToHead(result, [
+            {
+              tag: 'link',
+              attrs: {
+                rel: 'stylesheet',
+                crossorigin: true,
+                href: toOutputAssetFilePath(sharedCssChunk.fileName),
               },
-            ])
-          }
+            },
+          ])
         }
 
         // no use assets plugin because it will emit file
@@ -1064,12 +1103,15 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           },
         )
         // resolve asset url references
-        result = result.replace(assetUrlRE, (_, fileHash, postfix = '') => {
+        result = result.replace(assetUrlRE, (_, fileHash, urlId) => {
           const file = this.getFileName(fileHash)
           if (chunk) {
             chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
           }
-          return encodeURIPath(toOutputAssetFilePath(file)) + postfix
+          return (
+            encodeURIPath(toOutputAssetFilePath(file)) +
+            getAssetUrlPostfix(this.environment, urlId)
+          )
         })
 
         result = result.replace(publicAssetUrlRE, (_, fileHash) => {
@@ -1266,10 +1308,10 @@ export function postImportMapHook(
       const importMapHtml = serializeTag({
         tag: 'script',
         attrs: { type: 'importmap', ...(nonce ? { nonce } : {}) },
-        children:
-          typeof importMap.source === 'string'
-            ? importMap.source
-            : decoder.decode(importMap.source),
+        children: (typeof importMap.source === 'string'
+          ? importMap.source
+          : decoder.decode(importMap.source)
+        ).replaceAll('<', '\\u003c'),
       })
       if (importMapAppendRE.test(html)) {
         // NOTE: insert before the existing import map so that our import map takes precedence
@@ -1415,17 +1457,14 @@ export function resolveHtmlTransforms(
     const hook = plugin.transformIndexHtml
     if (!hook) continue
 
-    if (typeof hook === 'function') {
-      normalHooks.push(hook)
+    const handler = getPluginHookHandler(plugin, 'transformIndexHtml')
+    const order = typeof hook === 'function' ? undefined : hook.order
+    if (order === 'pre') {
+      preHooks.push(handler)
+    } else if (order === 'post') {
+      postHooks.push(handler)
     } else {
-      const handler = hook.handler
-      if (hook.order === 'pre') {
-        preHooks.push(handler)
-      } else if (hook.order === 'post') {
-        postHooks.push(handler)
-      } else {
-        normalHooks.push(handler)
-      }
+      normalHooks.push(handler)
     }
   }
 
@@ -1559,11 +1598,11 @@ const bodyPrependInjectRE = /([ \t]*)<body[^>]*>/i
 
 const doctypePrependInjectRE = /<!doctype html>/i
 
-function injectToHead(
+export function injectToHead(
   html: string,
   tags: HtmlTagDescriptor[],
   prepend = false,
-) {
+): string {
   if (tags.length === 0) return html
 
   if (prepend) {
@@ -1700,13 +1739,11 @@ export function getImportMapFilename(
   return 'importmap.json'
 }
 
-function getImportMapBaseUrl(options: ResolvedEnvironmentOptions): string {
-  const chunkImportMap =
-    options.build.rolldownOptions.experimental?.chunkImportMap
-  if (typeof chunkImportMap === 'object' && chunkImportMap.baseUrl) {
-    return chunkImportMap.baseUrl
-  }
-  return '/'
+function getImportMapBaseUrl(
+  options: ResolvedEnvironmentOptions & ResolvedConfig,
+): string {
+  // Vite overrides Rolldown's chunkImportMap.baseUrl with the resolved base.
+  return options.base
 }
 
 /**
@@ -1724,6 +1761,8 @@ export function getImportMap(
       mapping: Record<string, string>
     }
   | undefined {
+  if (!options.build.chunkImportMap) return undefined
+
   const asset = bundle[getImportMapFilename(options)] as OutputAsset | undefined
   if (!asset) return undefined
 

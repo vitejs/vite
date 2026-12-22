@@ -1,3 +1,4 @@
 #app {
   color: red;
+  user-select: none;
 }

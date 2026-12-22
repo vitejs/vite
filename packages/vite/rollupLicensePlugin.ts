@@ -1,18 +1,25 @@
 import fs from 'node:fs'
-import license from 'rollup-plugin-license'
-import type { Dependency } from 'rollup-plugin-license'
+import { fileURLToPath } from 'node:url'
 import colors from 'picocolors'
 import type { Plugin, PluginContext } from 'rollup'
+import license from 'rollup-plugin-license'
+import type { Dependency } from 'rollup-plugin-license'
+
+interface LicenseOptions {
+  additionalSection?: string
+  /** Resolved module URLs for separately shipped dependencies. */
+  additionalDeps?: readonly string[]
+}
 
 export default function licensePlugin(
   licenseFilePath: string,
   licenseTitle: string,
   packageName: string,
-  additionalSection?: string,
+  { additionalSection, additionalDeps = [] }: LicenseOptions = {},
 ): Plugin {
   const originalPlugin = license({
     thirdParty(dependencies) {
-      // https://github.com/rollup/rollup/blob/master/build-plugins/generate-license-file.js
+      // https://github.com/rollup/rollup/blob/1378cae13b33838de9c8ba9ef9152354f6eed27b/build-plugins/generate-license-file.js
       // MIT Licensed https://github.com/rollup/rollup/blob/master/LICENSE-CORE.md
       const coreLicense = fs.readFileSync(
         new URL('../../LICENSE', import.meta.url),
@@ -116,6 +123,16 @@ export default function licensePlugin(
       }
     },
   })
+  if (additionalDeps.length) {
+    const scanChunk = originalPlugin.renderChunk as Function
+    const modules = Object.fromEntries(
+      additionalDeps.map((url) => [fileURLToPath(url), { renderedLength: 1 }]),
+    )
+    originalPlugin.buildStart = function () {
+      if (this.meta.watchMode) return
+      scanChunk.call(this, '', { modules }, { sourcemap: false })
+    }
+  }
   // skip for watch mode
   for (const hook of ['renderChunk', 'generateBundle'] as const) {
     const originalHook = originalPlugin[hook]!
@@ -170,7 +187,7 @@ function getDependencyInformation(dep: Dependency): DependencyInfo {
     }
   }
   if (names.size > 0) {
-    info.names = Array.from(names).join(', ')
+    info.names = [...names].join(', ')
   }
 
   if (repository) {

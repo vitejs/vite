@@ -1,17 +1,21 @@
-import path from 'node:path'
 import fs from 'node:fs'
-import { inspect } from 'node:util'
+import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { inspect } from 'node:util'
 import { cac } from 'cac'
 import colors from 'picocolors'
-import { VERSION } from './constants'
+import type { RollupError } from 'rolldown'
 import { createBuilder } from './build'
 import type { BuildEnvironmentOptions } from './build'
-import type { ServerOptions } from './server'
-import type { CLIShortcut } from './shortcuts'
-import type { LogLevel } from './logger'
-import { createLogger } from './logger'
+import { commandLockPlugin, createCommandLock } from './commandLock'
 import type { InlineConfig } from './config'
+import { VERSION } from './constants'
+import type { LogLevel, Logger } from './logger'
+import { createLogger } from './logger'
+import type { ServerOptions } from './server'
+import { buildErrorMessage } from './server/middlewares/error'
+import type { CLIShortcut } from './shortcuts'
+import { pad } from './utils'
 
 function checkNodeVersion(nodeVersion: string): boolean {
   const currentVersion = nodeVersion.split('.')
@@ -45,12 +49,14 @@ interface GlobalCLIOptions {
   logLevel?: LogLevel
   clearScreen?: boolean
   configLoader?: 'bundle' | 'runner' | 'native'
+  profile?: boolean | string
   d?: boolean | string
   debug?: boolean | string
   f?: string
   filter?: string
   m?: string
   mode?: string
+  bypassLock?: boolean
   force?: boolean
   w?: boolean
 }
@@ -74,9 +80,10 @@ export const stopProfiler = (
     profileSession!.post('Profiler.stop', (err, { profile }) => {
       // Write profile to disk, upload, etc.
       if (!err) {
-        const outPath = path.resolve(
-          `./vite-profile-${profileCount++}.cpuprofile`,
-        )
+        const name = global.__vite_profile_name ?? 'vite-profile'
+        const count = profileCount++
+        const fileName = count === 0 ? name : `${name}-${count}`
+        const outPath = path.resolve(`./${fileName}.cpuprofile`)
         fs.writeFileSync(outPath, JSON.stringify(profile))
         log(
           colors.yellow(
@@ -95,7 +102,7 @@ export const stopProfiler = (
 const filterDuplicateOptions = <T extends object>(options: T) => {
   for (const [key, value] of Object.entries(options)) {
     if (Array.isArray(value)) {
-      options[key as keyof T] = value[value.length - 1]
+      options[key as keyof T] = value.at(-1)
     }
   }
 }
@@ -114,12 +121,14 @@ function cleanGlobalCLIOptions<Options extends GlobalCLIOptions>(
   delete ret.logLevel
   delete ret.clearScreen
   delete ret.configLoader
+  delete ret.profile
   delete ret.d
   delete ret.debug
   delete ret.f
   delete ret.filter
   delete ret.m
   delete ret.mode
+  delete ret.bypassLock
   delete ret.force
   delete ret.w
 
@@ -172,6 +181,13 @@ const convertBase = (v: any) => {
   return v
 }
 
+function logStartupError(logger: Logger, header: string, e: RollupError) {
+  logger.error(
+    colors.red(`${buildErrorMessage(e, [header], false)}\n${pad(inspect(e))}`),
+    { error: e },
+  )
+}
+
 cli
   .option('-c, --config <file>', `[string] use specified config file`)
   .option('--base <path>', `[string] public base path (default: /)`, {
@@ -181,11 +197,16 @@ cli
   .option('--clearScreen', `[boolean] allow/disable clear screen when logging`)
   .option(
     '--configLoader <loader>',
-    `[string] use 'bundle' to bundle the config with Rolldown, or 'runner' (experimental) to process it on the fly, or 'native' (experimental) to load using the native runtime (default: bundle)`,
+    `[string] use 'bundle' to bundle the config with Rolldown, or 'native' to load using the native runtime (default: bundle)`,
+  )
+  .option(
+    '--profile [name]',
+    `[boolean | string] start built-in Node.js inspector`,
   )
   .option('-d, --debug [feat]', `[string | boolean] show debug logs`)
   .option('-f, --filter <filter>', `[string] filter debug logs`)
   .option('-m, --mode <mode>', `[string] set env mode`)
+  .option('--bypass-lock', `[boolean] disable process locks`)
 
 // dev
 cli
@@ -223,6 +244,7 @@ cli
           configLoader: options.configLoader,
           logLevel: options.logLevel,
           clearScreen: options.clearScreen,
+          plugins: options.bypassLock ? [] : [commandLockPlugin()],
           server: cleanGlobalCLIOptions(options),
           forceOptimizeDeps: options.force,
           experimental: {
@@ -292,12 +314,7 @@ cli
         server.bindCLIShortcuts({ print: true, customShortcuts })
       } catch (e) {
         const logger = createLogger(options.logLevel)
-        logger.error(
-          colors.red(`error when starting dev server:\n${inspect(e)}`),
-          {
-            error: e,
-          },
-        )
+        logStartupError(logger, 'error when starting dev server:', e)
         await stopProfiler(logger.info)
         process.exit(1)
       }
@@ -365,12 +382,16 @@ cli
           ...(options.app ? { builder: {} } : {}),
         }
         const builder = await createBuilder(inlineConfig, null)
+        if (!options.bypassLock) {
+          await createCommandLock(builder.config, 'build', null)
+        }
         await builder.buildApp()
         await builder.runDevTools()
       } catch (e) {
-        createLogger(options.logLevel).error(
-          colors.red(`error during build:\n${inspect(e)}`),
-          { error: e },
+        logStartupError(
+          createLogger(options.logLevel),
+          'error during build:',
+          e,
         )
         process.exit(1)
       } finally {
@@ -410,9 +431,10 @@ cli
         )
         await optimizeDeps(config, options.force, true)
       } catch (e) {
-        createLogger(options.logLevel).error(
-          colors.red(`error when optimizing deps:\n${inspect(e)}`),
-          { error: e },
+        logStartupError(
+          createLogger(options.logLevel),
+          'error when optimizing deps:',
+          e,
         )
         process.exit(1)
       }
@@ -448,6 +470,7 @@ cli
           configLoader: options.configLoader,
           logLevel: options.logLevel,
           mode: options.mode,
+          plugins: options.bypassLock ? [] : [commandLockPlugin()],
           build: {
             outDir: options.outDir,
           },
@@ -461,9 +484,10 @@ cli
         server.printUrls()
         server.bindCLIShortcuts({ print: true })
       } catch (e) {
-        createLogger(options.logLevel).error(
-          colors.red(`error when starting preview server:\n${inspect(e)}`),
-          { error: e },
+        logStartupError(
+          createLogger(options.logLevel),
+          'error when starting preview server:',
+          e,
         )
         process.exit(1)
       } finally {

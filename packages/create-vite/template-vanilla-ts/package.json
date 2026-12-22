@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "devDependencies": {
-    "typescript": "~6.0.2",
-    "vite": "^8.2.0"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
   }
 }

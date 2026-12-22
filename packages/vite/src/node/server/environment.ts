@@ -2,42 +2,43 @@ import path from 'node:path'
 import colors from 'picocolors'
 import type { FetchFunctionOptions, FetchResult } from 'vite/module-runner'
 import type { FSWatcher } from '#dep-types/chokidar'
+import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
+import { cleanUrl, promiseWithResolvers, unwrapId } from '../../shared/utils'
 import { BaseEnvironment } from '../baseEnvironment'
 import type {
   EnvironmentOptions,
   ResolvedConfig,
   ResolvedEnvironmentOptions,
 } from '../config'
-import { mergeConfig, monotonicDateNow } from '../utils'
-import { fetchModule } from '../ssr/fetchModule'
 import type { DepsOptimizer } from '../optimizer'
 import { isDepOptimizationDisabled } from '../optimizer'
 import {
   createDepsOptimizer,
   createExplicitDepsOptimizer,
 } from '../optimizer/optimizer'
-import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
-import { cleanUrl, promiseWithResolvers } from '../../shared/utils'
 import type { ViteDevServer } from '../server'
-import { EnvironmentModuleGraph } from './moduleGraph'
-import type { EnvironmentModuleNode } from './moduleGraph'
+import { fetchModule } from '../ssr/fetchModule'
+import { mergeConfig, monotonicDateNow } from '../utils'
+import { BundledDev } from './bundledDev'
 import type {
   HotChannel,
   NormalizedHotChannel,
   NormalizedHotChannelClient,
 } from './hmr'
 import { getShortName, normalizeHotChannel, updateModules } from './hmr'
-import type { TransformResult } from './transformRequest'
-import { transformRequest } from './transformRequest'
+import { buildErrorMessage } from './middlewares/error'
+import { EnvironmentModuleGraph } from './moduleGraph'
+import type { EnvironmentModuleNode } from './moduleGraph'
 import type { EnvironmentPluginContainer } from './pluginContainer'
 import {
   ERR_CLOSED_SERVER,
   createEnvironmentPluginContainer,
 } from './pluginContainer'
-import { type WebSocketServer, isWebSocketServer } from './ws'
+import type { SafeModulePaths } from './safeModulePaths'
+import type { TransformResult } from './transformRequest'
+import { transformRequest } from './transformRequest'
 import { warmupFiles } from './warmup'
-import { buildErrorMessage } from './middlewares/error'
-import { BundledDev } from './bundledDev'
+import { type WebSocketServer, isWebSocketServer } from './ws'
 
 export interface DevEnvironmentContext {
   hot: boolean
@@ -56,6 +57,8 @@ export interface DevEnvironmentContext {
 export class DevEnvironment extends BaseEnvironment {
   mode = 'dev' as const
   moduleGraph: EnvironmentModuleGraph
+  /** @internal */
+  safeModulePaths: SafeModulePaths
 
   depsOptimizer?: DepsOptimizer
   /**
@@ -126,6 +129,7 @@ export class DevEnvironment extends BaseEnvironment {
       ) as ResolvedEnvironmentOptions
     }
     super(name, config, options)
+    this.safeModulePaths = options.safeModulePaths
     if (
       options.isBundled ||
       (name === 'client' && config.experimental.bundledDev)
@@ -169,6 +173,12 @@ export class DevEnvironment extends BaseEnvironment {
             : { type: 'RegExp', source: builtin.source, flags: builtin.flags },
         )
       },
+      resetBundledDevClient: async (oldClientId, newClientId) => {
+        if (!this.bundledDev) {
+          throw new Error('bundled dev is not enabled in this environment')
+        }
+        await this.bundledDev.resetClient(oldClientId, newClientId)
+      },
     })
 
     this.hot.on(
@@ -176,7 +186,7 @@ export class DevEnvironment extends BaseEnvironment {
       ({ path, message, firstInvalidatedBy }, client) => {
         this.invalidateModule(
           {
-            path,
+            path: unwrapId(path),
             message,
             firstInvalidatedBy,
           },
@@ -247,9 +257,9 @@ export class DevEnvironment extends BaseEnvironment {
       )
       for (const resolved of resolvedEntries) {
         if (resolved && !resolved.external) {
-          const resolvedId = cleanUrl(resolved.id)
-          if (path.isAbsolute(resolvedId)) {
-            this.getTopLevelConfig().safeModulePaths.add(resolvedId)
+          const file = cleanUrl(resolved.id)
+          if (path.isAbsolute(file)) {
+            this.safeModulePaths.addId(resolved.id)
           }
         }
       }
@@ -272,6 +282,16 @@ export class DevEnvironment extends BaseEnvironment {
     this.hot.listen()
     await Promise.all([this.bundledDev?.listen(), this.depsOptimizer?.init()])
     warmupFiles(server, this)
+  }
+
+  /**
+   * Register a resolved module ID as safe to load in this environment, even
+   * outside `server.fs.allow`. Filesystem IDs must be normalized absolute paths
+   * and may include a query. `server.fs.deny` still applies.
+   * Call from the plugin's `transform` hook when it adds a reference to the module.
+   */
+  addSafeModule(id: string): void {
+    this.safeModulePaths.addId(id)
   }
 
   /**
@@ -371,7 +391,9 @@ export class DevEnvironment extends BaseEnvironment {
 
     this._crawlEndFinder.cancel()
     await Promise.allSettled([
-      this.bundledDev ? this.bundledDev.close() : this.pluginContainer.close(),
+      this.bundledDev
+        ? this.bundledDev.close()
+        : this._pluginContainer?.close(),
       this.depsOptimizer?.close(),
       // WebSocketServer is independent of HotChannel and should not be closed on environment close
       isWebSocketServer in this.hot ? Promise.resolve() : this.hot.close(),
@@ -425,6 +447,8 @@ function setupOnCrawlEnd(): CrawlEndFinder {
   let cancelled = false
   function cancel() {
     cancelled = true
+    clearTimeout(timeoutHandle)
+    onCrawlEndPromiseWithResolvers.resolve()
   }
 
   function registerRequestProcessing(
