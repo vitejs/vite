@@ -94,6 +94,7 @@ export const createServerModuleRunnerTransport = (options: {
         payload.type !== 'custom' &&
         payload.type !== 'update' &&
         payload.type !== 'bundled-dev-update' &&
+        payload.type !== 'error' &&
         payload.type !== 'full-reload'
       ) {
         throw new Error(

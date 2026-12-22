@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { resolve } from 'node:path'
 import { assert, describe, expect, onTestFinished, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../../shared/utils'
+import { createServerModuleRunnerTransport } from '../serverModuleRunner'
 import { runnerTest as it } from './utils'
 
 describe(
@@ -13,6 +14,23 @@ describe(
         watch: {},
         hmr: true,
       },
+    })
+
+    it('forwards build errors from the server to the runner', async ({
+      environment,
+    }) => {
+      const channel = environment.hot
+      const transport = createServerModuleRunnerTransport({ channel })
+      const onMessage = vi.fn()
+      const payload = {
+        type: 'error',
+        err: { message: 'Build failed', stack: '' },
+      } as const
+      channel.on('vite:client:connect', (_, client) => client.send(payload))
+      onTestFinished(() => transport.disconnect!())
+
+      await transport.connect!({ onMessage, onDisconnection: vi.fn() })
+      expect(onMessage).toHaveBeenCalledWith(payload)
     })
 
     it('hmr options are defined', async ({ runner }) => {
