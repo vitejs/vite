@@ -73,13 +73,14 @@ function isSameCommand(
   )
 }
 
-function isProcessAlive(pid: number): boolean {
+function getProcessLiveness(pid: number): 'alive' | 'dead' | 'eperm' {
   try {
     process.kill(pid, 0)
-    return true
+    return 'alive'
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    return code !== 'ESRCH'
+    if (code === 'ESRCH') return 'dead'
+    return code === 'EPERM' ? 'eperm' : 'alive'
   }
 }
 
@@ -114,15 +115,28 @@ async function scanCommandLocks(
       continue
     }
 
-    if (!isProcessAlive(record.pid)) {
+    const liveness = getProcessLiveness(record.pid)
+    if (liveness === 'dead') {
       removeFile(lockPath)
       continue
     }
     if (!isSameCommand(record, currentRecord)) continue
 
-    // A live PID may belong to another process after a crash or reboot.
-    // Only discard the lock when both start times confirm that the PID was reused.
-    if (record.startTime) {
+    if (liveness === 'eperm') {
+      // An EPERM'd PID belongs to a process this user cannot access (e.g.
+      // a privileged Windows process), so it cannot be this user's Vite
+      // process. Discard the stale lock unless the recorded start time
+      // still matches.
+      const actualStartTime = record.startTime
+        ? await getProcessStartTime(record.pid)
+        : undefined
+      if (!actualStartTime || actualStartTime !== record.startTime) {
+        removeFile(lockPath)
+        continue
+      }
+    } else if (record.startTime) {
+      // A live PID may belong to another process after a crash or reboot.
+      // Only discard the lock when both start times confirm that the PID was reused.
       const actualStartTime =
         record.pid === process.pid
           ? currentRecord.startTime
