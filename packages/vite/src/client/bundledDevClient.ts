@@ -1,4 +1,3 @@
-import { nanoid } from 'nanoid/non-secure'
 import { DevRuntime } from 'rolldown/experimental/runtime'
 import {
   BundledDevHMRClient,
@@ -55,19 +54,14 @@ if (typeof DevRuntime !== 'undefined') {
   // registers this page: the server sends HMR pushes (with a `seq` per
   // connection), build errors and the reloads it asks for only to registered
   // clients
-  const clientId = nanoid()
-
   transport.send({
     type: 'custom',
     event: 'vite:client-connected',
-    data: {
-      clientId,
-      fallback: isFallbackPage,
-    },
+    data: { fallback: isFallbackPage },
   })
 
   const runtime = ((globalThis as any).__rolldown_runtime__ ??=
-    new ViteDevRuntime(clientId))
+    new ViteDevRuntime())
   // Vite puts the generation of the output in the HTML it serves. A page whose
   // HTML comes from elsewhere (backend integration) does not know it: its
   // requests leave out `g`, and the server fills in the generation of the
