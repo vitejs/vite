@@ -13,8 +13,7 @@ import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import remapping from '@jridgewell/remapping'
 import type { DecodedSourceMap, RawSourceMap } from '@jridgewell/remapping'
-import { decode, encode } from '@jridgewell/sourcemap-codec'
-import type { SourceMapSegment } from '@jridgewell/sourcemap-codec'
+import { decode } from '@jridgewell/sourcemap-codec'
 import type { Equal } from '@type-challenges/utils'
 import MagicString from 'magic-string'
 import type { Debugger } from 'obug'
@@ -1046,6 +1045,8 @@ export class SourcemapEditor {
   }
 }
 
+type ColumnEdit = [start: number, end: number, added: number]
+
 export interface SourceEdit {
   start: number
   end: number
@@ -1057,15 +1058,15 @@ export interface SourceEdit {
  * segments instead of tracing it through a map of the edits like
  * `combineSourcemaps`. Supports edits that replace a span within one line and
  * edits that insert whole lines at the start of a line. Returns `undefined` for
- * any other edit.
+ * any other edit. The segments of a line have to be in column order, as in the
+ * maps from Rolldown.
  */
 export function shiftSourcemapForEdits(
   map: RawSourceMap,
   code: string,
   edits: SourceEdit[],
 ): RawSourceMap | undefined {
-  // [start column, end column, added length] for each edit, by line
-  const columnEdits = new Map<number, [number, number, number][]>()
+  const columnEdits = new Map<number, ColumnEdit[]>()
   const insertedLines = new Map<number, number>()
   let line = 0
   let lineStart = 0
@@ -1098,100 +1099,111 @@ export function shiftSourcemapForEdits(
     ])
   }
 
-  const lines: SourceMapSegment[][] = []
-  decode(map.mappings).forEach((segments, i) => {
-    for (let n = insertedLines.get(i) ?? 0; n > 0; n--) lines.push([])
-    const lineEdits = columnEdits.get(i)
-    lines.push(lineEdits ? shiftSegments(segments, lineEdits) : segments)
-  })
-  const names = removeRedundantSegments(lines, map.names)
-  return { ...map, names, mappings: encode(lines) }
+  const mappings = shiftEncodedMappings(
+    map.mappings,
+    columnEdits,
+    insertedLines,
+  )
+  return { ...map, mappings }
 }
 
-/**
- * Drops the segments `combineSourcemaps` would leave out (see gen-mapping's
- * `maybeAddSegment`) and the names no segment uses. Lookups are unchanged.
- */
-function removeRedundantSegments(
-  lines: SourceMapSegment[][],
-  names: string[],
-): string[] {
-  const usedNames: string[] = []
-  const newNameIndex = new Map<number, number>()
-  for (let i = 0; i < lines.length; i++) {
-    const kept: SourceMapSegment[] = []
-    const segments = lines[i]
-    for (let s = 0; s < segments.length; s++) {
-      const segment = segments[s]
-      // lookups use the first of several segments at one column, so dropping
-      // it would change what the column maps to
-      const sharesColumn = segments[s + 1]?.[0] === segment[0]
-      const previous = kept.at(-1)
-      if (segment.length === 1) {
-        if (sharesColumn || (previous && previous.length !== 1)) {
-          kept.push(segment)
-        }
-        continue
-      }
-      if (segment.length === 5) {
-        let index = newNameIndex.get(segment[4])
-        if (index === undefined) {
-          index = usedNames.push(names[segment[4]]) - 1
-          newNameIndex.set(segment[4], index)
-        }
-        segment[4] = index
-      }
-      if (
-        !sharesColumn &&
-        previous &&
-        previous.length !== 1 &&
-        previous[1] === segment[1] &&
-        previous[2] === segment[2] &&
-        previous[3] === segment[3] &&
-        previous[4] === segment[4]
-      ) {
-        continue
-      }
-      kept.push(segment)
+function shiftEncodedMappings(
+  mappings: string,
+  columnEdits: Map<number, ColumnEdit[]>,
+  insertedLines: Map<number, number>,
+): string {
+  let result = ''
+  let copyFrom = 0
+  // Deltas from dropped segments still apply to the next segment that has those fields.
+  const carry = [0, 0, 0, 0, 0]
+  let lineEnd = -1
+  for (let line = 0; lineEnd < mappings.length; line++) {
+    const lineStart = lineEnd + 1
+    lineEnd = mappings.indexOf(';', lineStart)
+    if (lineEnd === -1) lineEnd = mappings.length
+    const inserted = insertedLines.get(line)
+    if (inserted) {
+      result += mappings.slice(copyFrom, lineStart) + ';'.repeat(inserted)
+      copyFrom = lineStart
     }
-    lines[i] = kept
+
+    const edits = columnEdits.get(line) ?? []
+    if (!edits.length && !carry.some(Boolean)) continue
+    const lineMappings = mappings.slice(lineStart, lineEnd)
+    let editIndex = 0
+    let columnDelta = 0
+    let column = 0
+    let shiftedColumn = 0
+    // When no segment starts at the end of a replacement, the last segment
+    // inside it maps the code after it.
+    let replacedFields = 0
+    const encodeSegment = (newColumn: number, fields: number) => {
+      const segment = carry.slice(0, fields)
+      segment[0] = newColumn - shiftedColumn
+      shiftedColumn = newColumn
+      carry.fill(0, 0, fields)
+      return segment.map(encodeVlq).join('')
+    }
+    const passEdits = (nextColumn: number) => {
+      let text = ''
+      while (editIndex < edits.length && edits[editIndex][1] <= nextColumn) {
+        const [, end, added] = edits[editIndex++]
+        columnDelta += added
+        if (replacedFields && nextColumn !== end) {
+          text += encodeSegment(end + columnDelta, replacedFields) + ','
+        }
+        replacedFields = 0
+      }
+      return text
+    }
+
+    for (let start = 0, end = 0; start < lineMappings.length; start = end + 1) {
+      if (editIndex === edits.length && !carry.some(Boolean)) break
+      end = lineMappings.indexOf(',', start)
+      if (end === -1) end = lineMappings.length
+      const segment = decode(lineMappings.slice(start, end))[0][0]
+      column += segment[0]
+      const moved = passEdits(column)
+      const dropped = editIndex < edits.length && edits[editIndex][0] < column
+      const newColumn = column + columnDelta
+      const columnChanged = newColumn - shiftedColumn !== segment[0]
+      if (!moved && !dropped && !columnChanged && !carry.some(Boolean)) {
+        shiftedColumn = newColumn
+        continue
+      }
+      for (let i = 1; i < segment.length; i++) carry[i] += segment[i]
+      result += mappings.slice(copyFrom, lineStart + start) + moved
+      copyFrom = lineStart + end
+      if (dropped) {
+        replacedFields = segment.length
+        copyFrom++
+      } else {
+        result += encodeSegment(newColumn, segment.length)
+      }
+    }
+    const moved = passEdits(Infinity)
+    if (moved) {
+      result += mappings.slice(copyFrom, lineEnd) + moved.slice(0, -1)
+      copyFrom = lineEnd
+    }
   }
-  return usedNames
+  return result + mappings.slice(copyFrom)
 }
 
-function shiftSegments(
-  segments: SourceMapSegment[],
-  edits: [start: number, end: number, added: number][],
-): SourceMapSegment[] {
-  const shifted: SourceMapSegment[] = []
-  let e = 0
-  let delta = 0
-  // the last segment inside a replaced span, which the original map uses for
-  // the code after the span unless another segment starts there
-  let segmentInsideEdit: SourceMapSegment | undefined
-  const passEdit = (nextColumn: number) => {
-    const [, end, added] = edits[e++]
-    delta += added
-    if (segmentInsideEdit && nextColumn !== end) {
-      const segment = [...segmentInsideEdit] as SourceMapSegment
-      segment[0] = end + delta
-      shifted.push(segment)
-    }
-    segmentInsideEdit = undefined
-  }
+const base64Chars =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
-  for (const segment of segments) {
-    const column = segment[0]
-    while (e < edits.length && edits[e][1] <= column) passEdit(column)
-    if (e < edits.length && edits[e][0] < column) {
-      segmentInsideEdit = segment
-      continue
-    }
-    segment[0] = column + delta
-    shifted.push(segment)
-  }
-  while (e < edits.length) passEdit(Infinity)
-  return shifted
+// `encode` from sourcemap-codec allocates a 16 KiB buffer per call, which is
+// slow for a single segment.
+function encodeVlq(value: number): string {
+  let rest = value < 0 ? (-value << 1) | 1 : value << 1
+  let text = ''
+  do {
+    const digit = rest & 31
+    rest >>>= 5
+    text += base64Chars[rest ? digit | 32 : digit]
+  } while (rest)
+  return text
 }
 
 export function unique<T>(arr: T[]): T[] {

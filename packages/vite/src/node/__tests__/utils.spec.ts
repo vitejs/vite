@@ -1251,7 +1251,7 @@ describe('SourcemapEditor', () => {
     )
   })
 
-  test('drops redundant segments and unused names', () => {
+  test('keeps redundant segments and unused names', () => {
     const map: RawSourceMap = {
       version: 3,
       file: 'index.js',
@@ -1268,15 +1268,49 @@ describe('SourcemapEditor', () => {
       ]),
     }
     const s = new SourcemapEditor('x'.repeat(20) + '\n')
-    const result = s.generateMap('index.js', map)
-    expect(result.names).toStrictEqual(['foo'])
-    expect(decode(result.mappings)).toStrictEqual([
-      [[5, 0, 0, 0], [12], [16, 0, 1, 0]],
+    s.update(18, 19, 'abc')
+    expect(s.generateMap('index.js', map)).toStrictEqual(map)
+  })
+
+  test('shifts mappings across adjacent edits at both ends of a line', () => {
+    const map = chunkMap([
       [
-        [0, 0, 2, 0],
-        [7, 0, 2, 0],
-        [7, 0, 2, 0, 0],
+        [0, 0, 0],
+        [1, 0, 1],
+        [3, 0, 3],
+        [6, 0, 6],
       ],
+      [[0, 1, 0]],
+    ])
+    const editor = new SourcemapEditor('abcdef\nxy')
+    editor.update(0, 3, 'Q').update(3, 6, 'RSTU')
+    expect(decode(editor.generateMap('index.js', map).mappings)).toStrictEqual([
+      [
+        [0, 0, 0, 0],
+        [1, 0, 0, 3],
+        [5, 0, 0, 6],
+      ],
+      [[0, 0, 1, 0]],
+    ])
+  })
+
+  test('carries name deltas past an unmapped segment and an empty line', () => {
+    const map = {
+      ...chunkMap([]),
+      names: ['first', 'removed', 'next'],
+      mappings: encode([
+        [[0, 0, 0, 0, 0], [2, 0, 0, 2, 1], [3]],
+        [],
+        [[0, 0, 2, 0, 2]],
+      ]),
+    }
+    const editor = new SourcemapEditor('abcd\n\nz').update(1, 4, '')
+    const result = editor.generateMap('index.js', map)
+    expect(result.names).toStrictEqual(map.names)
+    expect(decode(result.mappings)).toStrictEqual([
+      [[0, 0, 0, 0, 0], [1]],
+      [],
+      [[0, 0, 2, 0, 2]],
     ])
   })
 
