@@ -54,6 +54,18 @@ export interface ViteFetchResult {
    * Invalidate module on the client side.
    */
   invalidate: boolean
+  /**
+   * Original entry module ID in Rolldown's runtime.
+   * Used to retrieve updated exports after HMR.
+   * @experimental
+   */
+  rolldownModuleId?: string
+  /**
+   * The HMR generation of the output this chunk is from. The runner starts
+   * Rolldown's runtime at it.
+   * @experimental
+   */
+  rolldownGeneration?: number
 }
 
 export type InvokeSendData<
@@ -89,4 +101,7 @@ export type InvokeMethods = {
       | { type: 'RegExp'; source: string; flags: string }
     >
   >
+
+  /** waits until the output is fresh, before a runner fetches its entry again */
+  resetBundledDevClient: () => Promise<void>
 }

@@ -9,15 +9,15 @@ import {
   getColor,
   isBuild,
   isBundled,
+  isBundledDev,
   isServe,
   listAssets,
-  notifyRebuildComplete,
   page,
   readFile,
   readManifest,
   serverLogs,
   viteTestUrl,
-  watcher,
+  waitForRebuild,
 } from '~utils'
 
 const assetMatch = isBundled
@@ -36,18 +36,11 @@ const fetchPath = (p: string) => {
   })
 }
 
-test(
-  'should have no 404s',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so its relative `url()` gives a 404',
-    { vite: [22863] },
-  ),
-  () => {
-    browserLogs.forEach((msg) => {
-      expect(msg).not.toMatch('404')
-    })
-  },
-)
+test('should have no 404s', () => {
+  browserLogs.forEach((msg) => {
+    expect(msg).not.toMatch('404')
+  })
+})
 
 test.runIf(isBuild)(
   'should not warn about VITE_ASSET tokens in image-set',
@@ -102,9 +95,9 @@ describe('injected scripts', () => {
       'script[type="module"][src="/foo/bar/@vite/client"]',
     )
     if (isBundled) {
-      expect(hasClient).toBeFalsy()
+      expect(hasClient).toBeNull()
     } else {
-      expect(hasClient).toBeTruthy()
+      expect(hasClient).toBeDefined()
     }
   })
 
@@ -113,9 +106,9 @@ describe('injected scripts', () => {
       'script[type="module"][src^="/foo/bar/index.html?html-proxy"]',
     )
     if (isBundled) {
-      expect(hasHtmlProxy).toBeFalsy()
+      expect(hasHtmlProxy).toBeNull()
     } else {
-      expect(hasHtmlProxy).toBeTruthy()
+      expect(hasHtmlProxy).toBeDefined()
     }
   })
 })
@@ -421,26 +414,19 @@ describe('css url() references', () => {
     expect(await getBg('.css-image-set-svg')).toMatch(/data:image\/svg\+xml,.+/)
   })
 
-  test(
-    'url() with svg in .css?url',
-    bundledDevTodo(
-      '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, so the svg in its `url()` is not inlined',
-      { vite: [22863] },
-    ),
-    async () => {
-      const bg = await getBg('.css-url-svg-in-url')
-      expect(bg).toMatch(/data:image\/svg\+xml,.+/)
-      expect(bg).toContain('blue')
-      expect(bg).not.toContain('red')
+  test('url() with svg in .css?url', async () => {
+    const bg = await getBg('.css-url-svg-in-url')
+    expect(bg).toMatch(/data:image\/svg\+xml,.+/)
+    expect(bg).toContain('blue')
+    expect(bg).not.toContain('red')
 
-      if (isServe) {
-        editFile('nested/fragment-bg-hmr2.svg', (code) =>
-          code.replace('fill="blue"', 'fill="red"'),
-        )
-        await expect.poll(() => getBg('.css-url-svg')).toMatch('red')
-      }
-    },
-  )
+    if (isServe) {
+      editFile('nested/fragment-bg-hmr2.svg', (code) =>
+        code.replace('fill="blue"', 'fill="red"'),
+      )
+      await expect.poll(() => getBg('.css-url-svg-in-url')).toMatch('red')
+    }
+  })
 
   test.runIf(isServe)('non inlined url() HMR', async () => {
     const bg = await getBg('.css-url-non-inline-hmr')
@@ -518,26 +504,14 @@ describe('meta', () => {
 
 describe('svg fragments', () => {
   // 404 is checked already, so here we just ensure the urls end with #fragment
-  test(
-    'img url',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      const img = await page.$('.svg-frag-img')
-      expect(await img.getAttribute('src')).toMatch(/svg#icon-clock-view$/)
-    },
-  )
+  test('img url', async () => {
+    const img = await page.$('.svg-frag-img')
+    expect(await img.getAttribute('src')).toMatch(/svg#icon-clock-view$/)
+  })
 
-  test(
-    'via css url()',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      expect(await getBg('.icon')).toMatch(/svg#icon-clock-view"\)$/)
-    },
-  )
+  test('via css url()', async () => {
+    expect(await getBg('.icon')).toMatch(/svg#icon-clock-view"\)$/)
+  })
 
   test('from js import', async () => {
     const img = await page.$('.svg-frag-import')
@@ -547,17 +521,11 @@ describe('svg fragments', () => {
     )
   })
 
-  test(
-    'url with an alias',
-    bundledDevTodo(
-      'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-    ),
-    async () => {
-      expect(await getBg('.icon-clock-alias')).toMatch(
-        /\.svg#icon-clock-view"\)$/,
-      )
-    },
-  )
+  test('url with an alias', async () => {
+    expect(await getBg('.icon-clock-alias')).toMatch(
+      /\.svg#icon-clock-view"\)$/,
+    )
+  })
 })
 
 test('Unknown extension assets import', async () => {
@@ -598,7 +566,7 @@ test('?raw import', async () => {
     .poll(() => page.textContent('.raw-html'))
     .toBe('<div>partial updated</div>\n')
 
-  // bundled dev logs `playground-temp/assets/nested/...` where dev logs the URL
+  // bundled dev logs `playground-temp-serve-bundled/assets/nested/...` where dev logs the URL
   // path `/nested/...`. This is a gap on the vite side, not in rolldown
   // (vitejs/vite#23028). Two causes:
   // - the server never passes `cwd` to rolldown (bundledDev.ts), so module ids
@@ -623,19 +591,13 @@ test('?no-inline svg import', async () => {
   )
 })
 
-test(
-  '?no-inline svg import -- multiple postfix',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(await page.textContent('.no-inline-svg-mp')).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/fragment-[-\w]{8}\.svg\?foo=bar/
-        : '/foo/bar/nested/fragment.svg?no-inline&foo=bar',
-    )
-  },
-)
+test('?no-inline svg import -- multiple postfix', async () => {
+  expect(await page.textContent('.no-inline-svg-mp')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/fragment-[-\w]{8}\.svg\?foo=bar/
+      : '/foo/bar/nested/fragment.svg?no-inline&foo=bar',
+  )
+})
 
 test('?inline png import', async () => {
   expect(await page.textContent('.inline-png')).toMatch(
@@ -664,21 +626,43 @@ test('?url import', async () => {
   )
 })
 
-test(
-  '?url import on css',
-  bundledDevTodo(
-    '`?url` CSS skips the CSS pipeline and is inlined as raw bytes, instead of being emitted as a CSS file',
-    { vite: [22863] },
-  ),
-  async () => {
-    const txt = await page.textContent('.url-css')
-    expect(txt).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
-        : '/foo/bar/css/icons.css',
-    )
-  },
-)
+test('?url import on css', async () => {
+  const txt = await page.textContent('.url-css')
+  expect(txt).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/icons-[-\w]{8}\.css/
+      : '/foo/bar/css/icons.css',
+  )
+})
+
+test('?url import updates when the file changes', async () => {
+  const getUrl = () => page.textContent('.query-hmr-url')
+  const before = await getUrl()
+  expect(before).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/query-hmr-url-[-\w]{8}\.png/
+      : '/foo/bar/nested/query-hmr-url.png',
+  )
+  if (isBuild) return
+
+  const loadPromise = page.waitForEvent('load')
+  // image decoders ignore bytes after the end of a PNG
+  editFile('nested/query-hmr-url.png', null, (content) =>
+    Buffer.concat([content, Buffer.from('updated')]),
+  )
+  const newSize = readFile('nested/query-hmr-url.png', null).byteLength
+  await loadPromise // expect reload
+  if (isBundledDev) {
+    // the file name holds a hash of the content
+    await expect.poll(getUrl).not.toBe(before)
+  }
+  await expect
+    .poll(async () => {
+      const res = await fetch(new URL(await getUrl(), viteTestUrl))
+      return (await res.arrayBuffer()).byteLength
+    })
+    .toBe(newSize)
+})
 
 describe('unicode url', () => {
   test('from js import', async () => {
@@ -773,43 +757,27 @@ test('new URL(`${dynamic}`, import.meta.url)', async () => {
   )
 })
 
-test(
-  'new URL(`./${dynamic}?abc`, import.meta.url)',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(await page.textContent('.dynamic-import-meta-url-1-query')).toMatch(
-      isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
-    )
-    expect(await page.textContent('.dynamic-import-meta-url-2-query')).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
-        : '/foo/bar/nested/asset.png?abc',
-    )
-  },
-)
+test('new URL(`./${dynamic}?abc`, import.meta.url)', async () => {
+  expect(await page.textContent('.dynamic-import-meta-url-1-query')).toMatch(
+    isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
+  )
+  expect(await page.textContent('.dynamic-import-meta-url-2-query')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
+      : '/foo/bar/nested/asset.png?abc',
+  )
+})
 
-test(
-  'new URL(`./${1 === 0 ? static : dynamic}?abc`, import.meta.url)',
-  bundledDevTodo(
-    'bundled dev drops the postfix (`?query` / `#fragment`) from emitted asset URLs',
-  ),
-  async () => {
-    expect(
-      await page.textContent('.dynamic-import-meta-url-1-ternary'),
-    ).toMatch(
-      isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
-    )
-    expect(
-      await page.textContent('.dynamic-import-meta-url-2-ternary'),
-    ).toMatch(
-      isBundled
-        ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
-        : '/foo/bar/nested/asset.png?abc',
-    )
-  },
-)
+test('new URL(`./${1 === 0 ? static : dynamic}?abc`, import.meta.url)', async () => {
+  expect(await page.textContent('.dynamic-import-meta-url-1-ternary')).toMatch(
+    isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',
+  )
+  expect(await page.textContent('.dynamic-import-meta-url-2-ternary')).toMatch(
+    isBundled
+      ? /\/foo\/bar\/assets\/asset-[-\w]{8}\.png\?abc/
+      : '/foo/bar/nested/asset.png?abc',
+  )
+})
 
 test("new URL(/* @vite-ignore */ 'non-existent', import.meta.url)", async () => {
   // the inlined script tag is extracted in a separate file
@@ -853,7 +821,7 @@ test.runIf(isBuild)('manifest', async () => {
 describe.runIf(isBuild)('css and assets in css in build watch', () => {
   test('css will not be lost and css does not contain undefined', async () => {
     editFile('index.html', (code) => code.replace('Assets', 'assets2'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('index.html')
     const cssFile = findAssetFile(/index-[-\w]+\.css$/, 'foo')
     expect(cssFile).not.toBe('')
     expect(cssFile).not.toMatch(/undefined/)
@@ -865,11 +833,11 @@ describe.runIf(isBuild)('css and assets in css in build watch', () => {
     const oldMainJsFiles = listAssets('foo').filter((f) =>
       /index-[-\w]+\.js$/.test(f),
     )
-    expect(oldMainJsFiles.length).toBe(1)
+    expect(oldMainJsFiles).toHaveLength(1)
     const oldMainJsFile = oldMainJsFiles[0]
 
     editFile('asset/update.js', (code) => code.replace('hello', 'world2'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('asset/update.js')
     await page.reload()
     await expect.poll(() => page.textContent('.update-content')).toBe('world2')
 
@@ -877,13 +845,13 @@ describe.runIf(isBuild)('css and assets in css in build watch', () => {
       /index-[-\w]+\.js$/.test(f),
     )
     expect(newMainJsFiles).not.toContain(oldMainJsFile)
-    expect(newMainJsFiles.length).toBe(1)
+    expect(newMainJsFiles).toHaveLength(1)
   })
 
   test('import module.css', async () => {
     expect(await getColor('#foo')).toBe('red')
     editFile('css/foo.module.css', (code) => code.replace('red', 'blue'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('css/foo.module.css')
     await page.reload()
     expect(await getColor('#foo')).toBe('blue')
   })
@@ -891,9 +859,19 @@ describe.runIf(isBuild)('css and assets in css in build watch', () => {
   test('import with raw query', async () => {
     expect(await page.textContent('.raw-query')).toBe('foo')
     editFile('static/foo.txt', (code) => code.replace('foo', 'zoo2'))
-    await notifyRebuildComplete(watcher)
+    await waitForRebuild('static/foo.txt')
     await page.reload()
     expect(await page.textContent('.raw-query')).toBe('zoo2')
+  })
+
+  test('import with url query', async () => {
+    const before = await page.textContent('.query-hmr-url')
+    editFile('nested/query-hmr-url.png', null, (content) =>
+      Buffer.concat([content, Buffer.from('rebuilt')]),
+    )
+    await waitForRebuild('nested/query-hmr-url.png')
+    await page.reload()
+    expect(await page.textContent('.query-hmr-url')).not.toBe(before)
   })
 })
 

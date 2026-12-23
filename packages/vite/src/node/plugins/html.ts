@@ -51,6 +51,7 @@ import {
 } from './asset'
 import { cssBundleNameCache } from './css'
 import { modulePreloadPolyfillId } from './modulePreloadPolyfill'
+import { getPluginHookHandler } from './index'
 
 interface ScriptAssetsUrl {
   start: number
@@ -486,9 +487,13 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           if (startOffset === 0) return 0
 
           // Gets the offset for the start of the line including the
-          // newline trailing the previous node
-          const lineStartOffset =
-            startOffset - node.sourceCodeLocation!.startCol
+          // newline trailing the previous node.
+          // Columns are one-based and offsets are zero-based, so their difference
+          // is -1 on the first line. Clamp to 0 because there is no preceding newline.
+          const lineStartOffset = Math.max(
+            0,
+            startOffset - node.sourceCodeLocation!.startCol,
+          )
 
           // <previous-line-node></previous-line-node>
           // <target-node></target-node>
@@ -503,7 +508,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           // previous newline, we cannot strip it out without risking content deletion.
           let isLineEmpty = false
           try {
-            const line = s.slice(Math.max(0, lineStartOffset), startOffset)
+            const line = s.slice(lineStartOffset, startOffset)
             isLineEmpty = !line.trim()
           } catch {
             // magic-string may throw if there's some content removed in the sliced string,
@@ -599,7 +604,15 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                         return this.load({
                           ...resolved,
                           moduleSideEffects: true,
-                        }).then(() => {})
+                        }).then(() => {
+                          // `this.load` ignores `moduleSideEffects` when another
+                          // importer already started loading the module, so set it
+                          // on the module info as well
+                          const loadedInfo = this.getModuleInfo(resolved.id)
+                          if (loadedInfo) {
+                            loadedInfo.moduleSideEffects = true
+                          }
+                        })
                       }
                     }),
                   )
@@ -616,7 +629,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                   addToHTMLProxyCache(config, filePath, inlineModuleIndex, {
                     code: contents,
                   })
-                  js += `\nimport "${id}?html-proxy&index=${inlineModuleIndex}.js"`
+                  js += `\nimport ${JSON.stringify(`${id}?html-proxy&index=${inlineModuleIndex}.js`)}`
                   shouldRemove = true
                 }
 
@@ -731,7 +744,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
             const filePath = id.replace(normalizePath(config.root), '')
             addToHTMLProxyCache(config, filePath, inlineModuleIndex, { code })
             // will transform with css plugin and cache result with css-post plugin
-            js += `\nimport "${id}?html-proxy&inline-css&style-attr&index=${inlineModuleIndex}.css"`
+            js += `\nimport ${JSON.stringify(`${id}?html-proxy&inline-css&style-attr&index=${inlineModuleIndex}.css`)}`
             const hash = getHash(cleanUrl(id))
             // will transform in `applyHtmlTransforms`
             overwriteAttrValue(
@@ -750,7 +763,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
             addToHTMLProxyCache(config, filePath, inlineModuleIndex, {
               code: styleNode.value,
             })
-            js += `\nimport "${id}?html-proxy&inline-css&index=${inlineModuleIndex}.css"`
+            js += `\nimport ${JSON.stringify(`${id}?html-proxy&inline-css&index=${inlineModuleIndex}.css`)}`
             const hash = getHash(cleanUrl(id))
             // will transform in `applyHtmlTransforms`
             s.update(
@@ -921,6 +934,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           (file) => toStyleSheetLinkTag(file, toOutputPath),
         )
 
+      const entryChunkMap = new Map<string, OutputChunk>()
+      for (const output of Object.values(bundle)) {
+        if (
+          output.type === 'chunk' &&
+          output.isEntry &&
+          output.facadeModuleId
+        ) {
+          const key = normalizePath(output.facadeModuleId)
+          if (!entryChunkMap.has(key)) {
+            entryChunkMap.set(key, output)
+          }
+        }
+      }
+
+      const sharedCssBundleName = !config.build.cssCodeSplit
+        ? cssBundleNameCache.get(config)
+        : undefined
+      const sharedCssChunk =
+        sharedCssBundleName &&
+        (Object.values(bundle).find(
+          (chunk) =>
+            chunk.type === 'asset' && chunk.names.includes(sharedCssBundleName),
+        ) as OutputAsset | undefined)
+
       for (const [normalizedId, html] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
           path.relative(config.root, normalizedId),
@@ -955,13 +992,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         let result = html
 
         // find corresponding entry chunk
-        const chunk = Object.values(bundle).find(
-          (chunk) =>
-            chunk.type === 'chunk' &&
-            chunk.isEntry &&
-            chunk.facadeModuleId &&
-            normalizePath(chunk.facadeModuleId) === normalizedId,
-        ) as OutputChunk | undefined
+        const chunk = entryChunkMap.get(normalizedId)
 
         let canInlineEntry = false
 
@@ -1013,8 +1044,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         // prepend dev client runtime for bundled client build before other chunk scripts
         if (
           config.command === 'serve' &&
-          this.environment.config.consumer === 'client' &&
-          this.environment.config.isBundled
+          this.environment.config.consumer === 'client'
         ) {
           result = injectToHead(
             result,
@@ -1035,26 +1065,17 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         // inject css link when cssCodeSplit is false
-        if (!this.environment.config.build.cssCodeSplit) {
-          const cssBundleName = cssBundleNameCache.get(config)
-          const cssChunk =
-            cssBundleName &&
-            (Object.values(bundle).find(
-              (chunk) =>
-                chunk.type === 'asset' && chunk.names.includes(cssBundleName),
-            ) as OutputAsset | undefined)
-          if (cssChunk) {
-            result = injectToHead(result, [
-              {
-                tag: 'link',
-                attrs: {
-                  rel: 'stylesheet',
-                  crossorigin: true,
-                  href: toOutputAssetFilePath(cssChunk.fileName),
-                },
+        if (sharedCssChunk) {
+          result = injectToHead(result, [
+            {
+              tag: 'link',
+              attrs: {
+                rel: 'stylesheet',
+                crossorigin: true,
+                href: toOutputAssetFilePath(sharedCssChunk.fileName),
               },
-            ])
-          }
+            },
+          ])
         }
 
         // no use assets plugin because it will emit file
@@ -1287,10 +1308,10 @@ export function postImportMapHook(
       const importMapHtml = serializeTag({
         tag: 'script',
         attrs: { type: 'importmap', ...(nonce ? { nonce } : {}) },
-        children:
-          typeof importMap.source === 'string'
-            ? importMap.source
-            : decoder.decode(importMap.source),
+        children: (typeof importMap.source === 'string'
+          ? importMap.source
+          : decoder.decode(importMap.source)
+        ).replaceAll('<', '\\u003c'),
       })
       if (importMapAppendRE.test(html)) {
         // NOTE: insert before the existing import map so that our import map takes precedence
@@ -1436,17 +1457,14 @@ export function resolveHtmlTransforms(
     const hook = plugin.transformIndexHtml
     if (!hook) continue
 
-    if (typeof hook === 'function') {
-      normalHooks.push(hook)
+    const handler = getPluginHookHandler(plugin, 'transformIndexHtml')
+    const order = typeof hook === 'function' ? undefined : hook.order
+    if (order === 'pre') {
+      preHooks.push(handler)
+    } else if (order === 'post') {
+      postHooks.push(handler)
     } else {
-      const handler = hook.handler
-      if (hook.order === 'pre') {
-        preHooks.push(handler)
-      } else if (hook.order === 'post') {
-        postHooks.push(handler)
-      } else {
-        normalHooks.push(handler)
-      }
+      normalHooks.push(handler)
     }
   }
 
@@ -1580,11 +1598,11 @@ const bodyPrependInjectRE = /([ \t]*)<body[^>]*>/i
 
 const doctypePrependInjectRE = /<!doctype html>/i
 
-function injectToHead(
+export function injectToHead(
   html: string,
   tags: HtmlTagDescriptor[],
   prepend = false,
-) {
+): string {
   if (tags.length === 0) return html
 
   if (prepend) {
@@ -1743,6 +1761,8 @@ export function getImportMap(
       mapping: Record<string, string>
     }
   | undefined {
+  if (!options.build.chunkImportMap) return undefined
+
   const asset = bundle[getImportMapFilename(options)] as OutputAsset | undefined
   if (!asset) return undefined
 
