@@ -121,7 +121,7 @@ export type InvokeMethods = {
 
   /** waits until the output is fresh, before a runner fetches its entry again */
   resetBundledDevClient: () => Promise<void>
-  
+
   /** @internal */
   resolveRuntimeError: (
     error: RuntimeErrorInfo,
