@@ -856,15 +856,21 @@ test('delete file should not break hmr', async () => {
     .toMatch('count is 2')
 
   // update import, hmr works
-  editFile('intermediate-file-delete/index.js', (code) =>
-    code.replace("from './re-export.js'", "from './display.js'"),
-  )
+  // Apply the edits one at a time. If the import is updated first, the edit of
+  // `display.js` reaches the unused `re-export.js` and reloads the program.
   editFile('intermediate-file-delete/display.js', (code) =>
     code.replace('count is ${count}', 'count is ${count}!'),
   )
   await expect
     .poll(() => hmr('.intermediate-file-delete-display'))
     .toMatch('count is 2!')
+  await untilConsoleLogAfter(
+    () =>
+      editFile('intermediate-file-delete/index.js', (code) =>
+        code.replace("from './re-export.js'", "from './display.js'"),
+      ),
+    updated('/intermediate-file-delete/index.js'),
+  )
 
   // remove unused file
   removeFile('intermediate-file-delete/re-export.js')

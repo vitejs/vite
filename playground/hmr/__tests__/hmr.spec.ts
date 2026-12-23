@@ -1085,15 +1085,21 @@ if (!isBuild) {
       .toBe('count is 2')
 
     // update import, hmr works
-    editFile('intermediate-file-delete/index.js', (code) =>
-      code.replace("from './re-export.js'", "from './display.js'"),
-    )
+    // Apply the edits one at a time. If the import is updated first, the edit of
+    // `display.js` reaches the unused `re-export.js` and reloads the page.
     editFile('intermediate-file-delete/display.js', (code) =>
       code.replace('count is ${count}', 'count is ${count}!'),
     )
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
       .toBe('count is 2!')
+    await untilBrowserLogAfter(
+      () =>
+        editFile('intermediate-file-delete/index.js', (code) =>
+          code.replace("from './re-export.js'", "from './display.js'"),
+        ),
+      hotUpdatedLog('intermediate-file-delete/index.js'),
+    )
 
     // remove unused file. Plain dev reloads the page, because the file is now
     // an entry point in its module graph. Bundled dev keeps the page as is: the
