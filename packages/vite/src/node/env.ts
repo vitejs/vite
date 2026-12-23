@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- our supported nodejs range supports `parseEnv` but in experimental state, which is fine
-import { parseEnv, styleText } from 'node:util'
+import { parseEnv } from 'node:util'
 import { getEnvs } from '@voidzero-dev/vite-task-client'
 import { type DotenvPopulateInput, expand } from 'dotenv-expand'
+import { colors } from './colors'
 import type { UserConfig } from './config'
 import { arraify, createDebugger, normalizePath, tryStatSync } from './utils'
 
@@ -117,8 +118,7 @@ export function resolveEnvPrefix({
   if (envPrefix.some((prefix) => /\s/.test(prefix))) {
     // eslint-disable-next-line no-console
     console.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `[vite] Warning: envPrefix option contains values with whitespace, which does not work in practice.`,
       ),
     )

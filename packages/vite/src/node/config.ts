@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
-import { inspect, isDeepStrictEqual, promisify, styleText } from 'node:util'
+import { inspect, isDeepStrictEqual, promisify } from 'node:util'
 import {
   getEnv,
   ignoreInput,
@@ -49,6 +49,7 @@ import {
   resolveBuildEnvironmentOptions,
   resolveBuilderOptions,
 } from './build'
+import { colors } from './colors'
 import {
   CLIENT_ENTRY,
   DEFAULT_ASSETS_RE,
@@ -853,8 +854,7 @@ async function loadDevToolsIntegrationPlugins(
       customLogger: config.customLogger,
     })
     logger.error(
-      styleText(
-        'red',
+      colors.red(
         `Failed to load Vite DevTools integration: ${error?.message || error?.stack}`,
       ),
       { error },
@@ -1045,8 +1045,7 @@ function resolveEnvironmentOptions(
       )?.[0]
       if (pathKey) {
         logger.warnOnce(
-          styleText(
-            'yellow',
+          colors.yellow(
             `The \`define\` option contains an object with ${JSON.stringify(pathKey)} for "process.env" key. ` +
               'It looks like you may have passed the entire `process.env` object to `define`, ' +
               'which can unintentionally expose all environment variables. ' +
@@ -1168,10 +1167,8 @@ function checkBadCharactersInPath(
     const inflectedChars = badChars.length > 1 ? 'characters' : 'character'
 
     logger.warn(
-      styleText(
-        'yellow',
-        `${name} contains the ${charString} ${inflectedChars} (${styleText(
-          'cyan',
+      colors.yellow(
+        `${name} contains the ${charString} ${inflectedChars} (${colors.cyan(
           path,
         )}), which may not work when running Vite. Consider renaming the ${type} without the characters.`,
       ),
@@ -1238,8 +1235,7 @@ function resolveEnvironmentResolveOptions(
     resolvedResolve.mainFields.includes('browser')
   ) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `\`resolve.browserField\` is set to false, but the option is removed in favour of ` +
           `the 'browser' string in \`resolve.mainFields\`. You may want to update \`resolve.mainFields\` ` +
           `to remove the 'browser' string and preserve the previous browser behaviour.`,
@@ -1262,8 +1258,7 @@ function resolveResolveOptions(
 
   if (alias.some((a) => a.find === '/')) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `\`resolve.alias\` contains an alias that maps \`/\`. ` +
           `This is not recommended as it can cause unexpected behavior when resolving paths.`,
       ),
@@ -1271,8 +1266,7 @@ function resolveResolveOptions(
   }
   if (alias.some((a) => a.customResolver)) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `\`resolve.alias\` contains an alias with \`customResolver\` option. ` +
           `This is deprecated and will be removed in Vite 9. ` +
           `Please use a custom plugin with a resolveId hook and \`enforce: 'pre'\` instead.`,
@@ -1313,8 +1307,7 @@ function resolveDepOptimizationOptions(
 
   if (merged.esbuildOptions && Object.keys(merged.esbuildOptions).length > 0) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `You or a plugin you are using have set \`optimizeDeps.esbuildOptions\` ` +
           `but this option is now deprecated. ` +
           `Vite now uses Rolldown to optimize the dependencies. ` +
@@ -1621,8 +1614,7 @@ export async function resolveConfig(
 
   if (devtoolsConfigChanged) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The \`devtools\` option cannot be changed from a plugin's \`config\` hook. Set it in the user config instead.`,
       ),
     )
@@ -1630,8 +1622,7 @@ export async function resolveConfig(
 
   if (config.css?.devSourcemap !== undefined) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The \`css.devSourcemap\` option is deprecated. Please use \`dev.sourcemap.css\` instead.`,
       ),
     )
@@ -1644,21 +1635,19 @@ export async function resolveConfig(
   )
   if (tsconfigPathsPlugin) {
     logger.warnOnce(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The plugin ${JSON.stringify(tsconfigPathsPlugin.name)} is detected. ` +
-          `Vite now supports tsconfig paths resolution natively via the ${styleText('bold', 'resolve.tsconfigPaths')} option. ` +
-          `You can remove the plugin and set ${styleText('bold', 'resolve.tsconfigPaths: true')} in your Vite config instead.`,
+          `Vite now supports tsconfig paths resolution natively via the ${colors.bold('resolve.tsconfigPaths')} option. ` +
+          `You can remove the plugin and set ${colors.bold('resolve.tsconfigPaths: true')} in your Vite config instead.`,
       ),
     )
   }
 
   if (process.versions.pnp) {
     logger.warnOnce(
-      styleText(
-        'yellow',
+      colors.yellow(
         `Using Yarn PnP with Vite is discouraged and PnP-specific bugs will no longer be actively worked on. ` +
-          `Please switch to a different ${styleText('bold', 'nodeLinker')} mode or to a different package manager.`,
+          `Please switch to a different ${colors.bold('nodeLinker')} mode or to a different package manager.`,
       ),
     )
   }
@@ -1852,8 +1841,7 @@ export async function resolveConfig(
   // Backward compatibility: set envDir to false when envFile is false
   if (config.envFile === false) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         'The `envFile` option is deprecated, please use `envDir: false` instead.',
       ),
     )
@@ -1960,8 +1948,7 @@ export async function resolveConfig(
     createUserWorkerPlugins = () => config.worker?.plugins
 
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `worker.plugins is now a function that returns an array of plugins. ` +
           `Please update your Vite config accordingly.\n`,
       ),
@@ -2066,8 +2053,7 @@ export async function resolveConfig(
   if (config.esbuild) {
     if (config.oxc) {
       logger.warn(
-        styleText(
-          'yellow',
+        colors.yellow(
           `Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored.`,
         ) +
           ` The following esbuild options were set: \`${inspect(config.esbuild)}\``,
@@ -2077,8 +2063,7 @@ export async function resolveConfig(
     }
   } else if (config.esbuild === false && config.oxc !== false) {
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `\`esbuild\` option is set to false, but \`oxc\` option was not set to false. ` +
           `\`esbuild: false\` does not have effect any more. ` +
           `If you want to disable the default transformation, which is now handled by Oxc, please set \`oxc: false\` instead.`,
@@ -2318,12 +2303,9 @@ export async function resolveConfig(
       )
       if (hasDifferentReference) {
         resolved.logger.warn(
-          styleText(
-            'yellow',
-            `
+          colors.yellow(`
 assetFileNames isn't equal for every build.rolldownOptions.output. A single pattern across all outputs is supported by Vite.
-`,
-          ),
+`),
         )
       }
     }
@@ -2331,8 +2313,7 @@ assetFileNames isn't equal for every build.rolldownOptions.output. A single patt
 
   if (config.experimental?.renderBuiltUrl && config.build?.chunkImportMap) {
     resolved.logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The \`build.chunkImportMap\` option and the \`experimental.renderBuiltUrl\` option are both enabled.` +
           ` The combination of these two options is not supported and may result in unexpected behavior.`,
       ),
@@ -2347,13 +2328,10 @@ assetFileNames isn't equal for every build.rolldownOptions.output. A single patt
     config.ssr?.format === 'cjs'
   ) {
     resolved.logger.warn(
-      styleText(
-        'yellow',
-        `
+      colors.yellow(`
 (!) Experimental legacy.buildSsrCjsExternalHeuristics and ssr.format were be removed in Vite 5.
     The only SSR Output format is ESM. Find more information at https://github.com/vitejs/vite/discussions/13816.
-`,
-      ),
+`),
     )
   }
 
@@ -2365,12 +2343,9 @@ assetFileNames isn't equal for every build.rolldownOptions.output. A single patt
     resolvedBuildOutDir === resolved.root
   ) {
     resolved.logger.warn(
-      styleText(
-        'yellow',
-        `
+      colors.yellow(`
 (!) build.outDir must not be the same directory of root or a parent directory of root as this could cause Vite to overwriting source files with build outputs.
-`,
-      ),
+`),
     )
   }
 
@@ -2388,10 +2363,8 @@ export function resolveBaseUrl(
 ): string {
   if (base[0] === '.') {
     logger.warn(
-      styleText(
-        'yellow',
-        styleText(
-          'bold',
+      colors.yellow(
+        colors.bold(
           `(!) invalid "base" option: "${base}". The value can only be an absolute ` +
             `URL, "./", or an empty string.`,
         ),
@@ -2405,9 +2378,8 @@ export function resolveBaseUrl(
   // no leading slash warn
   if (!isExternal && base[0] !== '/') {
     logger.warn(
-      styleText(
-        'yellow',
-        styleText('bold', `(!) "base" option should start with a slash.`),
+      colors.yellow(
+        colors.bold(`(!) "base" option should start with a slash.`),
       ),
     )
   }
@@ -2475,8 +2447,7 @@ export async function loadConfigFromFile(
   }
   if (configLoader === 'runner') {
     createLogger(logLevel, { customLogger }).warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The \`runner\` config loader is deprecated and will be removed in Vite 9. Use \`bundle\` or \`native\` instead.`,
       ),
     )
@@ -2535,12 +2506,9 @@ export async function loadConfigFromFile(
   } catch (e) {
     const logger = createLogger(logLevel, { customLogger })
     checkBadCharactersInPath('The config path', 'file', resolvedPath, logger)
-    logger.error(
-      styleText('red', `failed to load config from ${resolvedPath}`),
-      {
-        error: e,
-      },
-    )
+    logger.error(colors.red(`failed to load config from ${resolvedPath}`), {
+      error: e,
+    })
     throw e
   }
 }
@@ -2977,9 +2945,7 @@ function optimizeDepsDisabledBackwardCompatibility(
         resolved.build.commonjsOptions.include = undefined
       }
       resolved.logger.warn(
-        styleText(
-          'yellow',
-          `(!) Experimental ${optimizeDepsPath}optimizeDeps.disabled and deps pre-bundling during build were removed in Vite 5.1.
+        colors.yellow(`(!) Experimental ${optimizeDepsPath}optimizeDeps.disabled and deps pre-bundling during build were removed in Vite 5.1.
     To disable the deps optimizer, set ${optimizeDepsPath}optimizeDeps.noDiscovery to true and ${optimizeDepsPath}optimizeDeps.include as undefined or empty.
     Please remove ${optimizeDepsPath}optimizeDeps.disabled from your config.
     ${
@@ -2987,21 +2953,17 @@ function optimizeDepsDisabledBackwardCompatibility(
         ? 'Empty config.build.commonjsOptions.include will be ignored to support CJS during build. This config should also be removed.'
         : ''
     }
-  `,
-        ),
+  `),
       )
     } else if (
       optimizeDepsDisabled === false ||
       optimizeDepsDisabled === 'build'
     ) {
       resolved.logger.warn(
-        styleText(
-          'yellow',
-          `(!) Experimental ${optimizeDepsPath}optimizeDeps.disabled and deps pre-bundling during build were removed in Vite 5.1.
+        colors.yellow(`(!) Experimental ${optimizeDepsPath}optimizeDeps.disabled and deps pre-bundling during build were removed in Vite 5.1.
     Setting it to ${optimizeDepsDisabled} now has no effect.
     Please remove ${optimizeDepsPath}optimizeDeps.disabled from your config.
-  `,
-        ),
+  `),
       )
     }
   }

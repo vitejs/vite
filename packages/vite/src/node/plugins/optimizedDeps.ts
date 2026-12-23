@@ -1,8 +1,8 @@
 import fsp from 'node:fs/promises'
-import { styleText } from 'node:util'
 import type { DevEnvironment } from '..'
 import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import {
   DEP_VERSION_RE,
   ERR_FILE_NOT_FOUND_IN_OPTIMIZED_DEP_DIR,
@@ -64,7 +64,7 @@ export function optimizedDepsPlugin(): Plugin {
             // This is an entry point, it may still not be bundled
             if (info.processing && depsOptimizer.initState === 'idle') {
               debug?.(
-                `transforming ${styleText('cyan', file)} is waiting for the dependency optimizer to initialize`,
+                `transforming ${colors.cyan(file)} is waiting for the dependency optimizer to initialize`,
               )
             }
             await info.processing
@@ -85,7 +85,7 @@ export function optimizedDepsPlugin(): Plugin {
             }
           }
         }
-        debug?.(`load ${styleText('cyan', file)}`)
+        debug?.(`load ${colors.cyan(file)}`)
         // Load the file from the cache instead of waiting for other plugin
         // load hooks to avoid race conditions, once processing is resolved,
         // we are sure that the file has been properly save to disk

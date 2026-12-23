@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import { parseErrorStacktrace } from '@vitest/utils/source-map'
 import convertSourceMap from 'convert-source-map'
 import type { ForwardConsolePayload } from '#types/customEvent'
@@ -8,6 +7,7 @@ import type { DevEnvironment, Plugin } from '..'
 import { normalizePath } from '..'
 import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../shared/constants'
 import { cleanUrl } from '../../shared/utils'
+import { colors as c } from '../colors'
 import type { BundledDev, MemoryFiles } from '../server/bundledDev'
 import { extractSourcemapFromFile } from '../server/sourcemap'
 import { generateCodeFrame } from '../utils'
@@ -42,8 +42,7 @@ export function forwardConsolePlugin(pluginOpts: {
             })
           } else {
             const output = escapeUnsupportedAnsiSequences(
-              styleText('dim', `[console.${payload.data.level}] `) +
-                payload.data.message,
+              c.dim(`[console.${payload.data.level}] `) + payload.data.message,
             )
             if (payload.data.level === 'error') {
               environment.config.logger.error(output, {
@@ -184,10 +183,7 @@ export function formatError(
     payload.type === 'unhandled-rejection'
       ? '[Unhandled rejection]'
       : '[Unhandled error]'
-  output += styleText(
-    'red',
-    `${title} ${styleText('bold', error.name)}: ${error.message}\n`,
-  )
+  output += c.red(`${title} ${c.bold(error.name)}: ${error.message}\n`)
   for (const stack of stacks) {
     const file = normalizePath(
       path.relative(environment.config.root, stack.file),

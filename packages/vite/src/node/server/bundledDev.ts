@@ -1,5 +1,4 @@
 import { setTimeout } from 'node:timers/promises'
-import { styleText } from 'node:util'
 import type {
   OutputOptions,
   Plugin,
@@ -13,6 +12,7 @@ import {
   dev,
 } from 'rolldown/experimental'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
+import { colors } from '../colors'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
   BUNDLED_DEV_ROLLDOWN_RUNTIME_FILENAME,
@@ -98,7 +98,7 @@ export class BundledDev {
   private clients = new Clients()
   private debouncedFullReload = debounce(20, () => {
     this.environment.hot.send({ type: 'full-reload', path: '*' })
-    this.environment.logger.info(styleText('green', `page reload`), {
+    this.environment.logger.info(colors.green(`page reload`), {
       timestamp: true,
     })
   })
@@ -113,7 +113,7 @@ export class BundledDev {
     for (const clientId of clientIds) {
       this.clients.get(clientId)?.send({ type: 'full-reload', path: '*' })
     }
-    this.environment.logger.info(styleText('green', `page reload`), {
+    this.environment.logger.info(colors.green(`page reload`), {
       timestamp: true,
     })
   })
@@ -212,8 +212,8 @@ export class BundledDev {
           `TRIGGER: client ${clientId} requested a page reload (${payload.reason})`,
         )
         this.environment.logger.info(
-          styleText('green', `bundling for page reload `) +
-            styleText('dim', payload.reason),
+          colors.green(`bundling for page reload `) +
+            colors.dim(payload.reason),
           { clear: true, timestamp: true },
         )
         this.pendingReloads.requestClient(clientId)
@@ -252,10 +252,7 @@ export class BundledDev {
         // the dev engine rejects calls that are pending when it is closed
         if (this._closed) return
         this.environment.logger.error(
-          styleText(
-            'red',
-            `✘ Failed to wait for the initial build: ${e.message}`,
-          ),
+          colors.red(`✘ Failed to wait for the initial build: ${e.message}`),
           { error: e },
         )
       },
@@ -267,7 +264,7 @@ export class BundledDev {
   ): void {
     if (result instanceof Error) {
       this.environment.logger.error(
-        styleText('red', `✘ Build error: ${result.message}`),
+        colors.red(`✘ Build error: ${result.message}`),
         {
           error: result,
         },
@@ -305,7 +302,7 @@ export class BundledDev {
     const reloadAll = this.pendingReloads.buildEnded(result instanceof Error)
     if (result instanceof Error) {
       this.environment.logger.error(
-        styleText('red', `✘ Build error: ${result.message}`),
+        colors.red(`✘ Build error: ${result.message}`),
         {
           error: result,
         },
@@ -617,13 +614,9 @@ export class BundledDev {
       .map((file) => getShortName(file, this.environment.config.root))
       .join(', ')
     if (update.type === 'FullReload') {
-      const reason = update.reason
-        ? styleText('dim', ` (${update.reason})`)
-        : ''
+      const reason = update.reason ? colors.dim(` (${update.reason})`) : ''
       this.environment.logger.info(
-        styleText('green', `trigger page reload `) +
-          styleText('dim', shortFile) +
-          reason,
+        colors.green(`trigger page reload `) + colors.dim(shortFile) + reason,
         { clear: true, timestamp: true },
       )
       // `import.meta.hot.invalidate()` is fully client-side now, so every server-sent
@@ -649,7 +642,7 @@ export class BundledDev {
     )
     if (truncated) debugHmr?.(`hmr update ${update.changedIds.join(', ')}`)
     this.environment.logger.info(
-      styleText('green', `hmr update `) + styleText('dim', formatted),
+      colors.green(`hmr update `) + colors.dim(formatted),
       {
         clear: true,
         timestamp: true,

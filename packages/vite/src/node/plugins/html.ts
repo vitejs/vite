@@ -1,6 +1,5 @@
 import path from 'node:path'
 import { URL } from 'node:url'
-import { styleText } from 'node:util'
 import escapeHtml from 'escape-html'
 import MagicString from 'magic-string'
 import type {
@@ -20,6 +19,7 @@ import { stripLiteral } from 'strip-literal'
 import { cleanUrl } from '../../shared/utils'
 import { getNodeAssetAttributes } from '../assetSource'
 import { toOutputFilePathInHtml } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
 import { resolveEnvPrefix } from '../env'
@@ -237,7 +237,7 @@ export async function traverseHtml(
   traverseNodes(ast, visitor)
 
   for (const message of Object.values(warnings)) {
-    warn(styleText('yellow', `\n${message}`))
+    warn(colors.yellow(`\n${message}`))
   }
 }
 
@@ -1256,10 +1256,8 @@ export function preImportMapHook(
         path.relative(config.root, ctx.filename),
       )
       config.logger.warnOnce(
-        styleText(
-          'yellow',
-          styleText(
-            'bold',
+        colors.yellow(
+          colors.bold(
             `(!) <script type="importmap"> should come before <script type="module"> and <link rel="modulepreload"> in /${relativeHtml}`,
           ),
         ),
@@ -1382,10 +1380,8 @@ export function htmlEnvHook(config: ResolvedConfig): IndexHtmlTransformHook {
             path.relative(config.root, ctx.filename),
           )
           config.logger.warn(
-            styleText(
-              'yellow',
-              styleText(
-                'bold',
+            colors.yellow(
+              colors.bold(
                 `(!) ${text} is not defined in env variables found in /${relativeHtml}. ` +
                   `Is the variable mistyped?`,
               ),
@@ -1502,10 +1498,8 @@ function headTagInsertCheck(
       disallowedTags.map((tagDescriptor) => `<${tagDescriptor.tag}>`),
     )
     logger?.warn(
-      styleText(
-        'yellow',
-        styleText(
-          'bold',
+      colors.yellow(
+        colors.bold(
           `[${dedupedTags.join(',')}] can not be used inside the <head> Element, please check the 'injectTo' value`,
         ),
       ),

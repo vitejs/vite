@@ -3,8 +3,8 @@ import type { OutgoingHttpHeaders as HttpServerHeaders } from 'node:http'
 import type { ServerOptions as HttpsServerOptions } from 'node:https'
 import net from 'node:net'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { Connect } from '#dep-types/connect'
+import { colors } from './colors'
 import { wildcardHosts } from './constants'
 import type { Logger } from './logger'
 import type { HttpServer } from './server'
@@ -286,8 +286,7 @@ export async function httpServerStart(
       if (result.success) {
         if (!portAvailableOnWildcard) {
           logger.warn(
-            styleText(
-              'yellow',
+            colors.yellow(
               `Port ${port} is in use on a wildcard address, but ${host ?? 'localhost'}:${port} is available. ` +
                 `There may be another server running on a wildcard IP on port ${port}.`,
             ),
@@ -328,8 +327,7 @@ export function setClientErrorHandler(
       case 'HPE_HEADER_OVERFLOW': {
         msg = '431 Request Header Fields Too Large'
         logger.warn(
-          styleText(
-            'yellow',
+          colors.yellow(
             'Server responded with status code 431. ' +
               'See https://vite.dev/guide/troubleshooting.html#_431-request-header-fields-too-large.',
           ),

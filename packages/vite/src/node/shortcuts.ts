@@ -1,5 +1,5 @@
 import readline from 'node:readline'
-import { styleText } from 'node:util'
+import { colors } from './colors'
 import type { PreviewServer } from './preview'
 import { restartServerWithUrls } from './server'
 import type { ViteDevServer } from './server'
@@ -60,10 +60,10 @@ export function bindCLIShortcuts<Server extends ViteDevServer | PreviewServer>(
 
   if (opts?.print) {
     server.config.logger.info(
-      styleText('dim', styleText('green', '  ➜')) +
-        styleText('dim', '  press ') +
-        styleText('bold', 'h + enter') +
-        styleText('dim', ' to show help'),
+      colors.dim(colors.green('  ➜')) +
+        colors.dim('  press ') +
+        colors.bold('h + enter') +
+        colors.dim(' to show help'),
     )
   }
 
@@ -90,9 +90,9 @@ export function bindCLIShortcuts<Server extends ViteDevServer | PreviewServer>(
         if (shortcut.action == null) continue
 
         server.config.logger.info(
-          styleText('dim', '  press ') +
-            styleText('bold', `${shortcut.key} + enter`) +
-            styleText('dim', ` to ${shortcut.description}`),
+          colors.dim('  press ') +
+            colors.bold(`${shortcut.key} + enter`) +
+            colors.dim(` to ${shortcut.description}`),
         )
       }
 

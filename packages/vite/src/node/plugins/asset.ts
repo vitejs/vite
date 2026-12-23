@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { styleText } from 'node:util'
 import MagicString from 'magic-string'
 import * as mrmime from 'mrmime'
 import picomatch from 'picomatch'
@@ -24,6 +23,7 @@ import {
   createToImportMetaURLBasedRelativeRuntime,
   toOutputFilePathInJS,
 } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import { DEFAULT_ASSETS_INLINE_LIMIT, DEFAULT_ASSETS_RE } from '../constants'
 import type { Environment } from '../environment'
@@ -811,10 +811,7 @@ function assetToDataURL(
 ) {
   if (environment.config.build.lib && isGitLfsPlaceholder(content)) {
     environment.logger.warn(
-      styleText(
-        'yellow',
-        `Inlined file ${file} was not downloaded via Git LFS`,
-      ),
+      colors.yellow(`Inlined file ${file} was not downloaded via Git LFS`),
     )
   }
 

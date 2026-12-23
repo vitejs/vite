@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import type {
@@ -17,6 +16,7 @@ import {
   injectEnvironmentToHooks,
   onRollupLog,
 } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import { ENV_ENTRY, ENV_PUBLIC_PATH } from '../constants'
 import type { Environment } from '../environment'
@@ -141,8 +141,7 @@ class WorkerOutputCache {
       if (!isSameContent(duplicateAsset.source, asset.source)) {
         logger.warn(
           `\n` +
-            styleText(
-              'yellow',
+            colors.yellow(
               `The emitted file ${JSON.stringify(asset.fileName)} overwrites a previously emitted file of the same name.`,
             ),
         )

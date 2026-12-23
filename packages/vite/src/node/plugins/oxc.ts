@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { RolldownError, RolldownLog, SourceMap } from 'rolldown'
 import { viteTransformPlugin as nativeTransformPlugin } from 'rolldown/experimental'
 import type {
@@ -10,6 +9,7 @@ import { transformSync } from 'rolldown/utils'
 import type { FSWatcher } from '#dep-types/chokidar'
 import type { Environment } from '..'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { JS_TYPES_RE } from '../constants'
 import type { Logger } from '../logger'
@@ -425,8 +425,7 @@ function warnDeprecatedShouldBeConvertedToPluginOptions(
   name: string,
 ) {
   logger.warn(
-    styleText(
-      'yellow',
+    colors.yellow(
       `\`esbuild.${name}\` option was specified. ` +
         `But this option is deprecated and will be removed in future versions. ` +
         'This option can be achieved by using a plugin with transform hook, please use that instead.',

@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import convertSourceMap from 'convert-source-map'
 import type { ExistingRawSourceMap, SourceMap } from 'rolldown'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { Logger } from '../logger'
 import {
   blankReplacer,
@@ -108,8 +108,7 @@ export async function injectSourcesContent(
             if (!isParentDirectory(packageRoot, resolvedSourcePathNormalized)) {
               sourcesContent[index] = null
               logger.warnOnce(
-                styleText(
-                  'yellow',
+                colors.yellow(
                   `Sourcemap for ${JSON.stringify(file)} points to a source file outside its package: ${JSON.stringify(resolvedSourcePathNormalized)}`,
                 ),
               )
@@ -253,8 +252,7 @@ function createConvertSourceMapReadMap(
       !isParentDirectory(packageRoot, normalizePath(resolvedPath))
     ) {
       logger.warnOnce(
-        styleText(
-          'yellow',
+        colors.yellow(
           `Sourcemap in "${originalFileName}" references a map file outside its package: "${filename}"`,
         ),
       )

@@ -1,4 +1,4 @@
-import { styleText } from 'node:util'
+import { colors } from './colors'
 import type { FutureOptions, ResolvedConfig } from './config'
 
 const docsURL = 'https://vite.dev'
@@ -69,12 +69,12 @@ export function warnFutureDeprecation(
   if (extraMessage) {
     msg += ` ${extraMessage}`
   }
-  msg = styleText('yellow', msg)
+  msg = colors.yellow(msg)
 
   const docs = `${docsURL}/changes/${deprecationCode[type].toLowerCase()}`
   msg +=
-    styleText('gray', `\n  ${stacktrace ? '├' : '└'}─── `) +
-    styleText('underline', docs) +
+    colors.gray(`\n  ${stacktrace ? '├' : '└'}─── `) +
+    colors.underline(docs) +
     '\n'
 
   if (stacktrace) {
@@ -90,7 +90,7 @@ export function warnFutureDeprecation(
       stacks = stacks.map(
         (i, idx) => `  ${idx === stacks.length - 1 ? '└' : '│'} ${i.trim()}`,
       )
-      msg += styleText('dim', stacks.join('\n')) + '\n'
+      msg += colors.dim(stacks.join('\n')) + '\n'
     }
   }
   config.logger.warnOnce(msg)

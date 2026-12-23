@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { OutputOptions, WatcherOptions } from 'rolldown'
 import type { DevWatchOptions } from 'rolldown/experimental'
 import { escapePath } from 'tinyglobby'
 import type { FSWatcher, WatchOptions } from '#dep-types/chokidar'
 import { withTrailingSlash } from '../shared/utils'
+import { colors } from './colors'
 import type { Logger } from './logger'
 import { arraify, normalizePath } from './utils'
 
@@ -36,11 +36,9 @@ export function resolveEmptyOutDir(
     if (!normalizePath(outDir).startsWith(withTrailingSlash(root))) {
       // warn if outDir is outside of root
       logger?.warn(
-        styleText(
-          'yellow',
-          `\n${styleText('bold', `(!)`)} outDir ${styleText(
-            'white',
-            styleText('dim', outDir),
+        colors.yellow(
+          `\n${colors.bold(`(!)`)} outDir ${colors.white(
+            colors.dim(outDir),
           )} is not inside project root and will not be emptied.\n` +
             `Use --emptyOutDir to override.\n`,
         ),

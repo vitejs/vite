@@ -1,11 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { inspect, styleText } from 'node:util'
+import { inspect } from 'node:util'
 import { cac } from 'cac'
 import type { RollupError } from 'rolldown'
 import { createBuilder } from './build'
 import type { BuildEnvironmentOptions } from './build'
+import { colors } from './colors'
 import { commandLockPlugin, createCommandLock } from './commandLock'
 import type { InlineConfig } from './config'
 import { VERSION } from './constants'
@@ -28,8 +29,7 @@ function checkNodeVersion(nodeVersion: string): boolean {
 if (!checkNodeVersion(process.versions.node)) {
   // eslint-disable-next-line no-console
   console.warn(
-    styleText(
-      'yellow',
+    colors.yellow(
       `You are using Node.js ${process.versions.node}. ` +
         `Vite requires Node.js version 20.19+ or 22.12+. ` +
         `Please upgrade your Node.js version.`,
@@ -86,9 +86,8 @@ export const stopProfiler = (
         const outPath = path.resolve(`./${fileName}.cpuprofile`)
         fs.writeFileSync(outPath, JSON.stringify(profile))
         log(
-          styleText(
-            'yellow',
-            `CPU profile written to ${styleText('white', styleText('dim', outPath))}`,
+          colors.yellow(
+            `CPU profile written to ${colors.white(colors.dim(outPath))}`,
           ),
         )
         profileSession = undefined
@@ -184,10 +183,7 @@ const convertBase = (v: any) => {
 
 function logStartupError(logger: Logger, header: string, e: RollupError) {
   logger.error(
-    styleText(
-      'red',
-      `${buildErrorMessage(e, [header], false)}\n${pad(inspect(e))}`,
-    ),
+    colors.red(`${buildErrorMessage(e, [header], false)}\n${pad(inspect(e))}`),
     { error: e },
   )
 }
@@ -266,18 +262,13 @@ cli
 
         const modeString =
           options.mode && options.mode !== 'development'
-            ? `  ${styleText('bgGreen', ` ${styleText('bold', options.mode)} `)}`
+            ? `  ${colors.bgGreen(` ${colors.bold(options.mode)} `)}`
             : ''
         const viteStartTime = global.__vite_start_time ?? false
         const startupDurationString = viteStartTime
-          ? styleText(
-              'dim',
-              `ready in ${styleText(
-                'reset',
-                styleText(
-                  'bold',
-                  String(Math.ceil(performance.now() - viteStartTime)),
-                ),
+          ? colors.dim(
+              `ready in ${colors.reset(
+                colors.bold(Math.ceil(performance.now() - viteStartTime)),
               )} ms`,
             )
           : ''
@@ -285,9 +276,8 @@ cli
           process.stdout.bytesWritten > 0 || process.stderr.bytesWritten > 0
 
         info(
-          `\n  ${styleText(
-            'green',
-            `${styleText('bold', 'VITE')} v${VERSION}`,
+          `\n  ${colors.green(
+            `${colors.bold('VITE')} v${VERSION}`,
           )}${modeString}  ${startupDurationString}\n`,
           {
             clear: !hasExistingLogs,

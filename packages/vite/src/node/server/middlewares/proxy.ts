@@ -1,9 +1,9 @@
 import type * as http from 'node:http'
-import { styleText } from 'node:util'
 import * as httpProxy from 'http-proxy-3'
 import type { Connect } from '#dep-types/connect'
 import type { HttpServer } from '..'
 import type { CommonServerOptions, ResolvedConfig } from '../..'
+import { colors } from '../../colors'
 import { createDebugger } from '../../utils'
 
 const debug = createDebugger('vite:proxy')
@@ -54,8 +54,7 @@ const rewriteOriginHeader = (
 
     if (proxyReq.headersSent) {
       config.logger.warn(
-        styleText(
-          'yellow',
+        colors.yellow(
           `Unable to rewrite Origin header as headers are already sent.`,
         ),
       )
@@ -115,7 +114,7 @@ export function proxyMiddleware(
       // When it is ws proxy, res is net.Socket
       if ('req' in res) {
         config.logger.error(
-          `${styleText('red', `http proxy error: ${res.req.url}`)}\n${err.stack}`,
+          `${colors.red(`http proxy error: ${res.req.url}`)}\n${err.stack}`,
           {
             timestamp: true,
             error: err,
@@ -129,13 +128,10 @@ export function proxyMiddleware(
             .end()
         }
       } else {
-        config.logger.error(
-          `${styleText('red', `ws proxy error:`)}\n${err.stack}`,
-          {
-            timestamp: true,
-            error: err,
-          },
-        )
+        config.logger.error(`${colors.red(`ws proxy error:`)}\n${err.stack}`, {
+          timestamp: true,
+          error: err,
+        })
         res.end()
       }
     })
@@ -145,7 +141,7 @@ export function proxyMiddleware(
 
       socket.on('error', (err) => {
         config.logger.error(
-          `${styleText('red', `ws proxy socket error:`)}\n${err.stack}`,
+          `${colors.red(`ws proxy socket error:`)}\n${err.stack}`,
           {
             timestamp: true,
             error: err,
@@ -188,7 +184,7 @@ export function proxyMiddleware(
                 }
               } catch (err) {
                 config.logger.error(
-                  `${styleText('red', `ws proxy bypass error:`)}\n${err.stack}`,
+                  `${colors.red(`ws proxy bypass error:`)}\n${err.stack}`,
                   {
                     timestamp: true,
                     error: err,

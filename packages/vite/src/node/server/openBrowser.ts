@@ -11,10 +11,10 @@
 import { exec } from 'node:child_process'
 import type { ExecOptions } from 'node:child_process'
 import { join } from 'node:path'
-import { styleText } from 'node:util'
 import open from 'open'
 import type { Options } from 'open'
 import { x } from 'tinyexec'
+import { colors } from '../colors'
 import { VITE_PACKAGE_DIR } from '../constants'
 import type { Logger } from '../logger'
 
@@ -46,10 +46,8 @@ function executeNodeScript(scriptPath: string, url: string, logger: Logger) {
   }).then(({ exitCode }) => {
     if (exitCode !== 0) {
       logger.error(
-        styleText(
-          'red',
-          `\nThe script specified as BROWSER environment variable failed.\n\n${styleText(
-            'cyan',
+        colors.red(
+          `\nThe script specified as BROWSER environment variable failed.\n\n${colors.cyan(
             scriptPath,
           )} exited with code ${exitCode}.`,
         ),

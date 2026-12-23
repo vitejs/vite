@@ -6,7 +6,6 @@ import { createServer as createHttpsServer } from 'node:https'
 import type { Socket } from 'node:net'
 import path from 'node:path'
 import type { Duplex } from 'node:stream'
-import { styleText } from 'node:util'
 import { isHostAllowed } from 'host-validation-middleware'
 import type { WebSocket as WebSocketRaw } from 'ws'
 import { WebSocketServer as WebSocketServerRaw_ } from 'ws'
@@ -18,6 +17,7 @@ import type {
   HotPayload,
 } from '#types/hmrPayload'
 import type { ResolvedConfig } from '..'
+import { colors } from '../colors'
 import { isObject } from '../utils'
 import type { NormalizedHotChannel, NormalizedHotChannelClient } from './hmr'
 import { normalizeHotChannel } from './hmr'
@@ -276,15 +276,14 @@ export function createWebSocketServer(
     wsHttpServer.on('error', (e: Error & { code: string; port: number }) => {
       if (e.code === 'EADDRINUSE') {
         config.logger.error(
-          styleText(
-            'red',
+          colors.red(
             `WebSocket server error: Port ${e.port} is already in use`,
           ),
           { error: e },
         )
       } else {
         config.logger.error(
-          styleText('red', `WebSocket server error:\n${e.stack || e.message}`),
+          colors.red(`WebSocket server error:\n${e.stack || e.message}`),
           { error: e },
         )
       }
@@ -316,7 +315,7 @@ export function createWebSocketServer(
       emitCustomEvent(parsed.event, parsed.data, socket)
     })
     socket.on('error', (err) => {
-      config.logger.error(`${styleText('red', `ws error:`)}\n${err.stack}`, {
+      config.logger.error(`${colors.red(`ws error:`)}\n${err.stack}`, {
         timestamp: true,
         error: err,
       })
@@ -337,15 +336,12 @@ export function createWebSocketServer(
   wss.on('error', (e: Error & { code: string; port: number }) => {
     if (e.code === 'EADDRINUSE') {
       config.logger.error(
-        styleText(
-          'red',
-          `WebSocket server error: Port ${e.port} is already in use`,
-        ),
+        colors.red(`WebSocket server error: Port ${e.port} is already in use`),
         { error: e },
       )
     } else {
       config.logger.error(
-        styleText('red', `WebSocket server error:\n${e.stack || e.message}`),
+        colors.red(`WebSocket server error:\n${e.stack || e.message}`),
         { error: e },
       )
     }

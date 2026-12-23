@@ -145,7 +145,7 @@ export default defineConfig({
       'error',
       {
         // TODO: remove this when we don't support Node 20 anymore
-        ignores: ['Response', 'Request', 'fetch', 'util.styleText'],
+        ignores: ['Response', 'Request', 'fetch'],
       },
     ],
     'n/process-exit-as-throw': 'error',

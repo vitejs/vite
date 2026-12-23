@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type {
   ExternalOption,
   InputOption,
@@ -31,6 +30,7 @@ import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
 import { joinUrlSegments } from '../shared/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import { BaseEnvironment } from './baseEnvironment'
+import { colors } from './colors'
 import type {
   EnvironmentOptions,
   InlineConfig,
@@ -727,8 +727,7 @@ export function resolveRolldownOptions(
     }
     if (output.sourcemap) {
       logger.warnOnce(
-        styleText(
-          'yellow',
+        colors.yellow(
           `Vite does not support "rolldownOptions.output.sourcemap". ` +
             `Please use "build.sourcemap" instead.`,
         ),
@@ -849,10 +848,8 @@ async function buildEnvironment(
   const { root, build: options } = config
 
   logger.info(
-    styleText(
-      'cyan',
-      `vite v${VERSION} ${styleText(
-        'green',
+    colors.cyan(
+      `vite v${VERSION} ${colors.green(
         `building ${environment.name} environment for ${environment.config.mode}...`,
       )}`,
     ),
@@ -869,7 +866,7 @@ async function buildEnvironment(
 
     // watch file changes with rollup
     if (options.watch) {
-      logger.info(styleText('cyan', `\nwatching for file changes...`))
+      logger.info(colors.cyan(`\nwatching for file changes...`))
 
       const resolvedOutDirs = getResolvedOutDirs(
         root,
@@ -906,11 +903,11 @@ async function buildEnvironment(
 
       watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_START') {
-          logger.info(styleText('cyan', `\nbuild started...`))
+          logger.info(colors.cyan(`\nbuild started...`))
           chunkMetadataMap.clearResetChunks()
         } else if (event.code === 'BUNDLE_END') {
           await event.result.close()
-          logger.info(styleText('cyan', `built in ${event.duration}ms.`))
+          logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
           const e = event.error
           enhanceRollupError(e)
@@ -938,7 +935,7 @@ async function buildEnvironment(
       }
     }
     logger.info(
-      `${styleText('green', `✓ built in ${displayTime(Date.now() - startTime)}`)}`,
+      `${colors.green(`✓ built in ${displayTime(Date.now() - startTime)}`)}`,
     )
     return Array.isArray(rolldownOptions.output) ? res : res[0]
   } catch (e) {
@@ -946,7 +943,7 @@ async function buildEnvironment(
     clearLine()
     if (startTime) {
       logger.error(
-        `${styleText('red', '✗')} Build failed in ${displayTime(Date.now() - startTime)}`,
+        `${colors.red('✗')} Build failed in ${displayTime(Date.now() - startTime)}`,
       )
       startTime = undefined
     }
@@ -959,21 +956,19 @@ async function buildEnvironment(
 export function enhanceRollupError(e: RollupError): void {
   const stackOnly = extractStack(e)
 
-  let msg = styleText('red', (e.plugin ? `[${e.plugin}] ` : '') + e.message)
+  let msg = colors.red((e.plugin ? `[${e.plugin}] ` : '') + e.message)
   if (e.loc && e.loc.file && e.loc.file !== e.id) {
-    msg += `\nfile: ${styleText(
-      'cyan',
+    msg += `\nfile: ${colors.cyan(
       `${e.loc.file}:${e.loc.line}:${e.loc.column}` +
         (e.id ? ` (${e.id})` : ''),
     )}`
   } else if (e.id) {
-    msg += `\nfile: ${styleText(
-      'cyan',
+    msg += `\nfile: ${colors.cyan(
       e.id + (e.loc ? `:${e.loc.line}:${e.loc.column}` : ''),
     )}`
   }
   if (e.frame) {
-    msg += `\n` + styleText('yellow', normalizeCodeFrame(e.frame))
+    msg += `\n` + colors.yellow(normalizeCodeFrame(e.frame))
   }
 
   e.message = msg
@@ -1098,8 +1093,7 @@ export function resolveBuildOutputs(
     // By this point, we know "outputs" is an Array.
     if (libOptions.formats) {
       logger.warn(
-        styleText(
-          'yellow',
+        colors.yellow(
           '"build.lib.formats" will be ignored because "build.rolldownOptions.output" is already an array format.',
         ),
       )
@@ -1184,10 +1178,10 @@ export function onRollupLog(
         environment.logger.info(message)
         return
       case 'warn':
-        environment.logger.warn(styleText('yellow', message))
+        environment.logger.warn(colors.yellow(message))
         return
       case 'error':
-        environment.logger.error(styleText('red', message))
+        environment.logger.error(colors.red(message))
         return
       case 'debug':
         debugLogger?.(message)
@@ -2013,8 +2007,7 @@ export async function createBuilder(
           await runDevTools(builder)
         } catch (e) {
           config.logger.error(
-            styleText(
-              'red',
+            colors.red(
               `Failed to run Vite DevTools: ${e?.message || e?.stack}`,
             ),
             { error: e },

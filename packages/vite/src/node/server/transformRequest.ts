@@ -1,7 +1,6 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { styleText } from 'node:util'
 import MagicString from 'magic-string'
 import type {
   ModuleType,
@@ -10,6 +9,7 @@ import type {
   SourceMap,
 } from 'rolldown'
 import { cleanUrl, slash, unwrapId } from '../../shared/utils'
+import { colors } from '../colors'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { checkPublicFile } from '../publicDir'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
@@ -356,7 +356,7 @@ async function loadAndTransform(
   if (transformResult.code === originalCode) {
     // no transform applied, keep code as-is
     debugTransform?.(
-      timeFrom(transformStart) + styleText('dim', ` [skipped] ${prettyUrl}`),
+      timeFrom(transformStart) + colors.dim(` [skipped] ${prettyUrl}`),
     )
   } else {
     debugTransform?.(`${timeFrom(transformStart)} ${prettyUrl}`)

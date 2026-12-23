@@ -1,9 +1,9 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import { walk as eswalk } from 'estree-walker'
 import { analyze } from 'periscopic'
 import type { Plugin } from 'rolldown'
 import { parseSync, type ESTree } from 'rolldown/utils'
+import { colors } from './colors'
 import { isFilePathESM, normalizePath, numberToPos } from './utils'
 
 export type NativeConfigIncompatibilityType =
@@ -275,7 +275,7 @@ export function formatNativeConfigIncompatWarning(
     `future major version of Vite:`
   const lines = items.map((it) => `  - ${describeIncompatibility(it, root)}`)
   const footer = `Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.`
-  return styleText('yellow', [`(!) ${header}`, ...lines, footer].join('\n'))
+  return colors.yellow([`(!) ${header}`, ...lines, footer].join('\n'))
 }
 
 export function createNativeConfigCompatPlugin(

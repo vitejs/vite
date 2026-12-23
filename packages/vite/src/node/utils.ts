@@ -11,7 +11,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
-import { styleText } from 'node:util'
 import remapping from '@jridgewell/remapping'
 import type { DecodedSourceMap, RawSourceMap } from '@jridgewell/remapping'
 import { decode, encode } from '@jridgewell/sourcemap-codec'
@@ -20,6 +19,7 @@ import type { Equal } from '@type-challenges/utils'
 import MagicString from 'magic-string'
 import type { Debugger } from 'obug'
 import debug from 'obug'
+import { colors } from './colors'
 
 import { createFilter as _createFilter } from '@rollup/pluginutils'
 import type { InputOption, TransformResult } from 'rolldown'
@@ -371,11 +371,11 @@ export function timeFrom(start: number, subtract = 0): string {
   const time: number | string = performance.now() - start - subtract
   const timeString = (time.toFixed(2) + `ms`).padEnd(5, ' ')
   if (time < 10) {
-    return styleText('green', timeString)
+    return colors.green(timeString)
   } else if (time < 50) {
-    return styleText('yellow', timeString)
+    return colors.yellow(timeString)
   } else {
-    return styleText('red', timeString)
+    return colors.red(timeString)
   }
 }
 
@@ -390,9 +390,9 @@ export function prettifyUrl(url: string, root: string): string {
       root,
       isAbsoluteFile ? url : fsPathFromId(url),
     )
-    return styleText('dim', file)
+    return colors.dim(file)
   } else {
-    return styleText('dim', url)
+    return colors.dim(url)
   }
 }
 

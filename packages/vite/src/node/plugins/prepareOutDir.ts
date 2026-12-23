@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import { ignoreInput } from '@voidzero-dev/vite-task-client'
 import { withTrailingSlash } from '../../shared/utils'
+import { colors } from '../colors'
 import type { Environment } from '../environment'
 import type { Plugin } from '../plugin'
 import { copyDir, emptyDir, normalizePath } from '../utils'
@@ -81,17 +81,13 @@ function prepareOutDir(
     ) {
       if (!areSeparateFolders(outDir, publicDir)) {
         environment.logger.warn(
-          styleText(
-            'yellow',
-            `\n${styleText(
-              'bold',
+          colors.yellow(
+            `\n${colors.bold(
               `(!)`,
-            )} The public directory feature may not work correctly. outDir ${styleText(
-              'white',
-              styleText('dim', outDir),
-            )} and publicDir ${styleText(
-              'white',
-              styleText('dim', publicDir),
+            )} The public directory feature may not work correctly. outDir ${colors.white(
+              colors.dim(outDir),
+            )} and publicDir ${colors.white(
+              colors.dim(publicDir),
             )} are not separate folders.\n`,
           ),
         )

@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { styleText } from 'node:util'
 import type { RawSourceMap } from '@jridgewell/remapping'
 import { dataToEsm } from '@rollup/pluginutils'
 import { WorkerWithFallback } from 'artichokie'
@@ -47,6 +46,7 @@ import {
   toOutputFilePathInJS,
 } from '../build'
 import type { LibraryOptions } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,
@@ -1792,8 +1792,7 @@ async function compilePostCSS(
           // warn here to provide a better error message.
           if (!path.isAbsolute(id)) {
             environment.logger.error(
-              styleText(
-                'red',
+              colors.red(
                 `Unable to resolve \`@import "${id}"\` from ${basedir}`,
               ),
             )
@@ -1983,7 +1982,7 @@ async function runPostCSS(
               }
             : undefined,
         )}`
-        logger.warn(styleText('yellow', msg))
+        logger.warn(colors.yellow(msg))
       }
     }
   } catch (e) {
@@ -2472,7 +2471,7 @@ async function minifyCSS(
       if (warnings.length) {
         const msgs = await formatMessages(warnings, { kind: 'warning' })
         config.logger.warn(
-          styleText('yellow', `[esbuild css minify]\n${msgs.join('\n')}`),
+          colors.yellow(`[esbuild css minify]\n${msgs.join('\n')}`),
         )
       }
       // esbuild output does return a linebreak at the end
@@ -2507,7 +2506,7 @@ async function minifyCSS(
         line: warning.loc.line,
         column: warning.loc.column - 1, // 1-based
       })}`
-      config.logger.warn(styleText('yellow', msg))
+      config.logger.warn(colors.yellow(msg))
     }
 
     // NodeJS res.code = Buffer
@@ -3608,7 +3607,7 @@ async function compileLightningCSS(
       line: warning.loc.line,
       column: warning.loc.column - 1, // 1-based
     })}`
-    environment.logger.warn(styleText('yellow', msg))
+    environment.logger.warn(colors.yellow(msg))
   }
 
   // NodeJS res.code = Buffer

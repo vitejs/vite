@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { RawSourceMap } from '@jridgewell/remapping'
 import type { InternalModuleFormat, SourceMap } from 'rolldown'
 import { resolveTsconfig } from 'rolldown/experimental'
@@ -12,6 +11,7 @@ import type {
   EsbuildTransformResult as RawEsbuildTransformResult,
 } from '#types/internal/esbuildOptions'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import type { Plugin } from '../plugin'
 import type { ViteDevServer } from '../server'
@@ -87,8 +87,7 @@ const warnTransformWithEsbuildUsageOnce = () => {
 
   // eslint-disable-next-line no-console -- logger cannot be used here
   console.warn(
-    styleText(
-      'yellow',
+    colors.yellow(
       '`transformWithEsbuild` is deprecated and will be removed in the future. ' +
         'Please migrate to `transformWithOxc`.',
     ),
@@ -451,7 +450,7 @@ export function resolveEsbuildTranspileOptions(
 }
 
 function prettifyMessage(m: EsbuildMessage, code: string): string {
-  let res = styleText('yellow', m.text)
+  let res = colors.yellow(m.text)
   if (m.location) {
     res += `\n` + generateCodeFrame(code, m.location)
   }

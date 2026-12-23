@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { stripVTControlCharacters, styleText } from 'node:util'
+import { stripVTControlCharacters } from 'node:util'
 import type {
   LogLevel,
   OutputAsset,
@@ -33,6 +33,7 @@ import {
   resolveLibFilename,
   resolveRolldownOptions,
 } from '../build'
+import { colors } from '../colors'
 import type { Logger } from '../logger'
 import { createLogger } from '../logger'
 import { injectQuery } from '../utils'
@@ -1574,8 +1575,7 @@ describe('resolveBuildOutputs', () => {
       ),
     ).toStrictEqual([{ name: 'A' }])
     expect(log.warn).toHaveBeenLastCalledWith(
-      styleText(
-        'yellow',
+      colors.yellow(
         `"build.lib.formats" will be ignored because "build.rolldownOptions.output" is already an array format.`,
       ),
     )

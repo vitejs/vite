@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import { exports, imports } from 'resolve.exports'
 import type { PartialResolvedId } from 'rolldown'
 import { viteResolvePlugin } from 'rolldown/experimental'
@@ -10,6 +9,7 @@ import {
   splitFileAndPostfix,
   withTrailingSlash,
 } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import {
   CLIENT_ENTRY,
@@ -929,8 +929,7 @@ function resolvePackageEntry(
       )
       if (resolvedEntryPoint) {
         debug?.(
-          `[package entry] ${styleText('cyan', idWithoutPostfix)} -> ${styleText(
-            'dim',
+          `[package entry] ${colors.cyan(idWithoutPostfix)} -> ${colors.dim(
             resolvedEntryPoint,
           )}${postfix !== '' ? ` (postfix: ${postfix})` : ''}`,
         )
@@ -1049,7 +1048,7 @@ function resolveDeepImport(
     )
     if (resolved) {
       debug?.(
-        `[node/deep-import] ${styleText('cyan', id)} -> ${styleText('dim', resolved)}`,
+        `[node/deep-import] ${colors.cyan(id)} -> ${colors.dim(resolved)}`,
       )
       setResolvedCache(id, resolved, options)
       return resolved

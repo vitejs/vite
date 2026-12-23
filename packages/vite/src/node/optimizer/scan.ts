@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { styleText } from 'node:util'
 import type { PartialResolvedId, Plugin } from 'rolldown'
 import { scan } from 'rolldown/experimental'
 import type { TransformOptions as OxcTransformOptions } from 'rolldown/utils'
@@ -10,6 +9,7 @@ import { transformSync } from 'rolldown/utils'
 import { glob } from 'tinyglobby'
 import { cleanUrl } from '../../shared/utils'
 import { BaseEnvironment } from '../baseEnvironment'
+import { colors } from '../colors'
 import {
   CSS_LANGS_RE,
   JS_TYPES_RE,
@@ -137,8 +137,7 @@ export function scanImports(environment: ScanEnvironment): {
         !config.input
       ) {
         environment.logger.warn(
-          styleText(
-            'yellow',
+          colors.yellow(
             '(!) Could not auto-determine entry point from rolldownOptions or html files ' +
               'and there are no explicit optimizeDeps.include patterns. ' +
               'Skipping dependency pre-bundling.',
@@ -151,7 +150,7 @@ export function scanImports(environment: ScanEnvironment): {
 
     debug?.(
       `Crawling dependencies using entries: ${entries
-        .map((entry) => `\n  ${styleText('dim', entry)}`)
+        .map((entry) => `\n  ${colors.dim(entry)}`)
         .join('')}`,
     )
     const deps: Record<string, string> = {}
@@ -184,14 +183,11 @@ export function scanImports(environment: ScanEnvironment): {
       ) {
         return
       }
-      const prependMessage = styleText(
-        'red',
-        `\
+      const prependMessage = colors.red(`\
   Failed to scan for dependencies from entries:
   ${entries.join('\n')}
 
-  `,
-      )
+  `)
       e.message = prependMessage + e.message
       throw e
     } finally {
@@ -200,11 +196,8 @@ export function scanImports(environment: ScanEnvironment): {
         const depsStr =
           Object.keys(orderedDependencies(deps))
             .sort()
-            .map(
-              (id) =>
-                `\n  ${styleText('cyan', id)} -> ${styleText('dim', deps[id])}`,
-            )
-            .join('') || styleText('dim', 'no dependencies found')
+            .map((id) => `\n  ${colors.cyan(id)} -> ${colors.dim(deps[id])}`)
+            .join('') || colors.dim('no dependencies found')
         debug(`Scan completed in ${duration}ms: ${depsStr}`)
       }
     }

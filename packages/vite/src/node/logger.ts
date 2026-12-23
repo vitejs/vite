@@ -1,8 +1,8 @@
 /* oxlint-disable no-console */
 
 import readline from 'node:readline'
-import { styleText } from 'node:util'
 import type { RollupError } from 'rolldown'
+import { colors } from './colors'
 import type { ResolvedServerUrls } from './server'
 
 export type LogType = 'error' | 'warn' | 'info'
@@ -88,14 +88,14 @@ export function createLogger(
     if (options.timestamp) {
       let tag = ''
       if (type === 'info') {
-        tag = styleText('cyan', styleText('bold', prefix))
+        tag = colors.cyan(colors.bold(prefix))
       } else if (type === 'warn') {
-        tag = styleText('yellow', styleText('bold', prefix))
+        tag = colors.yellow(colors.bold(prefix))
       } else {
-        tag = styleText('red', styleText('bold', prefix))
+        tag = colors.red(colors.bold(prefix))
       }
       const environment = options.environment ? options.environment + ' ' : ''
-      return `${styleText('dim', getTimeFormatter().format(new Date()))} ${tag} ${environment}${msg}`
+      return `${colors.dim(getTimeFormatter().format(new Date()))} ${tag} ${environment}${msg}`
     } else {
       return msg
     }
@@ -114,7 +114,7 @@ export function createLogger(
           clear()
           console[method](
             format(type, msg, options),
-            styleText('yellow', `(x${sameCount + 1})`),
+            colors.yellow(`(x${sameCount + 1})`),
           )
         } else {
           sameCount = 0
@@ -173,14 +173,9 @@ export function printServerUrls(
   info: Logger['info'],
 ): void {
   const colorUrl = (url: string) =>
-    styleText(
-      'cyan',
-      url.replace(/:(\d+)\//, (_, port) => `:${styleText('bold', port)}/`),
-    )
+    colors.cyan(url.replace(/:(\d+)\//, (_, port) => `:${colors.bold(port)}/`))
   for (const url of urls.local) {
-    info(
-      `  ${styleText('green', '➜')}  ${styleText('bold', 'Local')}:   ${colorUrl(url)}`,
-    )
+    info(`  ${colors.green('➜')}  ${colors.bold('Local')}:   ${colorUrl(url)}`)
   }
   const networkUrlMaxLength = Math.max(
     ...urls.network.map((url) => url.length),
@@ -195,21 +190,17 @@ export function printServerUrls(
           ? `${interfaceName.slice(0, maxNetworkInterfaceNameLength - 1)}…`
           : interfaceName
       suffix =
-        ' '.repeat(networkUrlMaxLength - url.length + 2) +
-        styleText('dim', label)
+        ' '.repeat(networkUrlMaxLength - url.length + 2) + colors.dim(label)
     }
     info(
-      `  ${styleText('green', '➜')}  ${styleText('bold', 'Network')}: ${colorUrl(url)}${suffix}`,
+      `  ${colors.green('➜')}  ${colors.bold('Network')}: ${colorUrl(url)}${suffix}`,
     )
   })
   if (urls.network.length === 0 && optionsHost === undefined) {
     info(
-      styleText(
-        'dim',
-        `  ${styleText('green', '➜')}  ${styleText('bold', 'Network')}: use `,
-      ) +
-        styleText('bold', '--host') +
-        styleText('dim', ' to expose'),
+      colors.dim(`  ${colors.green('➜')}  ${colors.bold('Network')}: use `) +
+        colors.bold('--host') +
+        colors.dim(' to expose'),
     )
   }
 }

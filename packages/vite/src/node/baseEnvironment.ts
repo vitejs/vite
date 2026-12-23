@@ -1,9 +1,14 @@
-import { styleText } from 'node:util'
+import { colors } from './colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from './config'
 import type { Logger } from './logger'
 import type { Plugin } from './plugin'
 
-const environmentColors = ['blue', 'magenta', 'green', 'gray'] as const
+const environmentColors = [
+  colors.blue,
+  colors.magenta,
+  colors.green,
+  colors.gray,
+]
 
 export class PartialEnvironment {
   name: string
@@ -53,7 +58,7 @@ export class PartialEnvironment {
         },
       },
     )
-    const environment = styleText('dim', `(${this.name})`)
+    const environment = colors.dim(`(${this.name})`)
     const colorIndex =
       // oxlint-disable-next-line typescript/no-misused-spread - special chars doesn't matter when calculating color index
       [...this.name].reduce((acc, c) => acc + c.charCodeAt(0), 0) %
@@ -66,25 +71,25 @@ export class PartialEnvironment {
       info(msg, opts) {
         return topLevelConfig.logger.info(msg, {
           ...opts,
-          environment: styleText(infoColor, environment),
+          environment: infoColor(environment),
         })
       },
       warn(msg, opts) {
         return topLevelConfig.logger.warn(msg, {
           ...opts,
-          environment: styleText('yellow', environment),
+          environment: colors.yellow(environment),
         })
       },
       warnOnce(msg, opts) {
         return topLevelConfig.logger.warnOnce(msg, {
           ...opts,
-          environment: styleText('yellow', environment),
+          environment: colors.yellow(environment),
         })
       },
       error(msg, opts) {
         return topLevelConfig.logger.error(msg, {
           ...opts,
-          environment: styleText('red', environment),
+          environment: colors.red(environment),
         })
       },
       clearScreen(type) {

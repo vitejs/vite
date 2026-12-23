@@ -1,6 +1,5 @@
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { styleText } from 'node:util'
 import { makeLegalIdentifier } from '@rollup/pluginutils'
 import type {
   Export,
@@ -18,6 +17,7 @@ import {
   moduleUrlToBrowserUrl,
   withTrailingSlash,
 } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_DIR,
@@ -227,7 +227,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       const moduleGraph = environment.moduleGraph
 
       if (canSkipImportAnalysis(importer)) {
-        debug?.(styleText('dim', `[skipped] ${prettifyUrl(importer, root)}`))
+        debug?.(colors.dim(`[skipped] ${prettifyUrl(importer, root)}`))
         return null
       }
 
@@ -279,8 +279,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           handlePrunedModules(prunedImports, environment)
         }
         debug?.(
-          `${timeFrom(msAtStart)} ${styleText(
-            'dim',
+          `${timeFrom(msAtStart)} ${colors.dim(
             `[no imports] ${prettifyUrl(importer, root)}`,
           )}`,
         )
@@ -643,8 +642,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                   // a dynamic import, then it is an internal Vite error
                   if (depInfo?.isDynamicEntry) {
                     config.logger.error(
-                      styleText(
-                        'red',
+                      colors.red(
                         `Vite Error, ${browserUrl} optimized info should be defined`,
                       ),
                     )
@@ -735,17 +733,12 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               if (!hasViteIgnore) {
                 this.warn(
                   `\n` +
-                    styleText('cyan', importerModule.file || '') +
+                    colors.cyan(importerModule.file) +
                     `\n` +
-                    styleText(
-                      'reset',
-                      generateCodeFrame(source, start, end) || '',
-                    ) +
-                    styleText(
-                      'yellow',
+                    colors.reset(generateCodeFrame(source, start, end)) +
+                    colors.yellow(
                       `\nThe above dynamic import cannot be analyzed by Vite.\n` +
-                        `See ${styleText(
-                          'blue',
+                        `See ${colors.blue(
                           `https://vite.dev/guide/features#dynamic-import`,
                         )} ` +
                         `for supported dynamic import formats. ` +
@@ -906,8 +899,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       }
 
       debug?.(
-        `${timeFrom(msAtStart)} ${styleText(
-          'dim',
+        `${timeFrom(msAtStart)} ${colors.dim(
           `[${importedUrls.size} imports rewritten] ${prettifyUrl(
             importer,
             root,
@@ -1079,8 +1071,7 @@ export function transformCjsImport(
     !node.exported
   ) {
     config.logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `\nUnable to interop \`${importExp}\` in ${importer}, this may lose module exports. Please export "${rawUrl}" as ESM or use named exports instead, e.g. \`export { A, B } from "${rawUrl}"\``,
       ),
     )

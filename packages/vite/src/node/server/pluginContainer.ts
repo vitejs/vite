@@ -33,7 +33,6 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { styleText } from 'node:util'
 import type { RawSourceMap } from '@jridgewell/remapping'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
@@ -68,6 +67,7 @@ import { parseAst as rolldownParseAst } from 'rolldown/parseAst'
 import type { ESTree } from 'rolldown/utils'
 import type { FSWatcher } from '#dep-types/chokidar'
 import { cleanUrl, unwrapId } from '../../shared/utils'
+import { colors } from '../colors'
 import type { PluginHookUtils } from '../config'
 import { FS_PREFIX, VERSION as viteVersion } from '../constants'
 import {
@@ -467,9 +467,8 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       if (!this._seenResolves[key]) {
         this._seenResolves[key] = true
         debugResolve(
-          `${timeFrom(resolveStart)} ${styleText('cyan', rawId)} -> ${styleText(
-            'dim',
-            id || '',
+          `${timeFrom(resolveStart)} ${colors.cyan(rawId)} -> ${colors.dim(
+            id,
           )}`,
         )
       }
@@ -747,7 +746,7 @@ export class BasicMinimalPluginContext<Meta = PluginContextMeta> {
     const log = this._normalizeRawLog(rawLog)
     const msg = buildErrorMessage(
       log,
-      [styleText('yellow', `warning: ${log.message}`)],
+      [colors.yellow(`warning: ${log.message}`)],
       false,
     )
     this._logger.warn(msg, { clear: true, timestamp: true })
@@ -999,8 +998,7 @@ class PluginContext
           errLocation = numberToPos(this._activeCode, pos)
         } catch (err2) {
           this.environment.logger.error(
-            styleText(
-              'red',
+            colors.red(
               `Error in error handler:\n${err2.stack || err2.message}\n`,
             ),
             // print extra newline to separate the two errors
@@ -1082,11 +1080,9 @@ class PluginContext
 
   _warnIncompatibleMethod(method: string): void {
     this.environment.logger.warn(
-      styleText('cyan', `[plugin:${this._plugin.name}] `) +
-        styleText(
-          'yellow',
-          `context method ${styleText(
-            'bold',
+      colors.cyan(`[plugin:${this._plugin.name}] `) +
+        colors.yellow(
+          `context method ${colors.bold(
             `${method}()`,
           )} is not supported in serve mode. This plugin is likely not vite-compatible.`,
         ),

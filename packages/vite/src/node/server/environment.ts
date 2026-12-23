@@ -1,10 +1,10 @@
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { FetchFunctionOptions, FetchResult } from 'vite/module-runner'
 import type { FSWatcher } from '#dep-types/chokidar'
 import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
 import { cleanUrl, promiseWithResolvers, unwrapId } from '../../shared/utils'
 import { BaseEnvironment } from '../baseEnvironment'
+import { colors } from '../colors'
 import type {
   EnvironmentOptions,
   ResolvedConfig,
@@ -370,8 +370,8 @@ export class DevEnvironment extends BaseEnvironment {
     ) {
       mod.lastHMRInvalidationReceived = true
       this.logger.info(
-        styleText('yellow', `hmr invalidate `) +
-          styleText('dim', m.path) +
+        colors.yellow(`hmr invalidate `) +
+          colors.dim(m.path) +
           (m.message ? ` ${m.message}` : ''),
         { timestamp: true },
       )

@@ -1,5 +1,4 @@
 import { isAbsolute, posix } from 'node:path'
-import { styleText } from 'node:util'
 import MagicString from 'magic-string'
 import picomatch from 'picomatch'
 import type { CustomPluginOptions, RollupError } from 'rolldown'
@@ -11,6 +10,7 @@ import { escapePath, glob } from 'tinyglobby'
 import { stringifyQuery } from 'ufo'
 import type { GeneralImportGlobOptions } from '#types/importGlob'
 import { slash } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import type { Environment } from '../environment'
 import type { Logger } from '../logger'
@@ -222,8 +222,7 @@ function parseGlobOptions(
       ? `, import: 'default'`
       : ''
     logger.warn(
-      styleText(
-        'yellow',
+      colors.yellow(
         `The glob option "as" has been deprecated in favour of "query". Please update \`as: '${opts.as}'\` to \`query: '?${opts.as}'${importSuggestion}\`.`,
       ),
     )

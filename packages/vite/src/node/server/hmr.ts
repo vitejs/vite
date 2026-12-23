@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { styleText } from 'node:util'
 import type { RollupError } from 'rolldown'
 import type { CustomPayload, HotPayload, Update } from '#types/hmrPayload'
 import type { InferCustomEventPayload, ViteDevServer } from '..'
@@ -11,6 +10,7 @@ import type {
   InvokeSendData,
 } from '../../shared/invokeMethods'
 import { withTrailingSlash } from '../../shared/utils'
+import { colors } from '../colors'
 import { CLIENT_DIR } from '../constants'
 import {
   ignoreDeprecationWarnings,
@@ -433,10 +433,9 @@ export async function handleHMRUpdate(
     getEnvFilesForMode(config.mode, config.envDir).includes(file)
   if (isConfig || isConfigDependency || isEnv) {
     // auto restart server
-    debugHmr?.(`[config change] ${styleText('dim', shortFile)}`)
+    debugHmr?.(`[config change] ${colors.dim(shortFile)}`)
     config.logger.info(
-      styleText(
-        'green',
+      colors.green(
         `${normalizePath(
           path.relative(process.cwd(), file),
         )} changed, restarting server...`,
@@ -446,12 +445,12 @@ export async function handleHMRUpdate(
     try {
       await restartServerWithUrls(server)
     } catch (e) {
-      config.logger.error(styleText('red', e))
+      config.logger.error(colors.red(e))
     }
     return
   }
 
-  debugHmr?.(`[file change] ${styleText('dim', shortFile)}`)
+  debugHmr?.(`[file change] ${colors.dim(shortFile)}`)
 
   // (dev only) the client itself cannot be hot updated.
   if (file.startsWith(withTrailingSlash(normalizedClientDir))) {
@@ -634,7 +633,7 @@ export async function handleHMRUpdate(
         // html file cannot be hot updated
         if (file.endsWith('.html') && environment.name === 'client') {
           environment.logger.info(
-            styleText('green', `page reload `) + styleText('dim', shortFile),
+            colors.green(`page reload `) + colors.dim(shortFile),
             {
               clear: true,
               timestamp: true,
@@ -649,7 +648,7 @@ export async function handleHMRUpdate(
         } else {
           // loaded but not in the module graph, probably not js
           debugHmr?.(
-            `(${environment.name}) [no modules matched] ${styleText('dim', shortFile)}`,
+            `(${environment.name}) [no modules matched] ${colors.dim(shortFile)}`,
           )
         }
         return
@@ -758,10 +757,10 @@ export function updateModules(
   if (needFullReload || isClientHtmlChange) {
     const reason =
       typeof needFullReload === 'string'
-        ? styleText('dim', ` (${needFullReload})`)
+        ? colors.dim(` (${needFullReload})`)
         : ''
     environment.logger.info(
-      styleText('green', `page reload `) + styleText('dim', file) + reason,
+      colors.green(`page reload `) + colors.dim(file) + reason,
       { clear: !firstInvalidatedBy, timestamp: true },
     )
     hot.send({
@@ -778,22 +777,17 @@ export function updateModules(
   }
 
   if (updates.length === 0) {
-    debugHmr?.(
-      styleText('yellow', `no update happened `) + styleText('dim', file),
-    )
+    debugHmr?.(colors.yellow(`no update happened `) + colors.dim(file))
     return
   }
 
   const filePaths = [...new Set(updates.map((u) => u.path))]
   const { formatted, truncated } = formatAndTruncateFileList(filePaths)
   if (truncated) debugHmr?.(`hmr update ${filePaths.join(', ')}`)
-  environment.logger.info(
-    styleText('green', `hmr update `) + styleText('dim', formatted),
-    {
-      clear: !firstInvalidatedBy,
-      timestamp: true,
-    },
-  )
+  environment.logger.info(colors.green(`hmr update `) + colors.dim(formatted), {
+    clear: !firstInvalidatedBy,
+    timestamp: true,
+  })
   hot.send({
     type: 'update',
     updates,
@@ -828,8 +822,7 @@ function propagateUpdate(
   // been loaded in the browser and we should stop propagation.
   if (node.id && node.isSelfAccepting === undefined) {
     debugHmr?.(
-      `[propagate update] stop propagation because not analyzed: ${styleText(
-        'dim',
+      `[propagate update] stop propagation because not analyzed: ${colors.dim(
         node.id,
       )}`,
     )
@@ -959,8 +952,8 @@ function isNodeWithinCircularImports(
           ...nodeChain.slice(importerIndex, -1).reverse(),
         ]
         debugHmr(
-          styleText('yellow', `circular imports detected: `) +
-            importChain.map((m) => styleText('dim', m.url)).join(' -> '),
+          colors.yellow(`circular imports detected: `) +
+            importChain.map((m) => colors.dim(m.url)).join(' -> '),
         )
       }
       return true
@@ -991,7 +984,7 @@ export function handlePrunedModules(
   mods.forEach((mod) => {
     mod.lastHMRTimestamp = t
     mod.lastHMRInvalidationReceived = false
-    debugHmr?.(`[dispose] ${styleText('dim', mod.file || '')}`)
+    debugHmr?.(`[dispose] ${colors.dim(mod.file)}`)
   })
   hot.send({
     type: 'prune',

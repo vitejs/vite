@@ -1,5 +1,4 @@
 import fsp from 'node:fs/promises'
-import { styleText } from 'node:util'
 import type { ExistingRawSourceMap } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '..'
@@ -8,6 +7,7 @@ import {
   NULL_BYTE_PLACEHOLDER,
 } from '../../../shared/constants'
 import { cleanUrl, unwrapId, withTrailingSlash } from '../../../shared/utils'
+import { colors } from '../../colors'
 import {
   DEP_VERSION_RE,
   ERR_FILE_NOT_FOUND_IN_OPTIMIZED_DEP_DIR,
@@ -157,8 +157,7 @@ export function transformMiddleware(
     } catch (e) {
       if (e instanceof URIError) {
         server.config.logger.warn(
-          styleText(
-            'yellow',
+          colors.yellow(
             `Malformed URI sequence in request URL: ${removeTimestampQuery(req.url!)}`,
           ),
         )
@@ -331,7 +330,7 @@ export function transformMiddleware(
           res.statusCode = 404
           res.end()
         }
-        server.config.logger.warn(styleText('yellow', e.message))
+        server.config.logger.warn(colors.yellow(e.message))
         return
       }
       if (e?.code === ERR_LOAD_URL) {
@@ -369,31 +368,27 @@ export function transformMiddleware(
       if (urlRE.test(url)) {
         warning =
           `Assets in the public directory are served at the root path.\n` +
-          `Instead of ${styleText('cyan', rawUrl)}, use ${styleText(
-            'cyan',
+          `Instead of ${colors.cyan(rawUrl)}, use ${colors.cyan(
             rawUrl.replace(publicPath, '/'),
           )}.`
       } else {
         warning =
           'Assets in public directory cannot be imported from JavaScript.\n' +
-          `If you intend to import that asset, put the file in the src directory, and use ${styleText(
-            'cyan',
+          `If you intend to import that asset, put the file in the src directory, and use ${colors.cyan(
             rawUrl.replace(publicPath, '/src/'),
-          )} instead of ${styleText('cyan', rawUrl)}.\n` +
-          `If you intend to use the URL of that asset, use ${styleText(
-            'cyan',
+          )} instead of ${colors.cyan(rawUrl)}.\n` +
+          `If you intend to use the URL of that asset, use ${colors.cyan(
             injectQuery(rawUrl.replace(publicPath, '/'), 'url'),
           )}.`
       }
     } else {
       warning =
         `Files in the public directory are served at the root path.\n` +
-        `Instead of ${styleText('cyan', url)}, use ${styleText(
-          'cyan',
+        `Instead of ${colors.cyan(url)}, use ${colors.cyan(
           url.replace(publicPath, '/'),
         )}.`
     }
 
-    server.config.logger.warn(styleText('yellow', warning))
+    server.config.logger.warn(colors.yellow(warning))
   }
 }

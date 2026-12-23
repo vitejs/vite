@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { promisify, styleText } from 'node:util'
+import { promisify } from 'node:util'
 import { ignoreInput, ignoreOutput } from '@voidzero-dev/vite-task-client'
 import {
   type RolldownOptions,
@@ -13,6 +13,7 @@ import {
 import { isDynamicPattern } from 'tinyglobby'
 import type { DepsOptimizerEsbuildOptions } from '#types/internal/esbuildOptions'
 import { isWindows, withTrailingSlash } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
@@ -281,8 +282,7 @@ export async function optimizeDeps(
   const log = asCommand ? config.logger.info : debug
 
   config.logger.warn(
-    styleText(
-      'yellow',
+    colors.yellow(
       'manually calling optimizeDeps is deprecated. This is done automatically and does not need to be called manually.',
     ),
   )
@@ -304,7 +304,7 @@ export async function optimizeDeps(
   await addManuallyIncludedOptimizeDeps(environment, deps)
 
   const depsString = depsLogString(Object.keys(deps))
-  log?.(styleText('green', `Optimizing dependencies:\n  ${depsString}`))
+  log?.(colors.green(`Optimizing dependencies:\n  ${depsString}`))
 
   const depsInfo = toDiscoveredDependencies(environment, deps)
 
@@ -443,7 +443,7 @@ export async function loadCachedDepOptimizationMetadata(
 
   // Start with a fresh cache
   debug?.(
-    `(${environment.name}) ${styleText('green', `removing old cache dir ${depsCacheDir}`)}`,
+    `(${environment.name}) ${colors.green(`removing old cache dir ${depsCacheDir}`)}`,
   )
   await fsp.rm(depsCacheDir, { recursive: true, force: true })
 }
@@ -467,9 +467,8 @@ export function discoverProjectDependencies(environment: ScanEnvironment): {
           `The following dependencies are imported but could not be resolved:\n\n  ${missingIds
             .map(
               (id) =>
-                `${styleText('cyan', id)} ${styleText(
-                  'white',
-                  styleText('dim', `(imported by ${missing[id]})`),
+                `${colors.cyan(id)} ${colors.white(
+                  colors.dim(`(imported by ${missing[id]})`),
                 )}`,
             )
             .join(`\n  `)}\n\nAre they installed?`,
@@ -506,7 +505,7 @@ export function toDiscoveredDependencies(
 }
 
 export function depsLogString(qualifiedIds: string[]): string {
-  return styleText('yellow', qualifiedIds.join(`, `))
+  return colors.yellow(qualifiedIds.join(`, `))
 }
 
 /**
@@ -532,7 +531,7 @@ export function runOptimizeDeps(
 
   // a hint for Node.js
   // all files in the cache directory should be recognized as ES modules
-  debug?.(styleText('green', `creating package.json in ${processingCacheDir}`))
+  debug?.(colors.green(`creating package.json in ${processingCacheDir}`))
   fs.writeFileSync(
     path.resolve(processingCacheDir, 'package.json'),
     `{\n  "type": "module"\n}\n`,
@@ -559,7 +558,7 @@ export function runOptimizeDeps(
       cleaned = true
       // No need to wait, we can clean up in the background because temp folders
       // are unique per run
-      debug?.(styleText('green', `removing cache dir ${processingCacheDir}`))
+      debug?.(colors.green(`removing cache dir ${processingCacheDir}`))
       try {
         // When exiting the process, `fsp.rm` may not take effect, so we use `fs.rmSync`
         fs.rmSync(processingCacheDir, { recursive: true, force: true })
@@ -586,10 +585,7 @@ export function runOptimizeDeps(
       // Rewire the file paths from the temporary processing dir to the final deps cache dir
       const dataPath = path.join(processingCacheDir, METADATA_FILENAME)
       debug?.(
-        styleText(
-          'green',
-          `creating ${METADATA_FILENAME} in ${processingCacheDir}`,
-        ),
+        colors.green(`creating ${METADATA_FILENAME} in ${processingCacheDir}`),
       )
       fs.writeFileSync(
         dataPath,
@@ -608,37 +604,27 @@ export function runOptimizeDeps(
       const depsCacheDirPresent = fs.existsSync(depsCacheDir)
       if (isWindows) {
         if (depsCacheDirPresent) {
-          debug?.(
-            styleText('green', `renaming ${depsCacheDir} to ${temporaryPath}`),
-          )
+          debug?.(colors.green(`renaming ${depsCacheDir} to ${temporaryPath}`))
           await safeRename(depsCacheDir, temporaryPath)
         }
         debug?.(
-          styleText(
-            'green',
-            `renaming ${processingCacheDir} to ${depsCacheDir}`,
-          ),
+          colors.green(`renaming ${processingCacheDir} to ${depsCacheDir}`),
         )
         await safeRename(processingCacheDir, depsCacheDir)
       } else {
         if (depsCacheDirPresent) {
-          debug?.(
-            styleText('green', `renaming ${depsCacheDir} to ${temporaryPath}`),
-          )
+          debug?.(colors.green(`renaming ${depsCacheDir} to ${temporaryPath}`))
           fs.renameSync(depsCacheDir, temporaryPath)
         }
         debug?.(
-          styleText(
-            'green',
-            `renaming ${processingCacheDir} to ${depsCacheDir}`,
-          ),
+          colors.green(`renaming ${processingCacheDir} to ${depsCacheDir}`),
         )
         fs.renameSync(processingCacheDir, depsCacheDir)
       }
 
       // Delete temporary path in the background
       if (depsCacheDirPresent) {
-        debug?.(styleText('green', `removing cache temp dir ${temporaryPath}`))
+        debug?.(colors.green(`removing cache temp dir ${temporaryPath}`))
         fsp.rm(temporaryPath, { recursive: true, force: true })
       }
     },
@@ -753,8 +739,7 @@ export function runOptimizeDeps(
           // return an empty result instead
           return cancelledResult
         }
-        const prependMessage = styleText(
-          'red',
+        const prependMessage = colors.red(
           'Error during dependency optimization:\n\n',
         )
         e.message = prependMessage + e.message
@@ -909,7 +894,7 @@ export async function addManuallyIncludedOptimizeDeps(
     const unableToOptimize = (id: string, msg: string) => {
       if (optimizeDepsInclude.includes(id)) {
         logger.warn(
-          `${msg}: ${styleText('cyan', id)}, present in ${environment.name} 'optimizeDeps.include'`,
+          `${msg}: ${colors.cyan(id)}, present in ${environment.name} 'optimizeDeps.include'`,
         )
       }
     }

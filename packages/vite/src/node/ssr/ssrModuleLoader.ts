@@ -1,4 +1,3 @@
-import { styleText } from 'node:util'
 import type { EvaluatedModuleNode } from 'vite/module-runner'
 import {
   ESModulesEvaluator,
@@ -7,6 +6,7 @@ import {
 } from 'vite/module-runner'
 import { isRunnableDevEnvironment } from '../../node'
 import { unwrapId } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ViteDevServer } from '../server'
 import type { DevEnvironment } from '../server/environment'
 import type { NormalizedServerHotChannel } from '../server/hmr'
@@ -59,10 +59,7 @@ async function instantiateModule(
 
     environment.logger.error(
       buildErrorMessage(e, [
-        styleText(
-          'red',
-          `Error when evaluating SSR module ${url}: ${e.message}`,
-        ),
+        colors.red(`Error when evaluating SSR module ${url}: ${e.message}`),
       ]),
       {
         timestamp: true,

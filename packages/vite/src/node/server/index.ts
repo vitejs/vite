@@ -7,7 +7,6 @@ import { get as httpsGet } from 'node:https'
 import type * as net from 'node:net'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { styleText } from 'node:util'
 import { disableCache, ignoreInput } from '@voidzero-dev/vite-task-client'
 import chokidar from 'chokidar'
 import connect from 'connect'
@@ -22,6 +21,7 @@ import type {
   ForwardConsoleOptions,
   ResolvedForwardConsoleOptions,
 } from '../../shared/forwardConsole'
+import { colors } from '../colors'
 import type { InlineConfig, ResolvedConfig } from '../config'
 import { isResolvedConfig, resolveConfig } from '../config'
 import {
@@ -610,9 +610,7 @@ export async function _createServer(
     : createNoopWatcher(resolvedWatchOptions)
 
   watcher.on('error', (error: Error) => {
-    config.logger.error(
-      styleText('red', `file watcher error: ${error.message}`),
-    )
+    config.logger.error(colors.red(`file watcher error: ${error.message}`))
   })
 
   const environments: Record<string, DevEnvironment> = {}
@@ -1431,9 +1429,8 @@ export async function resolveServerOptions(
   if (server.origin?.endsWith('/')) {
     server.origin = server.origin.slice(0, -1)
     logger.warn(
-      styleText(
-        'yellow',
-        `${styleText('bold', '(!)')} server.origin should not end with "/". Using "${
+      colors.yellow(
+        `${colors.bold('(!)')} server.origin should not end with "/". Using "${
           server.origin
         }" instead.`,
       ),
@@ -1448,9 +1445,8 @@ export async function resolveServerOptions(
       process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
     if (RESERVED_ALLOWED_HOSTS_CHARACTERS_RE.test(rawAdditionalHosts)) {
       logger.warn(
-        styleText(
-          'yellow',
-          `${styleText('bold', '(!)')} Skipping additional allowed hosts from environment variable due to reserved characters. Received: "${rawAdditionalHosts}".`,
+        colors.yellow(
+          `${colors.bold('(!)')} Skipping additional allowed hosts from environment variable due to reserved characters. Received: "${rawAdditionalHosts}".`,
         ),
       )
     } else {
