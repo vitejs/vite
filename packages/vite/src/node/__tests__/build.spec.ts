@@ -458,6 +458,46 @@ describe('build', () => {
     })
   }
 
+  for (const entryFirst of [false, true]) {
+    test(`a small ?url entry emits the asset in either load order (entry first: ${entryFirst})`, async () => {
+      const root = resolve(dirname, 'packages/build-project')
+      const assetId = normalizePath(resolve(root, 'asset.txt'))
+      const input = `${assetId}?url`
+      let importedCode: string | null | undefined
+
+      const result = (await build({
+        root,
+        logLevel: 'silent',
+        input,
+        build: { write: false },
+        plugins: [
+          {
+            name: 'asset-entry-load-order',
+            enforce: 'pre',
+            async load(id) {
+              if (id === input && !entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+            async transform(_, id) {
+              if (id === input && entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      expect(importedCode).toContain('data:text/plain;base64,')
+      expect(result.output).toContainEqual(
+        expect.objectContaining({
+          type: 'asset',
+          originalFileNames: ['asset.txt'],
+        }),
+      )
+    })
+  }
+
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
       (filename) => injectQuery(filename, 'dpl=id'),
@@ -2433,18 +2473,18 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
   const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
   const entry = resolve(root, 'entry.js')
   const original = await fsp.readFile(entry, 'utf-8')
+  const failing = original + '\n// fail\n'
+  const passing = original + '\n// pass\n'
 
-  let builds = 0
-  const closedBundles: number[] = []
-  const waitForBuilds = (count: number) =>
+  // A single write can trigger multiple rebuilds because truncating the file
+  // and writing to it are separate changes. Identify builds by the entry
+  // content they used instead of by how many builds have run.
+  let content: string
+  let failed: boolean
+  const closedBuilds: { content: string; failed: boolean }[] = []
+  const waitForClosedBuild = (build: { content: string; failed: boolean }) =>
     vi.waitFor(() => {
-      expect(builds).toBe(count)
-    }, 10_000)
-  const waitForClosedBundles = (count: number) =>
-    vi.waitFor(() => {
-      expect(closedBundles).toStrictEqual(
-        Array.from({ length: count }, (_, i) => i + 1),
-      )
+      expect(closedBuilds).toContainEqual(build)
     }, 10_000)
 
   const watcher = await build({
@@ -2460,13 +2500,19 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
       {
         name: 'test-closeBundle-on-watch-error',
         buildStart() {
-          builds++
+          failed = false
+        },
+        transform(code, id) {
+          if (id === normalizePath(entry)) content = code
         },
         generateBundle() {
-          if (builds === 2) throw new Error('generateBundle failed')
+          if (content === failing) {
+            failed = true
+            throw new Error('generateBundle failed')
+          }
         },
         closeBundle() {
-          closedBundles.push(builds)
+          closedBuilds.push({ content, failed })
         },
       },
     ],
@@ -2477,21 +2523,16 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
     await fsp.writeFile(entry, original)
   })
 
-  // build 1 passes
-  await waitForBuilds(1)
-  await waitForClosedBundles(1)
+  // the initial build passes
+  await waitForClosedBuild({ content: original, failed: false })
 
-  // build 2 fails in `generateBundle` — `closeBundle` must still run
-  await fsp.writeFile(entry, original + '\n// rebuild 2\n')
-  await waitForBuilds(2)
-  await waitForClosedBundles(2)
+  // the rebuild fails in `generateBundle` — `closeBundle` must still run
+  await fsp.writeFile(entry, failing)
+  await waitForClosedBuild({ content: failing, failed: true })
 
-  // build 3 passes
-  await fsp.writeFile(entry, original + '\n// rebuild 3\n')
-  await waitForBuilds(3)
-  await waitForClosedBundles(3)
-
-  expect(closedBundles).toStrictEqual([1, 2, 3])
+  // a later rebuild passes
+  await fsp.writeFile(entry, passing)
+  await waitForClosedBuild({ content: passing, failed: false })
 })
 
 for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {

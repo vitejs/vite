@@ -158,7 +158,7 @@ describe('the shared client on real updates', () => {
       expect(bundled.reloadNeeded()).toStrictEqual([])
     })
 
-    it('asks for the update it missed when a push skips a generation', async ({
+    it('catches up with a push that went out before it connected', async ({
       runner,
       environment,
       bundled,
@@ -176,17 +176,55 @@ describe('the shared client on real updates', () => {
       ).mockResolvedValueOnce()
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
-      const pullsBefore = bundled.pulls().length
+      await bundled.settle(late)
+      expect(log).toStrictEqual(['dep 2'])
+      expect(bundled.runtime(late).knownGen).toBe(missed.gen)
+
       const push = await bundled.edit('other.js', selfAccepting('other 2'))
       await bundled.settle(late)
-
-      // the first pull names the generation of the output, so its answer
-      // brings the change of `dep.js` in a catch-up
-      const [firstPull] = bundled.pulls().slice(pullsBefore)
-      expect(Number(firstPull.get('g'))).toBeLessThan(missed.gen)
-      expect(log).toStrictEqual(['other 2', 'dep 2'])
+      expect(log).toStrictEqual(['dep 2', 'other 2'])
       expect(bundled.runtime(late).knownGen).toBe(push.gen)
       expect(bundled.runtime(late).appliedGen).toBe(push.gen)
+      expect(bundled.reloadNeeded()).toStrictEqual([])
+    })
+  })
+
+  describe('edits during the pulls of an update', () => {
+    it.override('files', {
+      'main.js': `import './a.js'\nimport './b.js'\nimport './c.js'\nexport { log } from './log.js'\n`,
+      'log.js': `export const log = []\n`,
+      'a.js': selfAccepting('a 1'),
+      'b.js': selfAccepting('b 1'),
+      'c.js': selfAccepting('c 1'),
+    })
+
+    it('keeps walking while each pull brings a newer edit', async ({
+      runner,
+      bundled,
+    }) => {
+      const { log } = await runner.import('/main.js')
+
+      const firstPull = bundled.holdPull(() => true, 'render-later')
+      await bundled.edit('a.js', selfAccepting('a 2'))
+      await firstPull.reached
+
+      // the pushes are late, so only the catch-up in a pull's answer has the edits
+      const pushes = bundled.holdPushes()
+      const secondPull = bundled.holdPull(() => true, 'render-later')
+      await bundled.edit('b.js', selfAccepting('b 2'))
+      firstPull.release()
+      await secondPull.reached
+      await bundled.edit('c.js', selfAccepting('c 2'))
+      secondPull.release()
+      await bundled.settle()
+
+      expect(log).toStrictEqual(['a 2', 'b 2', 'c 2'])
+      expect(bundled.reloadNeeded()).toStrictEqual([])
+
+      // the late pushes bring nothing new
+      for (let i = 0; i < 2; i++) pushes.deliver(await pushes.next())
+      await bundled.settle()
+      expect(log).toHaveLength(3)
       expect(bundled.reloadNeeded()).toStrictEqual([])
     })
   })
@@ -431,6 +469,49 @@ describe('the shared client on real updates', () => {
   })
 })
 
+describe('the channel that in-process runners share', () => {
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\nimport.meta.hot.accept()\n`,
+    'dep.js': `export const value = 'dep 1'\n`,
+  })
+
+  it('brings each push once to each of two runners', async ({
+    runner,
+    bundled,
+  }) => {
+    const second = bundled.openRunner()
+    await runner.import('/main.js')
+    await second.import('/main.js')
+
+    await bundled.edit('dep.js', `export const value = 'dep 2'\n`)
+    for (const each of [runner, second]) {
+      await bundled.settle(each)
+      expect(each._bundledDevHmrClient!.handlePush).toHaveBeenCalledOnce()
+      expect((await each.import('/main.js')).value).toBe('dep 2')
+    }
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('brings a build error to the runner, and then the fix', async ({
+    root,
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    const logged = promiseWithResolvers<unknown>()
+    vi.spyOn(runner.hmrClient!.logger, 'error').mockImplementation(
+      logged.resolve,
+    )
+
+    fs.writeFileSync(path.join(root, 'dep.js'), 'export const value =\n')
+    expect(await logged.promise).toContain('Build failed')
+
+    await bundled.edit('dep.js', `export const value = 'dep 2'\n`)
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 2')
+  })
+})
+
 describe('payloads of a lazy import', () => {
   it.override('files', {
     'main.js': `export const load = () => import('./lazy.js')\n`,
@@ -531,10 +612,7 @@ describe('payloads of a lazy import', () => {
       const newEntry = await runner.import('/main.js')
       const newRuntime = bundled.runtime()
       expect(newRuntime).not.toBe(oldRuntime)
-      expect(resetClient).toHaveBeenCalledExactlyOnceWith(
-        oldRuntime.clientId,
-        newRuntime.clientId,
-      )
+      expect(resetClient).toHaveBeenCalledExactlyOnceWith()
       expect(newEntry).not.toBe(oldEntry)
       expect((await newEntry.load()).value).toBe('lazy')
       expect(newRuntime.reloadReason).toBeUndefined()
@@ -718,33 +796,6 @@ describe('a full reload of a runner', () => {
 
     await bundled.edit('dep.js', dep('dep 3'))
     await bundled.settle()
-    expect((await runner.import('/main.js')).value).toBe('dep 3')
-    expect(bundled.reloadNeeded()).toStrictEqual([])
-  })
-
-  it('keeps counting the pushes of the connection', async ({
-    runner,
-    environment,
-    bundled,
-  }) => {
-    const bundledDev = environment.bundledDev!
-    await runner.import('/main.js')
-    // the connection already got a push
-    await bundled.edit('dep.js', dep('dep 2'))
-    await bundled.settle()
-
-    const resetClient = holdResetClient(bundledDev)
-    const pushes = countPushes(bundledDev)
-    environment.hot.send({ type: 'full-reload', path: '*' })
-    await resetClient.reached
-    // the runner reset its runtime, and the server has not replaced it yet
-    const sent = pushes()
-    const push = bundled.edit('dep.js', dep('dep 3'))
-    await vi.waitFor(() => expect(pushes()).toBeGreaterThan(sent))
-    resetClient.release()
-    await push
-    await bundled.settle()
-
     expect((await runner.import('/main.js')).value).toBe('dep 3')
     expect(bundled.reloadNeeded()).toStrictEqual([])
   })
