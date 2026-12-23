@@ -1,18 +1,20 @@
-import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { Miniflare } from 'miniflare'
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
 const isTest = !!process.env.TEST
 
 export async function createServer(port) {
-  const mf = new Miniflare({
-    scriptPath: path.resolve(__dirname, 'dist/worker/entry-worker.js'),
-    port,
-    modules: true,
-    compatibilityFlags: ['nodejs_compat'],
-  })
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      scriptPath: path.resolve(
+        import.meta.dirname,
+        'dist/worker/entry-worker.js',
+      ),
+      port,
+      modules: true,
+      compatibilityFlags: ['nodejs_compat'],
+    }),
+  )
   await mf.ready
   return { mf }
 }

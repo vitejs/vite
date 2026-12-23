@@ -9,13 +9,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "vue": "^3.5.17"
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.0-beta.2",
-    "@vue/tsconfig": "^0.7.0",
-    "typescript": "~5.8.3",
-    "vite": "^7.0.0-beta.2",
-    "vue-tsc": "^2.2.10"
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/tsconfig": "^0.9.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.5",
+    "vue-tsc": "^3.4.3"
   }
 }

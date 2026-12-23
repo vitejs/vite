@@ -1,9 +1,10 @@
-import { fileURLToPath } from 'node:url'
-import path from 'node:path'
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createServer } from '../../server'
+import { DevEnvironment } from '../../server/environment'
 import { normalizePath } from '../../utils'
 
 const root = fileURLToPath(new URL('./', import.meta.url))
@@ -17,7 +18,7 @@ async function createDevServer() {
       noDiscovery: true,
     },
   })
-  server.pluginContainer.buildStart({})
+  await server.environments.ssr.pluginContainer.buildStart({})
   return server
 }
 
@@ -93,18 +94,18 @@ test('virtual module invalidation simple', async () => {
       },
     ],
   })
-  await server.pluginContainer.buildStart({})
+  await server.environments.ssr.pluginContainer.buildStart({})
 
   const mod1 = await server.ssrLoadModule('virtual:test')
-  expect(mod1.default).toEqual(1)
+  expect(mod1.default).toBe(1)
   const mod2 = await server.ssrLoadModule('virtual:test')
-  expect(mod2.default).toEqual(1)
+  expect(mod2.default).toBe(1)
 
   const modNode = server.moduleGraph.getModuleById('\0virtual:test')
   server.moduleGraph.invalidateModule(modNode!)
 
   const mod3 = await server.ssrLoadModule('virtual:test')
-  expect(mod3.default).toEqual(2)
+  expect(mod3.default).toBe(2)
 })
 
 test('virtual module invalidation nested', async () => {
@@ -151,12 +152,12 @@ test('virtual module invalidation nested', async () => {
       },
     ],
   })
-  await server.pluginContainer.buildStart({})
+  await server.environments.ssr.pluginContainer.buildStart({})
 
   const mod1 = await server.ssrLoadModule('virtual:test')
-  expect(mod1.default).toEqual(1)
+  expect(mod1.default).toBe(1)
   const mod2 = await server.ssrLoadModule('virtual:test')
-  expect(mod2.default).toEqual(1)
+  expect(mod2.default).toBe(1)
 
   server.moduleGraph.invalidateModule(
     server.moduleGraph.getModuleById('\0virtual:test')!,
@@ -166,7 +167,7 @@ test('virtual module invalidation nested', async () => {
   )
 
   const mod3 = await server.ssrLoadModule('virtual:test')
-  expect(mod3.default).toEqual(2)
+  expect(mod3.default).toBe(2)
 })
 
 test('can export global', async () => {
@@ -181,7 +182,10 @@ test('can access nodejs global', async () => {
   expect(mod.default).toBe(globalThis)
 })
 
-test('parse error', async () => {
+// skip for now as rolldown returns different error message from esbuild
+// related: https://github.com/oxc-project/oxc/issues/7261
+// (rolldown does not set the properties passed from Oxc)
+test.skip('parse error', async () => {
   const server = await createDevServer()
 
   function stripRoot(s?: string) {
@@ -316,6 +320,32 @@ test('named exports overwrite export all', async () => {
   `)
 })
 
+test('throws when ssr environment is not runnable', async () => {
+  const server = await createServer({
+    configFile: false,
+    root,
+    logLevel: 'silent',
+    optimizeDeps: {
+      noDiscovery: true,
+    },
+    environments: {
+      ssr: {
+        dev: {
+          createEnvironment: (name, config) =>
+            new DevEnvironment(name, config, { hot: false }),
+        },
+      },
+    },
+  })
+  onTestFinished(() => server.close())
+
+  await expect(
+    server.ssrLoadModule('/fixtures/modules/has-invalid-import.js'),
+  ).rejects.toThrow(
+    "ssrLoadModule requires the 'ssr' environment to be a runnable environment.",
+  )
+})
+
 test('buildStart before transform', async () => {
   const fn = vi.fn()
   const server = await createServer({
@@ -375,4 +405,27 @@ test('buildStart before transform', async () => {
       ],
     ]
   `)
+})
+
+test('server.fs check is not applied to ssrLoadModule', async () => {
+  const server = await createServer({
+    configFile: false,
+    root,
+    logLevel: 'silent',
+    optimizeDeps: {
+      noDiscovery: true,
+    },
+    server: {
+      fs: {
+        allow: [
+          path.resolve(import.meta.dirname, './fixtures/named-overwrite-all'),
+        ],
+      },
+    },
+  })
+  onTestFinished(() => server.close())
+  await server.environments.ssr.pluginContainer.buildStart({})
+
+  const mod = await server.ssrLoadModule('/fixtures/basic/file.js')
+  expect(mod.default).toBe('ok')
 })

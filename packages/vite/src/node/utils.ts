@@ -1,27 +1,32 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import net from 'node:net'
-import path from 'node:path'
 import { exec } from 'node:child_process'
 import crypto from 'node:crypto'
-import { fileURLToPath } from 'node:url'
-import type { ServerOptions as HttpsServerOptions } from 'node:https'
-import { builtinModules, createRequire } from 'node:module'
 import { promises as dns } from 'node:dns'
-import { performance } from 'node:perf_hooks'
-import type { AddressInfo, Server } from 'node:net'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import type { ServerOptions as HttpsServerOptions } from 'node:https'
+import { builtinModules } from 'node:module'
+import net from 'node:net'
+import type { AddressInfo, Server } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { fileURLToPath } from 'node:url'
 import { styleText } from 'node:util'
-import type { FSWatcher } from 'dep-types/chokidar'
-import remapping from '@ampproject/remapping'
-import type { DecodedSourceMap, RawSourceMap } from '@ampproject/remapping'
-import debug from 'debug'
-import type { Alias, AliasOptions } from 'dep-types/alias'
-import type MagicString from 'magic-string'
+import remapping from '@jridgewell/remapping'
+import type { DecodedSourceMap, RawSourceMap } from '@jridgewell/remapping'
+import { decode, encode } from '@jridgewell/sourcemap-codec'
+import type { SourceMapSegment } from '@jridgewell/sourcemap-codec'
 import type { Equal } from '@type-challenges/utils'
+import MagicString from 'magic-string'
+import type { Debugger } from 'obug'
+import debug from 'obug'
 
-import type { TransformResult } from 'rollup'
 import { createFilter as _createFilter } from '@rollup/pluginutils'
+import type { InputOption, TransformResult } from 'rolldown'
+import type { Alias, AliasOptions } from '#dep-types/alias'
+import type { FSWatcher } from '#dep-types/chokidar'
+import { createIsBuiltin } from '../shared/builtin'
+import { VALID_ID_PREFIX } from '../shared/constants'
 import {
   cleanUrl,
   isWindows,
@@ -29,7 +34,8 @@ import {
   splitFileAndPostfix,
   withTrailingSlash,
 } from '../shared/utils'
-import { VALID_ID_PREFIX } from '../shared/constants'
+import type { BuildEnvironmentOptions } from './build'
+import type { ResolvedConfig } from './config'
 import {
   CLIENT_ENTRY,
   CLIENT_PUBLIC_PATH,
@@ -41,14 +47,9 @@ import {
   wildcardHosts,
 } from './constants'
 import type { DepOptimizationOptions } from './optimizer'
-import type { ResolvedConfig } from './config'
-import type { ResolvedServerUrls, ViteDevServer } from './server'
+import { type PackageCache, findNearestPackageData } from './packages'
 import type { PreviewServer } from './preview'
-import {
-  type PackageCache,
-  findNearestPackageData,
-  resolvePackageData,
-} from './packages'
+import type { ResolvedServerUrls, ServerOptions, ViteDevServer } from './server'
 import type { CommonServerOptions } from '.'
 
 /**
@@ -63,19 +64,25 @@ export const createFilter = _createFilter as (
   include?: FilterPattern,
   exclude?: FilterPattern,
   options?: { resolve?: string | false | null },
-) => (id: string | unknown) => boolean
+) => (id: unknown) => boolean
 
-const replaceSlashOrColonRE = /[/:]/g
-const replaceDotRE = /\./g
+export { withFilter } from 'rolldown/filter'
+
+// eslint-disable-next-line no-control-regex
+const invalidUrlPathCharRE = /[\u0000-\u001F"#$%&*+,:;<=>?[\]^`{|}\u007F]/g
 const replaceNestedIdRE = /\s*>\s*/g
-const replaceHashRE = /#/g
 export const flattenId = (id: string): string => {
   const flatId = limitFlattenIdLength(
     id
-      .replace(replaceSlashOrColonRE, '_')
-      .replace(replaceDotRE, '__')
-      .replace(replaceNestedIdRE, '___')
-      .replace(replaceHashRE, '____'),
+      .replaceAll(/_+/g, '$&__')
+      .replaceAll('/', '_')
+      .replaceAll('.', '__')
+      .replace(replaceNestedIdRE, '_n_')
+      // replace any characters that will be replaced by sanitizeFileName
+      .replace(
+        invalidUrlPathCharRE,
+        (c) => '_0' + c.charCodeAt(0).toString(16) + '_',
+      ),
   )
   return flatId
 }
@@ -98,12 +105,12 @@ export const normalizeId = (id: string): string =>
 
 // Supported by Node, Deno, Bun
 const NODE_BUILTIN_NAMESPACE = 'node:'
-// Supported by Deno
-const NPM_BUILTIN_NAMESPACE = 'npm:'
 // Supported by Bun
 const BUN_BUILTIN_NAMESPACE = 'bun:'
-// Some runtimes like Bun injects namespaced modules here, which is not a node builtin
-const nodeBuiltins = builtinModules.filter((id) => !id.includes(':'))
+// Some runtimes like Bun inject their own modules here (`bun`, `bun:*`), which are not node builtins
+const nodeBuiltins = builtinModules.filter(
+  (id) => !id.includes(':') && id !== 'bun',
+)
 
 const isBuiltinCache = new WeakMap<
   (string | RegExp)[],
@@ -119,24 +126,10 @@ export function isBuiltin(builtins: (string | RegExp)[], id: string): boolean {
   return isBuiltin(id)
 }
 
-export function createIsBuiltin(
-  builtins: (string | RegExp)[],
-): (id: string) => boolean {
-  const plainBuiltinsSet = new Set(
-    builtins.filter((builtin) => typeof builtin === 'string'),
-  )
-  const regexBuiltins = builtins.filter(
-    (builtin) => typeof builtin !== 'string',
-  )
-
-  return (id) =>
-    plainBuiltinsSet.has(id) || regexBuiltins.some((regexp) => regexp.test(id))
-}
-
-export const nodeLikeBuiltins = [
+export const nodeLikeBuiltins: (string | RegExp)[] = [
   ...nodeBuiltins,
   new RegExp(`^${NODE_BUILTIN_NAMESPACE}`),
-  new RegExp(`^${NPM_BUILTIN_NAMESPACE}`),
+  'bun',
   new RegExp(`^${BUN_BUILTIN_NAMESPACE}`),
 ]
 
@@ -149,8 +142,10 @@ export function isNodeBuiltin(id: string): boolean {
   return nodeBuiltins.includes(id)
 }
 
+const inNodeModulesRE = /(?:^|[\\/])node_modules(?:[\\/]|$)/
+
 export function isInNodeModules(id: string): boolean {
-  return id.includes('node_modules')
+  return inNodeModulesRE.test(id)
 }
 
 export function moduleListContains(
@@ -173,17 +168,16 @@ export function isOptimizable(
   )
 }
 
-export const bareImportRE = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/
-export const deepImportRE = /^([^@][^/]*)\/|^(@[^/]+\/[^/]+)\//
+export const bareImportRE: RegExp = /^(?![a-zA-Z]:)[\w@](?!.*:\/\/)/
+export const deepImportRE: RegExp = /^([^@][^/]*)\/|^(@[^/]+\/[^/]+)\//
 
-// TODO: use import()
-const _require = createRequire(/** #__KEEP__ */ import.meta.url)
+export const _dirname: string = path.dirname(
+  fileURLToPath(/** #__KEEP__ */ import.meta.url),
+)
 
-const _dirname = path.dirname(fileURLToPath(/** #__KEEP__ */ import.meta.url))
-
-// NOTE: we don't use VERSION variable exported from rollup to avoid importing rollup in dev
-export const rollupVersion =
-  resolvePackageData('rollup', _dirname, true)?.data.version ?? ''
+// https://github.com/rolldown/rolldown/blob/62fba31428af244f871f0e119ed43936ee5d01fd/packages/rolldown/src/log/logger.ts#L64
+export const rollupVersion = '4.23.0'
+export { VERSION as rolldownVersion } from 'rolldown'
 
 // set in bin/vite.js
 const filter = process.env.VITE_DEBUG_FILTER
@@ -200,13 +194,11 @@ export type ViteDebugScope = `vite:${string}`
 export function createDebugger(
   namespace: ViteDebugScope,
   options: DebuggerOptions = {},
-): debug.Debugger['log'] | undefined {
+): Debugger['log'] | undefined {
   const log = debug(namespace)
   const { onlyWhenFocused, depth } = options
 
-  // @ts-expect-error - The log function is bound to inspectOpts, but the type is not reflected
   if (depth && log.inspectOpts && log.inspectOpts.depth == null) {
-    // @ts-expect-error - The log function is bound to inspectOpts, but the type is not reflected
     log.inspectOpts.depth = options.depth
   }
 
@@ -240,7 +232,7 @@ function testCaseInsensitiveFS() {
   return fs.existsSync(CLIENT_ENTRY.replace('client.mjs', 'cLiEnT.mjs'))
 }
 
-export const isCaseInsensitiveFS = testCaseInsensitiveFS()
+export const isCaseInsensitiveFS: boolean = testCaseInsensitiveFS()
 
 const VOLUME_RE = /^[A-Z]:/i
 
@@ -285,20 +277,20 @@ export function isParentDirectory(dir: string, file: string): boolean {
  * @param file2 - normalized absolute path
  * @returns true if both files url are identical
  */
-export function isSameFileUri(file1: string, file2: string): boolean {
+export function isSameFilePath(file1: string, file2: string): boolean {
   return (
     file1 === file2 ||
     (isCaseInsensitiveFS && file1.toLowerCase() === file2.toLowerCase())
   )
 }
 
-export const externalRE = /^([a-z]+:)?\/\//
+export const externalRE: RegExp = /^([a-z]+:)?\/\//
 export const isExternalUrl = (url: string): boolean => externalRE.test(url)
 
-export const dataUrlRE = /^\s*data:/i
+export const dataUrlRE: RegExp = /^\s*data:/i
 export const isDataUrl = (url: string): boolean => dataUrlRE.test(url)
 
-export const virtualModuleRE = /^virtual-module:.*/
+export const virtualModuleRE: RegExp = /^virtual-module:.*/
 export const virtualModulePrefix = 'virtual-module:'
 
 // NOTE: We should start relying on the "Sec-Fetch-Dest" header instead of this
@@ -311,7 +303,7 @@ export const isJSRequest = (url: string): boolean => {
   if (knownJsSrcRE.test(url)) {
     return true
   }
-  if (!path.extname(url) && url[url.length - 1] !== '/') {
+  if (!path.extname(url) && url.at(-1) !== '/') {
     return true
   }
   return false
@@ -329,7 +321,7 @@ const internalPrefixes = [
   ENV_PUBLIC_PATH,
 ]
 const InternalPrefixRE = new RegExp(`^(?:${internalPrefixes.join('|')})`)
-const trailingSeparatorRE = /[?&]$/
+export const trailingSeparatorRE: RegExp = /[?&]$/
 export const isImportRequest = (url: string): boolean => importQueryRE.test(url)
 export const isInternalRequest = (url: string): boolean =>
   InternalPrefixRE.test(url)
@@ -341,13 +333,10 @@ export function removeDirectQuery(url: string): string {
   return url.replace(directRequestRE, '$1').replace(trailingSeparatorRE, '')
 }
 
-export const urlRE = /(\?|&)url(?:&|$)/
-export const rawRE = /(\?|&)raw(?:&|$)/
+export const urlRE: RegExp = /(\?|&)url(?:&|$)/
+export const rawRE: RegExp = /(\?|&)raw(?:&|$)/
 export function removeUrlQuery(url: string): string {
   return url.replace(urlRE, '$1').replace(trailingSeparatorRE, '')
-}
-export function removeRawQuery(url: string): string {
-  return url.replace(rawRE, '$1').replace(trailingSeparatorRE, '')
 }
 
 export function injectQuery(url: string, queryToInject: string): string {
@@ -356,9 +345,9 @@ export function injectQuery(url: string, queryToInject: string): string {
   return `${normalizedFile}?${queryToInject}${postfix[0] === '?' ? `&${postfix.slice(1)}` : /* hash only */ postfix}`
 }
 
-const timestampRE = /\bt=\d{13}&?\b/
+const timestampRE = /(\?|&)t=\d{13}(?:&|$)/
 export function removeTimestampQuery(url: string): string {
-  return url.replace(timestampRE, '').replace(trailingSeparatorRE, '')
+  return url.replace(timestampRE, '$1').replace(trailingSeparatorRE, '')
 }
 
 export async function asyncReplace(
@@ -448,6 +437,13 @@ export function isFilePathESM(
     return true
   } else if (/\.c[jt]s$/.test(filePath)) {
     return false
+  } else if (filePath.startsWith('\0')) {
+    // treat virtual modules as ESM
+    return true
+  } else if (!path.isAbsolute(filePath)) {
+    // should not rely on `process.cwd()` as that would depend on
+    // the environment and make it unreproducible
+    return false
   } else {
     // check package.json for type: "module"
     try {
@@ -459,9 +455,46 @@ export function isFilePathESM(
   }
 }
 
-export const splitRE = /\r?\n/g
+/**
+ * Whether the file's module format is explicitly determined as ESM or CJS by
+ * its extension or the nearest `package.json` `"type"` field, as opposed to
+ * being ambiguous.
+ */
+export function isFilePathFormatExplicit(
+  filePath: string,
+  packageCache?: PackageCache,
+): boolean {
+  if (/\.[mc][jt]s$/.test(filePath)) {
+    return true
+  }
+  if (filePath.startsWith('\0')) {
+    // treat virtual modules as ESM
+    return true
+  }
+  if (!path.isAbsolute(filePath)) {
+    // should not rely on `process.cwd()` as that would depend on
+    // the environment and make it unreproducible
+    return false
+  }
+  try {
+    const pkg = findNearestPackageData(path.dirname(filePath), packageCache)
+    return pkg?.data.type === 'module' || pkg?.data.type === 'commonjs'
+  } catch {
+    return false
+  }
+}
+
+export const splitRE: RegExp = /\r?\n/g
 
 const range: number = 2
+
+/**
+ * `splitRE` treats both LF and CRLF as a line terminator, so the terminator
+ * following a line is 2 characters long when the source uses CRLF.
+ */
+function lineTerminatorLengthAt(source: string, index: number): number {
+  return source[index] === '\r' ? 2 : 1
+}
 
 export function pad(source: string, n = 2): string {
   const lines = source.split(splitRE)
@@ -481,7 +514,8 @@ export function posToNumber(source: string, pos: number | Pos): number {
   const { line, column } = pos
   let start = 0
   for (let i = 0; i < line - 1 && i < lines.length; i++) {
-    start += lines[i].length + 1
+    start += lines[i].length
+    start += lineTerminatorLengthAt(source, start)
   }
   return start + column
 }
@@ -497,9 +531,12 @@ export function numberToPos(source: string, offset: number | Pos): Pos {
   const lines = source.slice(0, offset).split(splitRE)
   return {
     line: lines.length,
-    column: lines[lines.length - 1].length,
+    column: lines.at(-1)!.length,
   }
 }
+
+const MAX_DISPLAY_LEN = 120
+const ELLIPSIS = '...'
 
 export function generateCodeFrame(
   source: string,
@@ -511,6 +548,11 @@ export function generateCodeFrame(
     end !== undefined ? posToNumber(source, end) : start,
     source.length,
   )
+  const lastPosLine =
+    end !== undefined
+      ? numberToPos(source, end).line
+      : numberToPos(source, start).line + range
+  const lineNumberWidth = Math.max(3, String(lastPosLine).length + 1)
   const lines = source.split(splitRE)
   let count = 0
   const res: string[] = []
@@ -520,37 +562,64 @@ export function generateCodeFrame(
       for (let j = i - range; j <= i + range || end > count; j++) {
         if (j < 0 || j >= lines.length) continue
         const line = j + 1
-        res.push(
-          `${line}${' '.repeat(Math.max(3 - String(line).length, 0))}|  ${
-            lines[j]
-          }`,
-        )
         const lineLength = lines[j].length
+        const pad = Math.max(start - (count - lineLength), 0)
+        const underlineLength = Math.max(
+          1,
+          end > count ? lineLength - pad : end - start,
+        )
+
+        let displayLine = lines[j]
+        let underlinePad = pad
+        if (lineLength > MAX_DISPLAY_LEN) {
+          let startIdx = 0
+          if (j === i) {
+            if (underlineLength > MAX_DISPLAY_LEN) {
+              startIdx = pad
+            } else {
+              const center = pad + Math.floor(underlineLength / 2)
+              startIdx = Math.max(0, center - Math.floor(MAX_DISPLAY_LEN / 2))
+            }
+            underlinePad =
+              Math.max(0, pad - startIdx) + (startIdx > 0 ? ELLIPSIS.length : 0)
+          }
+          const prefix = startIdx > 0 ? ELLIPSIS : ''
+          const suffix = lineLength - startIdx > MAX_DISPLAY_LEN ? ELLIPSIS : ''
+          const sliceLen = MAX_DISPLAY_LEN - prefix.length - suffix.length
+          displayLine =
+            prefix + displayLine.slice(startIdx, startIdx + sliceLen) + suffix
+        }
+        res.push(
+          `${line}${' '.repeat(lineNumberWidth - String(line).length)}|  ${displayLine}`,
+        )
         if (j === i) {
           // push underline
-          const pad = Math.max(start - (count - lineLength), 0)
-          const length = Math.max(
-            1,
-            end > count ? lineLength - pad : end - start,
+          const underline = '^'.repeat(
+            Math.min(underlineLength, MAX_DISPLAY_LEN),
           )
-          res.push(`   |  ` + ' '.repeat(pad) + '^'.repeat(length))
+          res.push(
+            `${' '.repeat(lineNumberWidth)}|  ` +
+              ' '.repeat(underlinePad) +
+              underline,
+          )
         } else if (j > i) {
           if (end > count) {
             const length = Math.max(Math.min(end - count, lineLength), 1)
-            res.push(`   |  ` + '^'.repeat(length))
+            const underline = '^'.repeat(Math.min(length, MAX_DISPLAY_LEN))
+            res.push(`${' '.repeat(lineNumberWidth)}|  ` + underline)
           }
-          count += lineLength + 1
+          count += lineTerminatorLengthAt(source, count) + lineLength
         }
       }
       break
     }
-    count++
+    count += lineTerminatorLengthAt(source, count)
   }
   return res.join('\n')
 }
 
 export function isFileReadable(filename: string): boolean {
-  if (!tryStatSync(filename)) {
+  if (!tryStatSync(filename)?.isFile()) {
     return false
   }
 
@@ -606,6 +675,8 @@ export function emptyDir(dir: string, skip?: string[]): void {
   }
 }
 
+// NOTE: we cannot use `fs.cpSync` because of a bug in Node.js (https://github.com/nodejs/node/issues/58768, https://github.com/nodejs/node/issues/59168)
+//       also note that we should set `dereference: true` when we use `fs.cpSync`
 export function copyDir(srcDir: string, destDir: string): void {
   fs.mkdirSync(destDir, { recursive: true })
   for (const file of fs.readdirSync(srcDir)) {
@@ -655,37 +726,91 @@ export async function recursiveReaddir(dir: string): Promise<string[]> {
   return files.flat(1)
 }
 
-// `fs.realpathSync.native` resolves differently in Windows network drive,
-// causing file read errors. skip for now.
+// `fs.realpathSync.native` resolves mapped Windows network drives into UNC
+// paths, causing file read errors. so the UNC paths are mapped back into
+// drive letters. `net use` is run lazily when a network path is first
+// resolved to avoid spawning processes for local-drive-only projects.
 // https://github.com/nodejs/node/issues/37737
-export let safeRealpathSync = isWindows
+export let safeRealpathSync:
+  | typeof windowsSafeRealPathSync
+  | typeof windowsLazyRealpathSync
+  | typeof windowsNativeRealpathSync
+  | typeof windowsMappedRealpathSync
+  | typeof fs.realpathSync.native = isWindows
   ? windowsSafeRealPathSync
   : fs.realpathSync.native
 
 // Based on https://github.com/larrybahr/windows-network-drive
 // MIT License, Copyright (c) 2017 Larry Bahr
 const windowsNetworkMap = new Map()
-function windowsMappedRealpathSync(path: string) {
-  const realPath = fs.realpathSync.native(path)
-  if (realPath.startsWith('\\\\')) {
-    for (const [network, volume] of windowsNetworkMap) {
-      if (realPath.startsWith(network)) return realPath.replace(network, volume)
-    }
+
+// `fs.realpathSync.native` returns the drive letter in its canonical
+// (uppercase) form, while `process.cwd()` / `import.meta.url` may carry the
+// drive letter as it was spelled (e.g. `c:\project`). Keep the input's drive
+// letter case so that paths derived from them stay identical.
+// https://github.com/vitejs/vite/issues/24145
+function windowsNativeRealpathSync(input: string): string {
+  const realPath = fs.realpathSync.native(input)
+  const inputDrive = input[0]
+  const realDrive = realPath[0]
+  if (
+    inputDrive !== realDrive &&
+    input[1] === ':' &&
+    realPath[1] === ':' &&
+    inputDrive.toLowerCase() === realDrive.toLowerCase()
+  ) {
+    return inputDrive + realPath.slice(1)
   }
   return realPath
 }
-const parseNetUseRE = /^\w* +(\w:) +([^ ]+)\s/
-let firstSafeRealPathSyncRun = false
 
-function windowsSafeRealPathSync(path: string): string {
-  if (!firstSafeRealPathSyncRun) {
-    optimizeSafeRealPathSync()
-    firstSafeRealPathSyncRun = true
+function windowsMappedRealpathSync(path: string): string {
+  const realPath = windowsNativeRealpathSync(path)
+  if (!realPath.startsWith('\\\\')) {
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
+    return realPath
   }
+  for (const [network, volume] of windowsNetworkMap) {
+    if (realPath.startsWith(network)) return realPath.replace(network, volume)
+  }
+  // no mapped drive matches, e.g. the path was a UNC path from the start
+  return realPath
+}
+
+let windowsNetUseStarted = false
+const parseNetUseRE = /^\w* +(\w:) +([^ ]+)\s/
+
+function windowsLazyRealpathSync(path: string): string {
+  const realPath = windowsNativeRealpathSync(path)
+  if (!realPath.startsWith('\\\\')) {
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
+    return realPath
+  }
+  if (!windowsNetUseStarted) {
+    windowsNetUseStarted = true
+    exec('net use', { windowsHide: true }, (error, stdout) => {
+      if (error) {
+        safeRealpathSync = fs.realpathSync
+        return
+      }
+      const lines = stdout.split('\n')
+      // OK           Y:        \\NETWORKA\Foo         Microsoft Windows Network
+      // OK           Z:        \\NETWORKA\Bar         Microsoft Windows Network
+      for (const line of lines) {
+        const m = parseNetUseRE.exec(line)
+        if (m) windowsNetworkMap.set(m[2], m[1])
+      }
+      safeRealpathSync =
+        windowsNetworkMap.size > 0
+          ? windowsMappedRealpathSync
+          : windowsNativeRealpathSync
+    })
+  }
+  // `fs.realpathSync` does not resolve mapped drive letters into UNC paths
   return fs.realpathSync(path)
 }
 
-function optimizeSafeRealPathSync() {
+function windowsSafeRealPathSync(input: string): string {
   // Check the availability `fs.realpathSync.native`
   // in Windows virtual and RAM disks that bypass the Volume Mount Manager, in programs such as imDisk
   // get the error EISDIR: illegal operation on a directory
@@ -694,24 +819,11 @@ function optimizeSafeRealPathSync() {
   } catch (error) {
     if (error.message.includes('EISDIR: illegal operation on a directory')) {
       safeRealpathSync = fs.realpathSync
-      return
+      return safeRealpathSync(input)
     }
   }
-  exec('net use', (error, stdout) => {
-    if (error) return
-    const lines = stdout.split('\n')
-    // OK           Y:        \\NETWORKA\Foo         Microsoft Windows Network
-    // OK           Z:        \\NETWORKA\Bar         Microsoft Windows Network
-    for (const line of lines) {
-      const m = parseNetUseRE.exec(line)
-      if (m) windowsNetworkMap.set(m[2], m[1])
-    }
-    if (windowsNetworkMap.size === 0) {
-      safeRealpathSync = fs.realpathSync.native
-    } else {
-      safeRealpathSync = windowsMappedRealpathSync
-    }
-  })
+  safeRealpathSync = windowsLazyRealpathSync
+  return safeRealpathSync(input)
 }
 
 export function ensureWatchedFile(
@@ -722,7 +834,7 @@ export function ensureWatchedFile(
   if (
     file &&
     // only need to watch if out of root
-    !file.startsWith(withTrailingSlash(root)) &&
+    !normalizePath(file).startsWith(withTrailingSlash(root)) &&
     // some rollup plugins use null bytes for private resolved Ids
     !file.includes('\0') &&
     fs.existsSync(file)
@@ -757,14 +869,13 @@ function joinSrcset(ret: ImageCandidate[]) {
   The `descriptor` is anything after the space and before the comma.
  */
 const imageCandidateRegex =
-  /(?:^|\s|(?<=,))(?<url>[\w-]+\([^)]*\)|"[^"]*"|'[^']*'|[^,]\S*[^,])\s*(?:\s(?<descriptor>\w[^,]+))?(?:,|$)/g
+  /(?:^|\s|(?<=,))(?<url>[\w-]+\([^)]*\)|"[^"]*"|'[^']*'|[^,]\S*[^,])\s*(?:\s(?<descriptor>[\w.][^,]+))?(?:,|$)/g
 const escapedSpaceCharacters = /(?: |\\t|\\n|\\f|\\r)+/g
 
 export function parseSrcset(string: string): ImageCandidate[] {
   const matches = string
     .trim()
     .replace(escapedSpaceCharacters, ' ')
-    .replace(/\r?\n/, '')
     .replace(/,\s+/, ', ')
     .replaceAll(/\s+/g, ' ')
     .matchAll(imageCandidateRegex)
@@ -837,10 +948,7 @@ export function combineSourcemaps(
   filename: string,
   sourcemapList: Array<DecodedSourceMap | RawSourceMap>,
 ): RawSourceMap {
-  if (
-    sourcemapList.length === 0 ||
-    sourcemapList.every((m) => m.sources.length === 0)
-  ) {
+  if (sourcemapList.every((m) => m.sources.length === 0)) {
     return { ...nullSourceMap }
   }
 
@@ -862,8 +970,9 @@ export function combineSourcemaps(
   // We don't declare type here so we can convert/fake/map as RawSourceMap
   let map //: SourceMap
   let mapIndex = 1
-  const useArrayInterface =
-    sourcemapList.slice(0, -1).find((m) => m.sources.length !== 1) === undefined
+  const useArrayInterface = !sourcemapList
+    .slice(0, -1)
+    .some((m) => m.sources.length !== 1)
   if (useArrayInterface) {
     map = remapping(sourcemapList, () => null)
   } else {
@@ -889,8 +998,204 @@ export function combineSourcemaps(
   return map as RawSourceMap
 }
 
+/**
+ * Tracks edits through a limited MagicString API so sourcemaps can be shifted
+ * without generating and tracing a map of the edits when possible.
+ */
+export class SourcemapEditor {
+  private s: MagicString
+  private edits: SourceEdit[] = []
+
+  constructor(code: string) {
+    this.s = new MagicString(code)
+  }
+
+  update(start: number, end: number, content: string): this {
+    this.s.update(start, end, content)
+    this.edits.push({ start, end, content })
+    return this
+  }
+
+  prependLeft(index: number, content: string): this {
+    this.s.prependLeft(index, content)
+    this.edits.push({ start: index, end: index, content })
+    return this
+  }
+
+  hasChanged(): boolean {
+    return this.s.hasChanged()
+  }
+
+  toString(): string {
+    return this.s.toString()
+  }
+
+  generateMap(filename: string, map: RawSourceMap): RawSourceMap {
+    return (
+      shiftSourcemapForEdits(map, this.s.original, this.edits) ??
+      // For edits it can't shift, e.g. `Promise.resolve({})` replacing an
+      // import that spans lines.
+      combineSourcemaps(filename, [
+        this.s.generateDecodedMap({
+          source: filename,
+          hires: 'boundary',
+        }) as DecodedSourceMap,
+        map,
+      ])
+    )
+  }
+}
+
+export interface SourceEdit {
+  start: number
+  end: number
+  content: string
+}
+
+/**
+ * Returns `map` updated for `edits` to the code it maps, by moving its
+ * segments instead of tracing it through a map of the edits like
+ * `combineSourcemaps`. Supports edits that replace a span within one line and
+ * edits that insert whole lines at the start of a line. Returns `undefined` for
+ * any other edit.
+ */
+export function shiftSourcemapForEdits(
+  map: RawSourceMap,
+  code: string,
+  edits: SourceEdit[],
+): RawSourceMap | undefined {
+  // [start column, end column, added length] for each edit, by line
+  const columnEdits = new Map<number, [number, number, number][]>()
+  const insertedLines = new Map<number, number>()
+  let line = 0
+  let lineStart = 0
+  let nextNewline = code.indexOf('\n')
+  for (const { start, end, content } of [...edits].sort(
+    (a, b) => a.start - b.start,
+  )) {
+    while (nextNewline !== -1 && nextNewline < start) {
+      line++
+      lineStart = nextNewline + 1
+      nextNewline = code.indexOf('\n', lineStart)
+    }
+    if (nextNewline !== -1 && nextNewline < end) return
+
+    if (content.includes('\n')) {
+      if (start !== end || start !== lineStart || !content.endsWith('\n')) {
+        return
+      }
+      const count = content.split('\n').length - 1
+      insertedLines.set(line, (insertedLines.get(line) ?? 0) + count)
+      continue
+    }
+
+    let lineEdits = columnEdits.get(line)
+    if (!lineEdits) columnEdits.set(line, (lineEdits = []))
+    lineEdits.push([
+      start - lineStart,
+      end - lineStart,
+      content.length - (end - start),
+    ])
+  }
+
+  const lines: SourceMapSegment[][] = []
+  decode(map.mappings).forEach((segments, i) => {
+    for (let n = insertedLines.get(i) ?? 0; n > 0; n--) lines.push([])
+    const lineEdits = columnEdits.get(i)
+    lines.push(lineEdits ? shiftSegments(segments, lineEdits) : segments)
+  })
+  const names = removeRedundantSegments(lines, map.names)
+  return { ...map, names, mappings: encode(lines) }
+}
+
+/**
+ * Drops the segments `combineSourcemaps` would leave out (see gen-mapping's
+ * `maybeAddSegment`) and the names no segment uses. Lookups are unchanged.
+ */
+function removeRedundantSegments(
+  lines: SourceMapSegment[][],
+  names: string[],
+): string[] {
+  const usedNames: string[] = []
+  const newNameIndex = new Map<number, number>()
+  for (let i = 0; i < lines.length; i++) {
+    const kept: SourceMapSegment[] = []
+    const segments = lines[i]
+    for (let s = 0; s < segments.length; s++) {
+      const segment = segments[s]
+      // lookups use the first of several segments at one column, so dropping
+      // it would change what the column maps to
+      const sharesColumn = segments[s + 1]?.[0] === segment[0]
+      const previous = kept.at(-1)
+      if (segment.length === 1) {
+        if (sharesColumn || (previous && previous.length !== 1)) {
+          kept.push(segment)
+        }
+        continue
+      }
+      if (segment.length === 5) {
+        let index = newNameIndex.get(segment[4])
+        if (index === undefined) {
+          index = usedNames.push(names[segment[4]]) - 1
+          newNameIndex.set(segment[4], index)
+        }
+        segment[4] = index
+      }
+      if (
+        !sharesColumn &&
+        previous &&
+        previous.length !== 1 &&
+        previous[1] === segment[1] &&
+        previous[2] === segment[2] &&
+        previous[3] === segment[3] &&
+        previous[4] === segment[4]
+      ) {
+        continue
+      }
+      kept.push(segment)
+    }
+    lines[i] = kept
+  }
+  return usedNames
+}
+
+function shiftSegments(
+  segments: SourceMapSegment[],
+  edits: [start: number, end: number, added: number][],
+): SourceMapSegment[] {
+  const shifted: SourceMapSegment[] = []
+  let e = 0
+  let delta = 0
+  // the last segment inside a replaced span, which the original map uses for
+  // the code after the span unless another segment starts there
+  let segmentInsideEdit: SourceMapSegment | undefined
+  const passEdit = (nextColumn: number) => {
+    const [, end, added] = edits[e++]
+    delta += added
+    if (segmentInsideEdit && nextColumn !== end) {
+      const segment = [...segmentInsideEdit] as SourceMapSegment
+      segment[0] = end + delta
+      shifted.push(segment)
+    }
+    segmentInsideEdit = undefined
+  }
+
+  for (const segment of segments) {
+    const column = segment[0]
+    while (e < edits.length && edits[e][1] <= column) passEdit(column)
+    if (e < edits.length && edits[e][0] < column) {
+      segmentInsideEdit = segment
+      continue
+    }
+    segment[0] = column + delta
+    shifted.push(segment)
+  }
+  while (e < edits.length) passEdit(Infinity)
+  return shifted
+}
+
 export function unique<T>(arr: T[]): T[] {
-  return Array.from(new Set(arr))
+  return [...new Set(arr)]
 }
 
 /**
@@ -900,17 +1205,24 @@ export function unique<T>(arr: T[]): T[] {
  * Even if defaultResultOrder is `ipv4first`, `dns.lookup` result maybe same.
  * For example, when IPv6 is not supported on that machine/network.
  */
-export async function getLocalhostAddressIfDiffersFromDNS(): Promise<
-  string | undefined
-> {
-  const [nodeResult, dnsResult] = await Promise.all([
+export function getLocalhostAddressIfDiffersFromDNS():
+  | Promise<string | undefined>
+  | undefined {
+  // dns.getDefaultResultOrder is not available in bun 1.3.11 and deno 2.7.11
+  // while this is a bug in bun and deno, since this function is commonly called,
+  // we give a workaround specially until the API is supported in a few versions
+  if (dns.getDefaultResultOrder && dns.getDefaultResultOrder() === 'verbatim') {
+    return undefined
+  }
+  return Promise.all([
     dns.lookup('localhost'),
     dns.lookup('localhost', { verbatim: true }),
-  ])
-  const isSame =
-    nodeResult.family === dnsResult.family &&
-    nodeResult.address === dnsResult.address
-  return isSame ? undefined : nodeResult.address
+  ]).then(([nodeResult, dnsResult]) => {
+    const isSame =
+      nodeResult.family === dnsResult.family &&
+      nodeResult.address === dnsResult.address
+    return isSame ? undefined : nodeResult.address
+  })
 }
 
 export function diffDnsOrderChange(
@@ -961,22 +1273,47 @@ export async function resolveHostname(
   return { host, name }
 }
 
-export async function resolveServerUrls(
+export function extractHostnamesFromCerts(
+  certs: HttpsServerOptions['cert'] | undefined,
+): string[] {
+  const certList = certs ? arraify(certs) : []
+  if (certList.length === 0) return []
+
+  const hostnames = certList
+    .map((cert) => {
+      try {
+        return new crypto.X509Certificate(cert)
+      } catch {
+        return null
+      }
+    })
+    .flatMap((cert) =>
+      cert?.subjectAltName
+        ? extractHostnamesFromSubjectAltName(cert.subjectAltName)
+        : [],
+    )
+
+  return unique(hostnames)
+}
+
+export function resolveServerUrls(
   server: Server,
   options: CommonServerOptions,
+  hostname: Hostname,
   httpsOptions: HttpsServerOptions | undefined,
   config: ResolvedConfig,
-): Promise<ResolvedServerUrls> {
+): ResolvedServerUrls {
   const address = server.address()
 
   const isAddressInfo = (x: any): x is AddressInfo => x?.address
   if (!isAddressInfo(address)) {
-    return { local: [], network: [] }
+    return { local: [], network: [], networkInterfaceNames: [] }
   }
 
   const local: string[] = []
   const network: string[] = []
-  const hostname = await resolveHostname(options.host)
+  // Interface name for each `network` URL, kept in the same order as `network`.
+  const networkInterfaceNames: (string | undefined)[] = []
   const protocol = options.https ? 'https' : 'http'
   const port = address.port
   const base =
@@ -993,44 +1330,53 @@ export async function resolveServerUrls(
       local.push(address)
     } else {
       network.push(address)
+      // Look up the interface name for the explicit host IP
+      let interfaceName: string | undefined
+      if (hostname.host) {
+        const interfaces = os.networkInterfaces()
+        outer: for (const [name, nInterface] of Object.entries(interfaces)) {
+          for (const detail of nInterface ?? []) {
+            if (detail.address === hostname.host) {
+              interfaceName = name
+              break outer
+            }
+          }
+        }
+      }
+      networkInterfaceNames.push(interfaceName)
     }
   } else {
-    Object.values(os.networkInterfaces())
-      .flatMap((nInterface) => nInterface ?? [])
-      .filter((detail) => detail.address && detail.family === 'IPv4')
-      .forEach((detail) => {
-        let host = detail.address.replace('127.0.0.1', hostname.name)
-        // ipv6 host
-        if (host.includes(':')) {
-          host = `[${host}]`
-        }
-        const url = `${protocol}://${host}:${port}${base}`
-        if (detail.address.includes('127.0.0.1')) {
-          local.push(url)
-        } else {
-          network.push(url)
-        }
-      })
+    Object.entries(os.networkInterfaces()).forEach(([name, nInterface]) => {
+      ;(nInterface ?? [])
+        .filter((detail) => detail.address && detail.family === 'IPv4')
+        .forEach((detail) => {
+          let host = detail.address.replace('127.0.0.1', hostname.name)
+          // ipv6 host
+          if (host.includes(':')) {
+            host = `[${host}]`
+          }
+          const url = `${protocol}://${host}:${port}${base}`
+          if (detail.address.includes('127.0.0.1')) {
+            local.push(url)
+          } else {
+            network.push(url)
+            networkInterfaceNames.push(name)
+          }
+        })
+    })
   }
 
-  const cert =
-    httpsOptions?.cert && !Array.isArray(httpsOptions.cert)
-      ? new crypto.X509Certificate(httpsOptions.cert)
-      : undefined
-  const hostnameFromCert = cert?.subjectAltName
-    ? extractHostnamesFromSubjectAltName(cert.subjectAltName)
-    : []
-
-  if (hostnameFromCert.length > 0) {
+  const hostnamesFromCert = extractHostnamesFromCerts(httpsOptions?.cert)
+  if (hostnamesFromCert.length > 0) {
     const existings = new Set([...local, ...network])
     local.push(
-      ...hostnameFromCert
-        .map((hostname) => `https://${hostname}:${port}${base}`)
+      ...hostnamesFromCert
+        .map((hostname) => `${protocol}://${hostname}:${port}${base}`)
         .filter((url) => !existings.has(url)),
     )
   }
 
-  return { local, network }
+  return { local, network, networkInterfaceNames }
 }
 
 export function extractHostnamesFromSubjectAltName(
@@ -1076,10 +1422,10 @@ export function arraify<T>(target: T | T[]): T[] {
 }
 
 // Taken from https://stackoverflow.com/a/36328890
-export const multilineCommentsRE = /\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\//g
-export const singlelineCommentsRE = /\/\/.*/g
-export const requestQuerySplitRE = /\?(?!.*[/|}])/
-export const requestQueryMaybeEscapedSplitRE = /\\?\?(?!.*[/|}])/
+export const multilineCommentsRE: RegExp = /\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\//g
+export const singlelineCommentsRE: RegExp = /\/\/.*/g
+export const requestQuerySplitRE: RegExp = /\?(?!.*[/|}])/
+export const requestQueryMaybeEscapedSplitRE: RegExp = /\\?\?(?!.*[/|}])/
 
 export const blankReplacer = (match: string): string => ' '.repeat(match.length)
 
@@ -1087,25 +1433,6 @@ export function getHash(text: Buffer | string, length = 8): string {
   const h = crypto.hash('sha256', text, 'hex').substring(0, length)
   if (length <= 64) return h
   return h.padEnd(length, '_')
-}
-
-export const requireResolveFromRootWithFallback = (
-  root: string,
-  id: string,
-): string => {
-  // check existence first, so if the package is not found,
-  // it won't be cached by nodejs, since there isn't a way to invalidate them:
-  // https://github.com/nodejs/node/issues/44663
-  const found = resolvePackageData(id, root) || resolvePackageData(id, _dirname)
-  if (!found) {
-    const error = new Error(`${JSON.stringify(id)} not found.`)
-    ;(error as any).code = 'MODULE_NOT_FOUND'
-    throw error
-  }
-
-  // actually resolve
-  // Search in the root directory first, and fallback to the default require paths.
-  return _require.resolve(id, { paths: [root, _dirname] })
 }
 
 export function emptyCssComments(raw: string): string {
@@ -1131,7 +1458,7 @@ type DeepWritable<T> =
         ? T
         : { -readonly [P in keyof T]: DeepWritable<T[P]> }
 
-function deepClone<T>(value: T): DeepWritable<T> {
+export function deepClone<T>(value: T): DeepWritable<T> {
   if (Array.isArray(value)) {
     return value.map((v) => deepClone(v)) as DeepWritable<T>
   }
@@ -1204,8 +1531,6 @@ function mergeWithDefaultsRecursively<
   return merged as MergeWithDefaultsResult<D, V>
 }
 
-const environmentPathRE = /^environments\.[^.]+$/
-
 export function mergeWithDefaults<
   D extends Record<string, any>,
   V extends Record<string, any>,
@@ -1215,34 +1540,196 @@ export function mergeWithDefaults<
   return mergeWithDefaultsRecursively(clonedDefaults, values)
 }
 
+export function setupRollupOptionCompat<
+  T extends Pick<BuildEnvironmentOptions, 'rollupOptions' | 'rolldownOptions'>,
+>(
+  buildConfig: T,
+): asserts buildConfig is T & {
+  rolldownOptions: Exclude<T['rolldownOptions'], undefined>
+} {
+  // if both rollupOptions and rolldownOptions are present,
+  // ignore rollupOptions and use rolldownOptions
+  buildConfig.rolldownOptions ??= buildConfig.rollupOptions
+  // proxy rolldownOptions to rollupOptions
+  Object.defineProperty(buildConfig, 'rollupOptions', {
+    get() {
+      return buildConfig.rolldownOptions
+    },
+    set(newValue) {
+      buildConfig.rolldownOptions = newValue
+    },
+    configurable: true,
+    enumerable: true,
+  })
+}
+
+const rollupOptionsRootPaths = new Set(['build', 'worker'])
+
+/**
+ * Sets up `rollupOptions` compat proxies for an environment.
+ */
+function setupRollupOptionCompatForEnvironment(environment: any): any {
+  if (!isObject(environment)) {
+    return environment
+  }
+  const merged: Record<string, any> = { ...environment }
+  if (isObject(merged.build)) {
+    setupRollupOptionCompat(merged.build)
+  }
+  return merged
+}
+
+export function hasBothRollupOptionsAndRolldownOptions(
+  options: Record<string, any>,
+): boolean {
+  for (const opt of [options.build, options.worker]) {
+    if (
+      opt != null &&
+      opt.rollupOptions != null &&
+      opt.rolldownOptions != null &&
+      // Check they are not just proxy values created by setupRollupOptionCompat
+      opt.rollupOptions !== opt.rolldownOptions
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+const wsOptionKeys = [
+  'protocol',
+  'host',
+  'port',
+  'clientPort',
+  'path',
+  'timeout',
+  'server',
+] as const
+
+const hmrWsOptionsDeprecationCall = /* @__PURE__ */ (() => {
+  let logged = false
+  return () => {
+    if (logged) return
+    logged = true
+    const method = process.env.VITE_DEPRECATION_TRACE ? 'trace' : 'warn'
+    // eslint-disable-next-line no-console
+    console[method](
+      '`server.hmr.protocol/host/port/path/clientPort/timeout/server` is deprecated. ' +
+        'Use `server.ws.*` instead. Note that this option may be set by a plugin. ' +
+        (method === 'trace'
+          ? 'Showing trace because VITE_DEPRECATION_TRACE is set.'
+          : 'Set VITE_DEPRECATION_TRACE=1 to see where it is called.'),
+    )
+  }
+})()
+
+export function setupHmrWsOptionCompat(
+  serverConfig: Pick<ServerOptions, 'hmr' | 'ws'>,
+): void {
+  if (serverConfig.hmr === false || serverConfig.ws === false) {
+    return
+  }
+  if (serverConfig.hmr === true) {
+    serverConfig.hmr = {}
+  }
+
+  const hmrConfig = serverConfig.hmr
+  const wsConfig = serverConfig.ws ? { ...serverConfig.ws } : {}
+  if (hmrConfig) {
+    for (const key of wsOptionKeys) {
+      if (hmrConfig[key] !== undefined) {
+        // @ts-expect-error same value for same key
+        wsConfig[key] ??= hmrConfig[key]
+      }
+    }
+  }
+  serverConfig.ws = wsConfig
+
+  const hmrProxy = { ...hmrConfig }
+  for (const key of wsOptionKeys) {
+    Object.defineProperty(hmrProxy, key, {
+      get() {
+        return (serverConfig.ws as Record<string, unknown>)?.[key]
+      },
+      set(newValue) {
+        hmrWsOptionsDeprecationCall()
+        if (typeof serverConfig.ws === 'object') {
+          ;(serverConfig.ws as Record<string, unknown>)[key] = newValue
+        }
+      },
+      configurable: true,
+      enumerable: true,
+    })
+  }
+  serverConfig.hmr = hmrProxy
+}
+
 function mergeConfigRecursively(
   defaults: Record<string, any>,
   overrides: Record<string, any>,
   rootPath: string,
 ) {
   const merged: Record<string, any> = { ...defaults }
+  if (rollupOptionsRootPaths.has(rootPath)) {
+    setupRollupOptionCompat(merged)
+  }
+  if (rootPath === 'server') {
+    setupHmrWsOptionCompat(merged)
+  }
+  if (rootPath === 'server.hmr') {
+    for (const key of wsOptionKeys) {
+      const descriptor = Object.getOwnPropertyDescriptor(defaults, key)
+      if (descriptor) {
+        Object.defineProperty(merged, key, descriptor)
+      }
+    }
+  }
+
   for (const key in overrides) {
     const value = overrides[key]
     if (value == null) {
       continue
     }
 
-    const existing = merged[key]
+    let existing = merged[key]
+    if (key === 'rollupOptions' && rollupOptionsRootPaths.has(rootPath)) {
+      // if both rollupOptions and rolldownOptions are present,
+      // ignore rollupOptions and use rolldownOptions
+      if (overrides.rolldownOptions) continue
+      existing = merged.rolldownOptions
+    }
 
     if (existing == null) {
-      merged[key] = value
+      if (rootPath === '' && key === 'environments' && isObject(value)) {
+        // Clone to avoid mutating the original override object
+        const environments = { ...value }
+        for (const envName in environments) {
+          environments[envName] = setupRollupOptionCompatForEnvironment(
+            environments[envName],
+          )
+        }
+        merged[key] = environments
+      } else if (rootPath === 'environments') {
+        // `environments` exists, but a new environment is added
+        merged[key] = setupRollupOptionCompatForEnvironment(value)
+      } else {
+        merged[key] = value
+      }
       continue
     }
 
     // fields that require special handling
-    if (key === 'alias' && (rootPath === 'resolve' || rootPath === '')) {
+    if (key === 'input' && rootPath === '') {
+      merged[key] = mergeInput(existing, value)
+      continue
+    } else if (key === 'alias' && (rootPath === 'resolve' || rootPath === '')) {
       merged[key] = mergeAlias(existing, value)
       continue
     } else if (key === 'assetsInclude' && rootPath === '') {
       merged[key] = [].concat(existing, value)
       continue
     } else if (
-      ((key === 'noExternal' &&
+      (((key === 'noExternal' || key === 'external') &&
         (rootPath === 'ssr' || rootPath === 'resolve')) ||
         (key === 'allowedHosts' && rootPath === 'server')) &&
       (existing === true || value === true)
@@ -1255,7 +1742,10 @@ function mergeConfigRecursively(
         ...backwardCompatibleWorkerPlugins(value),
       ]
       continue
-    } else if (key === 'server' && rootPath === 'server.hmr') {
+    } else if (
+      key === 'server' &&
+      (rootPath === 'server.hmr' || rootPath === 'server.ws')
+    ) {
       merged[key] = value
       continue
     }
@@ -1265,13 +1755,12 @@ function mergeConfigRecursively(
       continue
     }
     if (isObject(existing) && isObject(value)) {
+      const nestedPath = rootPath ? `${rootPath}.${key}` : key
       merged[key] = mergeConfigRecursively(
         existing,
         value,
-        // treat environment.* as root
-        rootPath && !environmentPathRE.test(rootPath)
-          ? `${rootPath}.${key}`
-          : key,
+        // Treat each environment as a config root.
+        rootPath === 'environments' ? '' : nestedPath,
       )
       continue
     }
@@ -1296,6 +1785,44 @@ export function mergeConfig<
   return mergeConfigRecursively(defaults, overrides, isRoot ? '' : '.')
 }
 
+function mergeInput(a?: InputOption, b?: InputOption): InputOption | undefined {
+  if (!a) return b
+  if (!b) return a
+
+  if (typeof a === 'string' && typeof b === 'string') {
+    return [a, b]
+  }
+  if (Array.isArray(a) && (typeof b === 'string' || Array.isArray(b))) {
+    return [...a, ...(Array.isArray(b) ? b : [b])]
+  }
+  if (Array.isArray(b) && (typeof a === 'string' || Array.isArray(a))) {
+    return [...(Array.isArray(a) ? a : [a]), ...b]
+  }
+  if (typeof a !== 'string' && !Array.isArray(a)) {
+    return {
+      ...a,
+      ...normalizeToInputObject(b),
+    }
+  }
+  // b is a record
+  return {
+    ...normalizeToInputObject(a),
+    ...(b as Record<string, string>),
+  }
+}
+
+function normalizeToInputObject(input: InputOption): Record<string, string> {
+  if (typeof input === 'string') {
+    return { [path.basename(input, path.extname(input))]: input }
+  }
+  if (Array.isArray(input)) {
+    return Object.fromEntries(
+      input.map((i) => [path.basename(i, path.extname(i)), i]),
+    )
+  }
+  return input
+}
+
 export function mergeAlias(
   a?: AliasOptions,
   b?: AliasOptions,
@@ -1303,6 +1830,7 @@ export function mergeAlias(
   if (!a) return b
   if (!b) return a
   if (isObject(a) && isObject(b)) {
+    // oxlint-disable-next-line typescript/no-misused-spread - merging objects are fine
     return { ...a, ...b }
   }
   // the order is flipped because the alias is resolved from top-down,
@@ -1387,17 +1915,6 @@ export function stripBomTag(content: string): string {
   return content
 }
 
-const windowsDrivePathPrefixRE = /^[A-Za-z]:[/\\]/
-
-/**
- * path.isAbsolute also returns true for drive relative paths on windows (e.g. /something)
- * this function returns false for them but true for absolute paths (e.g. C:/something)
- */
-export const isNonDriveRelativeAbsolutePath = (p: string): boolean => {
-  if (!isWindows) return p[0] === '/'
-  return windowsDrivePathPrefixRE.test(p)
-}
-
 /**
  * Determine if a file is being requested with the correct case, to ensure
  * consistent behavior between dev and prod and across operating systems.
@@ -1423,19 +1940,6 @@ function hasCorrectCase(file: string, assets: string): boolean {
   }
 
   return false
-}
-
-export function joinUrlSegments(a: string, b: string): string {
-  if (!a || !b) {
-    return a || b || ''
-  }
-  if (a.endsWith('/')) {
-    a = a.substring(0, a.length - 1)
-  }
-  if (b[0] !== '/') {
-    b = '/' + b
-  }
-  return a + b
 }
 
 export function removeLeadingSlash(str: string): string {
@@ -1594,6 +2098,15 @@ export function partialEncodeURIPath(uri: string): string {
   return filePath.replaceAll('%', '%25') + postfix
 }
 
+export function decodeURIIfPossible(input: string): string | undefined {
+  try {
+    return decodeURI(input)
+  } catch {
+    // url is malformed, probably a interpolate syntax of template engines
+    return
+  }
+}
+
 type SigtermCallback = (signal?: 'SIGTERM', exitCode?: number) => Promise<void>
 
 // Use a shared callback when attaching sigterm listeners to avoid `MaxListenersExceededWarning`
@@ -1660,4 +2173,35 @@ export function monotonicDateNow(): number {
 
   lastDateNow++
   return lastDateNow
+}
+
+export function formatAndTruncateFileList(files: string[]): {
+  formatted: string
+  truncated: boolean
+} {
+  const MAX_LOG_LENGTH = 500
+  let log = ''
+  let truncated = false
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]
+    if (log === '') {
+      log = file
+    } else if (log.length + 2 + file.length < MAX_LOG_LENGTH) {
+      log += ', ' + file
+    } else {
+      log += ` and ${files.length - i} more`
+      truncated = true
+      break
+    }
+  }
+  return { formatted: log, truncated }
+}
+
+export const lineTerminatorRE: RegExp = /[\r\n\u2028\u2029]$/
+
+const hashbangRE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
+
+// find the start of the file, after the hashbang
+export function getFileStartIndex(code: string): number {
+  return hashbangRE.exec(code)?.[0].length ?? 0
 }

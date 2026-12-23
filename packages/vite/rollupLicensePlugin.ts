@@ -1,21 +1,29 @@
 import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { styleText } from 'node:util'
+import type { Plugin, PluginContext } from 'rollup'
 import license from 'rollup-plugin-license'
 import type { Dependency } from 'rollup-plugin-license'
-import type { Plugin, PluginContext } from 'rollup'
+
+interface LicenseOptions {
+  additionalSection?: string
+  /** Resolved module URLs for separately shipped dependencies. */
+  additionalDeps?: readonly string[]
+}
 
 export default function licensePlugin(
   licenseFilePath: string,
   licenseTitle: string,
   packageName: string,
-  additionalSection?: string,
+  { additionalSection, additionalDeps = [] }: LicenseOptions = {},
 ): Plugin {
   const originalPlugin = license({
     thirdParty(dependencies) {
-      // https://github.com/rollup/rollup/blob/master/build-plugins/generate-license-file.js
+      // https://github.com/rollup/rollup/blob/1378cae13b33838de9c8ba9ef9152354f6eed27b/build-plugins/generate-license-file.js
       // MIT Licensed https://github.com/rollup/rollup/blob/master/LICENSE-CORE.md
       const coreLicense = fs.readFileSync(
         new URL('../../LICENSE', import.meta.url),
+        'utf-8',
       )
 
       const deps = sortDependencies(dependencies)
@@ -116,6 +124,16 @@ export default function licensePlugin(
       }
     },
   })
+  if (additionalDeps.length) {
+    const scanChunk = originalPlugin.renderChunk as Function
+    const modules = Object.fromEntries(
+      additionalDeps.map((url) => [fileURLToPath(url), { renderedLength: 1 }]),
+    )
+    originalPlugin.buildStart = function () {
+      if (this.meta.watchMode) return
+      scanChunk.call(this, '', { modules }, { sourcemap: false })
+    }
+  }
   // skip for watch mode
   for (const hook of ['renderChunk', 'generateBundle'] as const) {
     const originalHook = originalPlugin[hook]!
@@ -170,13 +188,35 @@ function getDependencyInformation(dep: Dependency): DependencyInfo {
     }
   }
   if (names.size > 0) {
-    info.names = Array.from(names).join(', ')
+    info.names = [...names].join(', ')
   }
 
   if (repository) {
-    info.repository =
-      typeof repository === 'string' ? repository : repository.url
+    info.repository = normalizeGitUrl(
+      typeof repository === 'string' ? repository : repository.url,
+    )
   }
 
   return info
+}
+
+function normalizeGitUrl(url: string): string {
+  url = url
+    .replace(/^git\+/, '')
+    .replace(/\.git$/, '')
+    .replace(/(^|\/)[^/]+?@/, '$1') // remove "user@" from "ssh://user@host.com:..."
+    .replace(/(\.[^.]+?):/, '$1/') // change ".com:" to ".com/" from "ssh://user@host.com:..."
+    .replace(/^git:\/\//, 'https://')
+    .replace(/^ssh:\/\//, 'https://')
+  if (url.startsWith('github:')) {
+    return `https://github.com/${url.slice(7)}`
+  } else if (url.startsWith('gitlab:')) {
+    return `https://gitlab.com/${url.slice(7)}`
+  } else if (url.startsWith('bitbucket:')) {
+    return `https://bitbucket.org/${url.slice(10)}`
+  } else if (!url.includes(':') && url.split('/').length === 2) {
+    return `https://github.com/${url}`
+  } else {
+    return url.includes('://') ? url : `https://${url}`
+  }
 }

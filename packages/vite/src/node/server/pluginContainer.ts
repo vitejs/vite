@@ -30,27 +30,32 @@ SOFTWARE.
 */
 
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { styleText } from 'node:util'
-import { parseAst as rollupParseAst } from 'rollup/parseAst'
+import type { RawSourceMap } from '@jridgewell/remapping'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
+import MagicString from 'magic-string'
 import type {
   AsyncPluginHooks,
   CustomPluginOptions,
   EmittedFile,
   FunctionPluginHooks,
+  ImportKind,
   InputOptions,
   LoadResult,
   ModuleInfo,
   ModuleOptions,
+  ModuleType,
   NormalizedInputOptions,
-  OutputOptions,
   ParallelPluginHooks,
   PartialNull,
   PartialResolvedId,
   PluginContextMeta,
   ResolvedId,
   RollupError,
+  RolldownFsModule as RollupFsModule,
   RollupLog,
   MinimalPluginContext as RollupMinimalPluginContext,
   PluginContext as RollupPluginContext,
@@ -58,12 +63,25 @@ import type {
   SourceDescription,
   SourceMap,
   TransformResult,
-} from 'rollup'
-import type { RawSourceMap } from '@ampproject/remapping'
-import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
-import MagicString from 'magic-string'
-import type { FSWatcher } from 'dep-types/chokidar'
+} from 'rolldown'
+import { parseAst as rolldownParseAst } from 'rolldown/parseAst'
+import type { ESTree } from 'rolldown/utils'
+import type { FSWatcher } from '#dep-types/chokidar'
+import { cleanUrl, unwrapId } from '../../shared/utils'
+import type { PluginHookUtils } from '../config'
+import { FS_PREFIX, VERSION as viteVersion } from '../constants'
+import {
+  isFutureDeprecationEnabled,
+  warnFutureDeprecation,
+} from '../deprecations'
+import type { Environment } from '../environment'
+import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
+import {
+  createPluginHookUtils,
+  getCachedFilterForPlugin,
+  getPluginHookHandler,
+} from '../plugins'
 import {
   combineSourcemaps,
   createDebugger,
@@ -74,19 +92,10 @@ import {
   normalizePath,
   numberToPos,
   prettifyUrl,
+  rolldownVersion,
   rollupVersion,
   timeFrom,
 } from '../utils'
-import { FS_PREFIX, VERSION as viteVersion } from '../constants'
-import {
-  createPluginHookUtils,
-  getCachedFilterForPlugin,
-  getHookHandler,
-} from '../plugins'
-import { cleanUrl, unwrapId } from '../../shared/utils'
-import type { PluginHookUtils } from '../config'
-import type { Environment } from '../environment'
-import type { Logger } from '../logger'
 import type { DevEnvironment } from './environment'
 import { buildErrorMessage } from './middlewares/error'
 import type {
@@ -125,13 +134,6 @@ export function throwClosedServerError(): never {
   throw err
 }
 
-export interface PluginContainerOptions {
-  cwd?: string
-  output?: OutputOptions
-  modules?: Map<string, { info: ModuleInfo }>
-  writeFile?: (name: string, source: string | Uint8Array) => void
-}
-
 /**
  * Create a plugin container with a set of plugins. We pass them as a parameter
  * instead of using environment.plugins to allow the creation of different
@@ -151,7 +153,7 @@ export async function createEnvironmentPluginContainer<
     watcher,
     autoStart,
   )
-  await container.resolveRollupOptions()
+  await container.resolveRolldownOptions()
   return container
 }
 
@@ -162,9 +164,13 @@ export type SkipInformation = {
   called?: boolean
 }
 
+type LoadResultWithMetadata = Partial<SourceDescription> & {
+  addedImports: Set<string> | null
+}
+
 class EnvironmentPluginContainer<Env extends Environment = Environment> {
   private _pluginContextMap = new Map<Plugin, PluginContext>()
-  private _resolvedRollupOptions?: InputOptions
+  private _resolvedRolldownOptions?: InputOptions
   private _processesing = new Set<Promise<any>>()
   private _seenResolves: Record<string, true | undefined> = {}
 
@@ -178,12 +184,13 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   getSortedPlugins: PluginHookUtils['getSortedPlugins']
 
   moduleGraph: EnvironmentModuleGraph | undefined
-  watchFiles = new Set<string>()
+  watchFiles: Set<string> = new Set()
   minimalContext: MinimalPluginContext<Env>
 
   private _started = false
   private _buildStartPromise: Promise<void> | undefined
   private _closed = false
+  private _closePromise: Promise<void> | undefined
 
   /**
    * @internal use `createEnvironmentPluginContainer` instead
@@ -191,7 +198,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   constructor(
     public environment: Env,
     public plugins: readonly Plugin[],
-    public watcher?: FSWatcher,
+    public watcher?: FSWatcher | undefined,
     autoStart = true,
   ) {
     this._started = !autoStart
@@ -206,7 +213,8 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       environment.mode === 'dev' ? environment.moduleGraph : undefined
   }
 
-  private _updateModuleLoadAddedImports(
+  /** @internal */
+  _updateModuleLoadAddedImports(
     id: string,
     addedImports: Set<string> | null,
   ): void {
@@ -263,12 +271,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   }
 
   get options(): InputOptions {
-    return this._resolvedRollupOptions!
+    return this._resolvedRolldownOptions!
   }
 
-  async resolveRollupOptions(): Promise<InputOptions> {
-    if (!this._resolvedRollupOptions) {
-      let options = this.environment.config.build.rollupOptions
+  async resolveRolldownOptions(): Promise<InputOptions> {
+    if (!this._resolvedRolldownOptions) {
+      let options = this.environment.config.build.rolldownOptions
       for (const optionsHook of this.getSortedPluginHooks('options')) {
         if (this._closed) {
           throwClosedServerError()
@@ -278,9 +286,9 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
             optionsHook.call(this.minimalContext, options),
           )) || options
       }
-      this._resolvedRollupOptions = options
+      this._resolvedRolldownOptions = options
     }
-    return this._resolvedRollupOptions
+    return this._resolvedRolldownOptions
   }
 
   private _getPluginContext(plugin: Plugin) {
@@ -303,7 +311,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       if (condition && !condition(plugin)) continue
 
       const hook = plugin[hookName]
-      const handler: Function = getHookHandler(hook)
+      const handler: Function = getPluginHookHandler(plugin, hookName)
       if ((hook as { sequential?: boolean }).sequential) {
         await Promise.all(parallelPromises)
         parallelPromises.length = 0
@@ -324,7 +332,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     }
     this._started = true
     const config = this.environment.getTopLevelConfig()
-    this._buildStartPromise = this.handleHookPromise(
+    const hookPromise = this.handleHookPromise(
       this.hookParallel(
         'buildStart',
         (plugin) => this._getPluginContext(plugin),
@@ -335,6 +343,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
           plugin.perEnvironmentStartEndDuringDev,
       ),
     ) as Promise<void>
+    this._buildStartPromise = (async () => {
+      await hookPromise
+      if (this.environment.mode === 'dev') {
+        await this.environment._registerInputsAsSafeModules()
+      }
+    })()
     await this._buildStartPromise
     this._buildStartPromise = undefined
   }
@@ -346,6 +360,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       'index.html',
     ),
     options?: {
+      kind?: ImportKind
       attributes?: Record<string, string>
       custom?: CustomPluginOptions
       /** @deprecated use `skipCalls` instead */
@@ -367,6 +382,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     const scan = !!options?.scan
     const ssr = this.environment.config.consumer === 'server'
     const ctx = new ResolveIdContext(this, skip, skipCalls, scan)
+    const topLevelConfig = this.environment.getTopLevelConfig()
 
     const mergedSkip = new Set<Plugin>(skip)
     for (const call of skipCalls ?? []) {
@@ -388,16 +404,43 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
 
       ctx._plugin = plugin
 
+      const normalizedOptions = {
+        kind: options?.kind,
+        attributes: options?.attributes ?? {},
+        importerRawId: importer,
+        importerAttributes: {},
+        importerPhase: 'evaluation' as const,
+        custom: options?.custom,
+        isEntry: !!options?.isEntry,
+        ssr,
+        scan,
+      }
+      if (
+        isFutureDeprecationEnabled(
+          topLevelConfig,
+          'removePluginHookSsrArgument',
+        )
+      ) {
+        let ssrTemp = ssr
+        Object.defineProperty(normalizedOptions, 'ssr', {
+          get() {
+            warnFutureDeprecation(
+              topLevelConfig,
+              'removePluginHookSsrArgument',
+              `Used in plugin "${plugin.name}".`,
+            )
+            return ssrTemp
+          },
+          set(v) {
+            ssrTemp = v
+          },
+        })
+      }
+
       const pluginResolveStart = debugPluginResolve ? performance.now() : 0
-      const handler = getHookHandler(plugin.resolveId)
+      const handler = getPluginHookHandler(plugin, 'resolveId')
       const result = await this.handleHookPromise(
-        handler.call(ctx as any, rawId, importer, {
-          attributes: options?.attributes ?? {},
-          custom: options?.custom,
-          isEntry: !!options?.isEntry,
-          ssr,
-          scan,
-        }),
+        handler.call(ctx, rawId, importer, normalizedOptions),
       )
       if (!result) continue
 
@@ -433,17 +476,31 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     }
 
     if (id) {
-      partial.id = isExternalUrl(id) ? id : normalizePath(id)
+      partial.id = isExternalUrl(id) || id[0] === '\0' ? id : normalizePath(id)
       return partial as PartialResolvedId
     } else {
       return null
     }
   }
 
-  async load(id: string): Promise<LoadResult | null> {
-    const ssr = this.environment.config.consumer === 'server'
-    const options = { ssr }
-    const ctx = new LoadPluginContext(this)
+  load(
+    id: string,
+    loadOptions: { withMetadata: true },
+  ): Promise<LoadResultWithMetadata>
+  load(id: string): Promise<LoadResult | null>
+  async load(
+    id: string,
+    loadOptions?: { withMetadata: true },
+  ): Promise<LoadResultWithMetadata | LoadResult | null> {
+    let ssr = this.environment.config.consumer === 'server'
+    const topLevelConfig = this.environment.getTopLevelConfig()
+    const options = {
+      ssr,
+      rawId: id,
+      attributes: {},
+      phase: 'evaluation' as const,
+    }
+    const ctx = new LoadPluginContext(this, id)
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
         throwClosedServerError()
@@ -452,20 +509,50 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       if (filter && !filter(id)) continue
 
       ctx._plugin = plugin
-      const handler = getHookHandler(plugin.load)
-      const result = await this.handleHookPromise(
-        handler.call(ctx as any, id, options),
-      )
+
+      if (
+        isFutureDeprecationEnabled(
+          topLevelConfig,
+          'removePluginHookSsrArgument',
+        )
+      ) {
+        Object.defineProperty(options, 'ssr', {
+          get() {
+            warnFutureDeprecation(
+              topLevelConfig,
+              'removePluginHookSsrArgument',
+              `Used in plugin "${plugin.name}".`,
+            )
+            return ssr
+          },
+          set(v) {
+            ssr = v
+          },
+        })
+      }
+
+      const handler = getPluginHookHandler(plugin, 'load')
+      let result: LoadResult | undefined
+      try {
+        result = await this.handleHookPromise(handler.call(ctx, id, options))
+      } catch (e) {
+        ctx.error(e)
+      }
       if (result != null) {
         if (isObject(result)) {
           ctx._updateModuleInfo(id, result)
         }
         this._updateModuleLoadAddedImports(id, ctx._addedImports)
-        return result
+        if (!loadOptions?.withMetadata) return result
+        return {
+          ...(typeof result === 'string' ? { code: result } : result),
+          addedImports: ctx._addedImports,
+        }
       }
     }
     this._updateModuleLoadAddedImports(id, ctx._addedImports)
-    return null
+    if (!loadOptions?.withMetadata) return null
+    return { addedImports: ctx._addedImports }
   }
 
   async transform(
@@ -473,10 +560,23 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     id: string,
     options?: {
       inMap?: SourceDescription['map']
+      moduleType?: string
     },
-  ): Promise<{ code: string; map: SourceMap | { mappings: '' } | null }> {
-    const ssr = this.environment.config.consumer === 'server'
-    const optionsWithSSR = options ? { ...options, ssr } : { ssr }
+  ): Promise<{
+    code: string
+    map: SourceMap | { mappings: '' } | null
+    moduleType?: ModuleType
+  }> {
+    let ssr = this.environment.config.consumer === 'server'
+    const topLevelConfig = this.environment.getTopLevelConfig()
+    const optionsWithSSR = {
+      ...options,
+      moduleType: options?.moduleType ?? 'js',
+      rawId: id,
+      attributes: {},
+      phase: 'evaluation' as const,
+      ssr,
+    }
     const inMap = options?.inMap
 
     const ctx = new TransformPluginContext(this, id, code, inMap as SourceMap)
@@ -487,15 +587,36 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         throwClosedServerError()
 
       const filter = getCachedFilterForPlugin(plugin, 'transform')
-      if (filter && !filter(id, code)) continue
+      if (filter && !filter(id, code, optionsWithSSR.moduleType)) continue
 
-      ctx._updateActiveInfo(plugin, id, code)
+      if (
+        isFutureDeprecationEnabled(
+          topLevelConfig,
+          'removePluginHookSsrArgument',
+        )
+      ) {
+        Object.defineProperty(optionsWithSSR, 'ssr', {
+          get() {
+            warnFutureDeprecation(
+              topLevelConfig,
+              'removePluginHookSsrArgument',
+              `Used in plugin "${plugin.name}".`,
+            )
+            return ssr
+          },
+          set(v) {
+            ssr = v
+          },
+        })
+      }
+
+      ctx._updateActiveInfo(plugin, code)
       const start = debugPluginTransform ? performance.now() : 0
       let result: TransformResult | string | undefined
-      const handler = getHookHandler(plugin.transform)
+      const handler = getPluginHookHandler(plugin, 'transform')
       try {
         result = await this.handleHookPromise(
-          handler.call(ctx as any, code, id, optionsWithSSR),
+          handler.call(ctx, code, id, optionsWithSSR),
         )
       } catch (e) {
         ctx.error(e)
@@ -508,7 +629,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       )
       if (isObject(result)) {
         if (result.code !== undefined) {
-          code = result.code
+          code = result.code as string
           if (result.map) {
             if (debugSourcemapCombine) {
               // @ts-expect-error inject plugin name for debug purpose
@@ -516,6 +637,9 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
             }
             ctx.sourcemapChain.push(result.map)
           }
+        }
+        if (result.moduleType !== undefined) {
+          optionsWithSSR.moduleType = result.moduleType
         }
         ctx._updateModuleInfo(id, result)
       } else {
@@ -525,6 +649,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     return {
       code,
       map: ctx._getCombinedSourcemap(),
+      moduleType: optionsWithSSR.moduleType,
     }
   }
 
@@ -532,38 +657,66 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
     id: string,
     change: { event: 'create' | 'update' | 'delete' },
   ): Promise<void> {
+    const config = this.environment.getTopLevelConfig()
     await this.hookParallel(
       'watchChange',
       (plugin) => this._getPluginContext(plugin),
       () => [id, change],
+      (plugin) =>
+        this.environment.name === 'client' ||
+        config.server.perEnvironmentWatchChangeDuringDev ||
+        plugin.perEnvironmentWatchChangeDuringDev,
     )
   }
 
   async close(): Promise<void> {
-    if (this._closed) return
+    if (this._closed) return this._closePromise
     this._closed = true
-    await Promise.allSettled(Array.from(this._processesing))
+    this._closePromise = this._close()
+    try {
+      await this._closePromise
+    } finally {
+      // Once cleanup settles, repeated closes remain a no-op, including after errors.
+      this._closePromise = undefined
+    }
+  }
+
+  private async _close(): Promise<void> {
+    await Promise.allSettled(this._processesing)
     const config = this.environment.getTopLevelConfig()
-    await this.hookParallel(
-      'buildEnd',
-      (plugin) => this._getPluginContext(plugin),
-      () => [],
-      (plugin) =>
-        this.environment.name === 'client' ||
-        config.server.perEnvironmentStartEndDuringDev ||
-        plugin.perEnvironmentStartEndDuringDev,
-    )
+    let buildEndError: Error | undefined
+    try {
+      await this.hookParallel(
+        'buildEnd',
+        (plugin) => this._getPluginContext(plugin),
+        () => [],
+        (plugin) =>
+          this.environment.name === 'client' ||
+          config.server.perEnvironmentStartEndDuringDev ||
+          plugin.perEnvironmentStartEndDuringDev,
+      )
+    } catch (error) {
+      buildEndError = error as Error
+    }
     await this.hookParallel(
       'closeBundle',
       (plugin) => this._getPluginContext(plugin),
-      () => [],
+      () => [buildEndError],
     )
+    if (buildEndError) {
+      throw buildEndError
+    }
   }
 }
 
-export const basePluginContextMeta = {
+export const basePluginContextMeta: {
+  viteVersion: string
+  rollupVersion: string
+  rolldownVersion: string
+} = {
   viteVersion,
   rollupVersion,
+  rolldownVersion,
 }
 
 export class BasicMinimalPluginContext<Meta = PluginContextMeta> {
@@ -571,6 +724,12 @@ export class BasicMinimalPluginContext<Meta = PluginContextMeta> {
     public meta: Meta,
     private _logger: Logger,
   ) {}
+
+  // FIXME: properly support this later
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style
+  get pluginName(): string {
+    return ''
+  }
 
   debug(rawLog: string | RollupLog | (() => string | RollupLog)): void {
     const log = this._normalizeRawLog(rawLog)
@@ -618,9 +777,25 @@ class MinimalPluginContext<T extends Environment = Environment>
   }
 }
 
+const fsModule: RollupFsModule = {
+  appendFile: fsp.appendFile,
+  copyFile: fsp.copyFile,
+  mkdir: fsp.mkdir as RollupFsModule['mkdir'],
+  mkdtemp: fsp.mkdtemp,
+  readdir: fsp.readdir,
+  readFile: fsp.readFile as RollupFsModule['readFile'],
+  realpath: fsp.realpath,
+  rename: fsp.rename,
+  rmdir: fsp.rmdir,
+  stat: fsp.stat,
+  lstat: fsp.lstat,
+  unlink: fsp.unlink,
+  writeFile: fsp.writeFile,
+}
+
 class PluginContext
   extends MinimalPluginContext
-  implements Omit<RollupPluginContext, 'cache'>
+  implements RollupPluginContext
 {
   ssr = false
   _scan = false
@@ -629,6 +804,10 @@ class PluginContext
   _resolveSkips?: Set<Plugin>
   _resolveSkipCalls?: readonly SkipInformation[]
 
+  override get pluginName(): string {
+    return this._plugin.name
+  }
+
   constructor(
     public _plugin: Plugin,
     public _container: EnvironmentPluginContainer,
@@ -636,8 +815,10 @@ class PluginContext
     super(_container.minimalContext.meta, _container.environment)
   }
 
-  parse(code: string, opts: any) {
-    return rollupParseAst(code, opts)
+  fs: RollupFsModule = fsModule
+
+  parse(code: string, opts: any): ESTree.Program {
+    return rolldownParseAst(code, opts)
   }
 
   async resolve(
@@ -649,7 +830,7 @@ class PluginContext
       isEntry?: boolean
       skipSelf?: boolean
     },
-  ) {
+  ): Promise<ResolvedId | null> {
     let skipCalls: readonly SkipInformation[] | undefined
     if (options?.skipSelf === false) {
       skipCalls = this._resolveSkipCalls
@@ -681,6 +862,7 @@ class PluginContext
       scan: this._scan,
     })
     if (typeof out === 'string') out = { id: out }
+    if (out) out.external ??= false
     return out as ResolvedId | null
   }
 
@@ -697,9 +879,12 @@ class PluginContext
     this._updateModuleInfo(options.id, options)
 
     const loadResult = await this._container.load(options.id)
-    const code = typeof loadResult === 'object' ? loadResult?.code : loadResult
-    if (code != null) {
-      await this._container.transform(code, options.id)
+    const source =
+      typeof loadResult === 'string' ? { code: loadResult } : loadResult
+    if (source?.code != null) {
+      await this._container.transform(source.code, options.id, {
+        moduleType: source.moduleType,
+      })
     }
 
     const moduleInfo = this.getModuleInfo(options.id)
@@ -714,7 +899,7 @@ class PluginContext
     return this._container.getModuleInfo(id)
   }
 
-  _updateModuleInfo(id: string, { meta }: { meta?: object | null }) {
+  _updateModuleInfo(id: string, { meta }: { meta?: object | null }): void {
     if (meta) {
       const moduleInfo = this.getModuleInfo(id)
       if (moduleInfo) {
@@ -737,6 +922,11 @@ class PluginContext
         id,
         this.environment.config.root,
       )
+  }
+
+  /** not implemented */
+  markNotCacheable(_reason?: string): void {
+    throw new Error('Not implemented')
   }
 
   getWatchFiles(): string[] {
@@ -789,13 +979,13 @@ class PluginContext
 
   private _formatLog<E extends RollupLog>(
     e: string | E,
-    position?: number | { column: number; line: number } | undefined,
+    position?: number | { column: number; line: number },
   ): E {
     const err = (typeof e === 'string' ? new Error(e) : e) as E
     if (err.pluginCode) {
       return err // The plugin likely called `this.error`
     }
-    err.plugin = this._plugin.name
+    err.plugin ??= this._plugin.name
     if (this._activeId && !err.id) err.id = this._activeId
     if (this._activeCode) {
       err.pluginCode = this._activeCode
@@ -921,8 +1111,9 @@ class ResolveIdContext extends PluginContext {
 class LoadPluginContext extends PluginContext {
   _addedImports: Set<string> | null = null
 
-  constructor(container: EnvironmentPluginContainer) {
+  constructor(container: EnvironmentPluginContainer, id: string) {
     super(null!, container)
+    this._activeId = id
   }
 
   override addWatchFile(id: string): void {
@@ -936,7 +1127,7 @@ class LoadPluginContext extends PluginContext {
 
 class TransformPluginContext
   extends LoadPluginContext
-  implements Omit<RollupTransformPluginContext, 'cache'>
+  implements RollupTransformPluginContext
 {
   filename: string
   originalCode: string
@@ -950,7 +1141,7 @@ class TransformPluginContext
     code: string,
     inMap?: SourceMap | string,
   ) {
-    super(container)
+    super(container, id)
 
     this.filename = id
     this.originalCode = code
@@ -1034,14 +1225,13 @@ class TransformPluginContext
         includeContent: true,
         hires: 'boundary',
         source: cleanUrl(this.filename),
-      })
+      }) as SourceMap
     }
     return map
   }
 
-  _updateActiveInfo(plugin: Plugin, id: string, code: string): void {
+  _updateActiveInfo(plugin: Plugin, code: string): void {
     this._plugin = plugin
-    this._activeId = id
     this._activeCode = code
   }
 }
@@ -1118,7 +1308,8 @@ class PluginContainer {
   }
 
   // For backward compatibility, buildStart and watchChange are called only for the client environment
-  // buildStart is called per environment for a plugin with the perEnvironmentStartEndDuring dev flag
+  // buildStart is called per environment for a plugin with the perEnvironmentStartEndDuringDev flag
+  // watchChange is called per environment for a plugin with the perEnvironmentWatchChangeDuringDev flag
 
   async buildStart(_options?: InputOptions): Promise<void> {
     return (
@@ -1161,7 +1352,10 @@ class PluginContainer {
       ssr?: boolean
     },
   ): Promise<LoadResult | null> {
-    return this._getPluginContainer(options).load(id)
+    const result = await this._getPluginContainer(options).load(id, {
+      withMetadata: true,
+    })
+    return result.code == null ? null : { ...result, code: result.code }
   }
 
   async transform(

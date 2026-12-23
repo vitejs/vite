@@ -1,8 +1,8 @@
-/* eslint no-console: 0 */
+/* oxlint-disable no-console */
 
 import readline from 'node:readline'
 import { styleText } from 'node:util'
-import type { RollupError } from 'rollup'
+import type { RollupError } from 'rolldown'
 import type { ResolvedServerUrls } from './server'
 
 export type LogType = 'error' | 'warn' | 'info'
@@ -165,6 +165,8 @@ export function createLogger(
   return logger
 }
 
+const maxNetworkInterfaceNameLength = 20
+
 export function printServerUrls(
   urls: ResolvedServerUrls,
   optionsHost: string | boolean | undefined,
@@ -180,11 +182,26 @@ export function printServerUrls(
       `  ${styleText('green', '➜')}  ${styleText('bold', 'Local')}:   ${colorUrl(url)}`,
     )
   }
-  for (const url of urls.network) {
+  const networkUrlMaxLength = Math.max(
+    ...urls.network.map((url) => url.length),
+    0,
+  )
+  urls.network.forEach((url, index) => {
+    const interfaceName = urls.networkInterfaceNames?.[index]
+    let suffix = ''
+    if (interfaceName) {
+      const label =
+        interfaceName.length > maxNetworkInterfaceNameLength
+          ? `${interfaceName.slice(0, maxNetworkInterfaceNameLength - 1)}…`
+          : interfaceName
+      suffix =
+        ' '.repeat(networkUrlMaxLength - url.length + 2) +
+        styleText('dim', label)
+    }
     info(
-      `  ${styleText('green', '➜')}  ${styleText('bold', 'Network')}: ${colorUrl(url)}`,
+      `  ${styleText('green', '➜')}  ${styleText('bold', 'Network')}: ${colorUrl(url)}${suffix}`,
     )
-  }
+  })
   if (urls.network.length === 0 && optionsHost === undefined) {
     info(
       styleText(

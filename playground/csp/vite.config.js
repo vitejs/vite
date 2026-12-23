@@ -1,10 +1,7 @@
-import fs from 'node:fs/promises'
-import url from 'node:url'
-import path from 'node:path'
 import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { defineConfig } from 'vite'
-
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url))
 
 const noncePlaceholder = '#$NONCE$#'
 const createNonce = () => crypto.randomBytes(16).toString('base64')
@@ -16,7 +13,7 @@ const createNonce = () => crypto.randomBytes(16).toString('base64')
 const setNonceHeader = (res, nonce) => {
   res.setHeader(
     'Content-Security-Policy',
-    `default-src 'nonce-${nonce}'; connect-src 'self'`,
+    `default-src 'nonce-${nonce}'; connect-src 'self'; require-trusted-types-for 'script'; trusted-types 'none'; worker-src 'none'`,
   )
 }
 
@@ -28,7 +25,10 @@ const setNonceHeader = (res, nonce) => {
 const createMiddleware = (file, transform) => async (req, res) => {
   const nonce = createNonce()
   setNonceHeader(res, nonce)
-  const content = await fs.readFile(path.join(__dirname, file), 'utf-8')
+  const content = await fs.readFile(
+    path.join(import.meta.dirname, file),
+    'utf-8',
+  )
   const transformedContent = await transform(content, req.originalUrl)
   res.setHeader('Content-Type', 'text/html')
   res.end(transformedContent.replaceAll(noncePlaceholder, nonce))

@@ -1,22 +1,57 @@
-import path from 'node:path'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { styleText } from 'node:util'
 import convertSourceMap from 'convert-source-map'
-import type { ExistingRawSourceMap, SourceMap } from 'rollup'
-import type { Logger } from '../logger'
-import { blankReplacer, createDebugger } from '../utils'
+import type { ExistingRawSourceMap, SourceMap } from 'rolldown'
 import { cleanUrl } from '../../shared/utils'
+import type { Logger } from '../logger'
+import {
+  blankReplacer,
+  createDebugger,
+  isExternalUrl,
+  isParentDirectory,
+  normalizePath,
+} from '../utils'
 
 const debug = createDebugger('vite:sourcemap', {
   onlyWhenFocused: true,
 })
+
+/**
+ * Given a file path inside node_modules, returns the package root directory.
+ * For scoped packages like `node_modules/@scope/pkg/dist/foo.js`, returns `node_modules/@scope/pkg`.
+ * Returns `undefined` if the file is not inside node_modules.
+ */
+export function getNodeModulesPackageRoot(
+  filePath: string,
+): string | undefined {
+  const normalized = normalizePath(filePath)
+  const nodeModulesIndex = normalized.lastIndexOf('/node_modules/')
+  if (nodeModulesIndex === -1) return undefined
+
+  const packageStart = nodeModulesIndex + '/node_modules/'.length
+  const rest = normalized.slice(packageStart)
+  const firstSlash = rest.indexOf('/')
+
+  let packageName: string
+  if (rest.startsWith('@')) {
+    // scoped package: @scope/pkg
+    const secondSlash = rest.indexOf('/', firstSlash + 1)
+    packageName = secondSlash === -1 ? rest : rest.slice(0, secondSlash)
+  } else {
+    packageName = firstSlash === -1 ? rest : rest.slice(0, firstSlash)
+  }
+  return normalized.slice(0, packageStart) + packageName
+}
 
 // Virtual modules should be prefixed with a null byte to avoid a
 // false positive "missing source" warning. We also check for certain
 // prefixes used for special handling in esbuildDepPlugin.
 const virtualSourceRE = /^(?:dep:|browser-external:|virtual:)|\0/
 
-interface SourceMapLike {
-  sources: string[]
+export interface SourceMapLike {
+  sources: (string | null)[]
   sourcesContent?: (string | null)[]
   sourceRoot?: string
 }
@@ -37,8 +72,13 @@ export async function injectSourcesContent(
   file: string,
   logger: Logger,
 ): Promise<void> {
+  if (map.sourceRoot && isExternalUrl(map.sourceRoot)) {
+    return
+  }
+
   let sourceRootPromise: Promise<string | undefined>
 
+  const packageRoot = getNodeModulesPackageRoot(file)
   const missingSources: string[] = []
   const sourcesContent = map.sourcesContent || []
   const sourcesContentPromises: Promise<void>[] = []
@@ -47,6 +87,7 @@ export async function injectSourcesContent(
     if (
       sourcesContent[index] == null &&
       sourcePath &&
+      !isExternalUrl(sourcePath) &&
       !virtualSourceRE.test(sourcePath)
     ) {
       sourcesContentPromises.push(
@@ -58,7 +99,23 @@ export async function injectSourcesContent(
           if (sourceRoot) {
             resolvedSourcePath = path.resolve(sourceRoot, resolvedSourcePath)
           }
-
+          // Block path traversal outside the package boundary for node_modules
+          // A malicious package may point to a sensitive file
+          if (packageRoot) {
+            const resolvedSourcePathNormalized = normalizePath(
+              path.resolve(resolvedSourcePath),
+            )
+            if (!isParentDirectory(packageRoot, resolvedSourcePathNormalized)) {
+              sourcesContent[index] = null
+              logger.warnOnce(
+                styleText(
+                  'yellow',
+                  `Sourcemap for ${JSON.stringify(file)} points to a source file outside its package: ${JSON.stringify(resolvedSourcePathNormalized)}`,
+                ),
+              )
+              return
+            }
+          }
           sourcesContent[index] = await fsp
             .readFile(resolvedSourcePath, 'utf-8')
             .catch(() => {
@@ -118,44 +175,62 @@ export function applySourcemapIgnoreList(
   if (x_google_ignoreList === undefined) {
     x_google_ignoreList = []
   }
-  for (
-    let sourcesIndex = 0;
-    sourcesIndex < map.sources.length;
-    ++sourcesIndex
-  ) {
-    const sourcePath = map.sources[sourcesIndex]
-    if (!sourcePath) continue
-
-    const ignoreList = sourcemapIgnoreList(
-      path.isAbsolute(sourcePath)
-        ? sourcePath
-        : path.resolve(path.dirname(sourcemapPath), sourcePath),
-      sourcemapPath,
-    )
-    if (logger && typeof ignoreList !== 'boolean') {
-      logger.warn('sourcemapIgnoreList function must return a boolean.')
-    }
-
-    if (ignoreList && !x_google_ignoreList.includes(sourcesIndex)) {
-      x_google_ignoreList.push(sourcesIndex)
-    }
+  // `ignoreList` is the standardized field and Chrome prefers it over the
+  // deprecated `x_google_ignoreList` extension when both are present, so
+  // the matched indexes are added to both to keep them in sync.
+  // https://github.com/vitejs/vite/issues/24440
+  let { ignoreList } = map
+  if (ignoreList === undefined) {
+    ignoreList = []
   }
+  if (map.sources) {
+    for (
+      let sourcesIndex = 0;
+      sourcesIndex < map.sources.length;
+      ++sourcesIndex
+    ) {
+      const sourcePath = map.sources[sourcesIndex]
+      if (!sourcePath) continue
 
-  if (x_google_ignoreList.length > 0) {
-    if (!map.x_google_ignoreList) map.x_google_ignoreList = x_google_ignoreList
+      const shouldIgnore = sourcemapIgnoreList(
+        path.isAbsolute(sourcePath)
+          ? sourcePath
+          : path.resolve(path.dirname(sourcemapPath), sourcePath),
+        sourcemapPath,
+      )
+      if (logger && typeof shouldIgnore !== 'boolean') {
+        logger.warn('sourcemapIgnoreList function must return a boolean.')
+      }
+
+      if (shouldIgnore) {
+        if (!x_google_ignoreList.includes(sourcesIndex)) {
+          x_google_ignoreList.push(sourcesIndex)
+        }
+        if (!ignoreList.includes(sourcesIndex)) {
+          ignoreList.push(sourcesIndex)
+        }
+      }
+    }
+
+    if (x_google_ignoreList.length > 0) {
+      if (!map.x_google_ignoreList)
+        map.x_google_ignoreList = x_google_ignoreList
+      if (!map.ignoreList) map.ignoreList = ignoreList
+    }
   }
 }
 
-export async function extractSourcemapFromFile(
+export function extractSourcemapFromFile(
   code: string,
   filePath: string,
-): Promise<{ code: string; map: SourceMap } | undefined> {
+  logger: Logger,
+): { code: string; map: SourceMap } | undefined {
   const map = (
     convertSourceMap.fromSource(code) ||
-    (await convertSourceMap.fromMapFileSource(
+    convertSourceMap.fromMapFileSource(
       code,
-      createConvertSourceMapReadMap(filePath),
-    ))
+      createConvertSourceMapReadMap(filePath, logger),
+    )
   )?.toObject()
 
   if (map) {
@@ -166,11 +241,25 @@ export async function extractSourcemapFromFile(
   }
 }
 
-function createConvertSourceMapReadMap(originalFileName: string) {
+function createConvertSourceMapReadMap(
+  originalFileName: string,
+  logger: Logger,
+) {
+  const packageRoot = getNodeModulesPackageRoot(originalFileName)
   return (filename: string) => {
-    return fsp.readFile(
-      path.resolve(path.dirname(originalFileName), filename),
-      'utf-8',
-    )
+    const resolvedPath = path.resolve(path.dirname(originalFileName), filename)
+    if (
+      packageRoot &&
+      !isParentDirectory(packageRoot, normalizePath(resolvedPath))
+    ) {
+      logger.warnOnce(
+        styleText(
+          'yellow',
+          `Sourcemap in "${originalFileName}" references a map file outside its package: "${filename}"`,
+        ),
+      )
+      return '{}'
+    }
+    return fs.readFileSync(resolvedPath, 'utf-8')
   }
 }

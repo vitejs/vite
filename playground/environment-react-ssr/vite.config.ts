@@ -37,23 +37,22 @@ export default defineConfig((env) => ({
         sourcemap: true,
         outDir: 'dist/client',
       },
+      optimizeDeps: {
+        rolldownOptions: {
+          // manual test for https://github.com/vitejs/rolldown-vite/issues/416
+          transform: {},
+        },
+      },
     },
     ssr: {
+      input: {
+        index: '/src/entry-server',
+      },
       optimizeDeps: {
         noDiscovery: false,
       },
       build: {
         outDir: 'dist/server',
-        // [feedback]
-        // is this still meant to be used?
-        // for example, `ssr: true` seems to make `minify: false` automatically
-        // and also externalization.
-        ssr: true,
-        rollupOptions: {
-          input: {
-            index: '/src/entry-server',
-          },
-        },
       },
     },
   },
@@ -100,7 +99,7 @@ export function vitePluginSsrMiddleware({
       const handler: Connect.NextHandleFunction = async (req, res, next) => {
         try {
           const mod = await importWithRetry()
-          await mod['default'](req, res, next)
+          await mod.default(req, res, next)
         } catch (e) {
           next(e)
         }

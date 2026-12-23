@@ -1,10 +1,21 @@
 import path from 'node:path'
+import type { RolldownOutput } from 'rolldown'
 import { describe, expect, onTestFinished, test } from 'vitest'
-import type { RollupOutput } from 'rollup'
-import { createServer } from '../server'
-import type { InlineConfig } from '../config'
 import { createBuilder } from '../build'
+import type { InlineConfig } from '../config'
+import { createServer } from '../server'
 import { createServerModuleRunner } from '../ssr/runtime/serverModuleRunner'
+
+test('waitForRequestsIdle resolves when the server closes', async () => {
+  const server = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  const idle = server.waitForRequestsIdle()
+  await server.close()
+  await expect(idle).resolves.toBeUndefined()
+})
 
 describe('custom environment conditions', () => {
   function getConfig({
@@ -20,6 +31,8 @@ describe('custom environment conditions', () => {
         middlewareMode: true,
         ws: false,
       },
+      // disable scanner for client env to suppress scanner warnings
+      optimizeDeps: { entries: [] },
       environments: {
         // default
         ssr: {
@@ -31,7 +44,7 @@ describe('custom environment conditions', () => {
               import.meta.dirname,
               'fixtures/test-dep-conditions/dist/ssr',
             ),
-            rollupOptions: {
+            rolldownOptions: {
               input: { index: '@vitejs/test-dep-conditions' },
             },
           },
@@ -48,7 +61,7 @@ describe('custom environment conditions', () => {
               import.meta.dirname,
               'fixtures/test-dep-conditions/dist/worker',
             ),
-            rollupOptions: {
+            rolldownOptions: {
               input: { index: '@vitejs/test-dep-conditions' },
             },
           },
@@ -65,7 +78,7 @@ describe('custom environment conditions', () => {
               import.meta.dirname,
               'fixtures/test-dep-conditions/dist/custom1',
             ),
-            rollupOptions: {
+            rolldownOptions: {
               input: { index: '@vitejs/test-dep-conditions' },
             },
           },
@@ -82,7 +95,7 @@ describe('custom environment conditions', () => {
               import.meta.dirname,
               'fixtures/test-dep-conditions/dist/custom1_2',
             ),
-            rollupOptions: {
+            rolldownOptions: {
               input: { index: '@vitejs/test-dep-conditions' },
             },
           },
@@ -167,7 +180,7 @@ describe('custom environment conditions', () => {
     const results: Record<string, unknown> = {}
     for (const key of ['ssr', 'worker', 'custom1', 'custom1_2']) {
       const output = await builder.build(builder.environments[key])
-      const chunk = (output as RollupOutput).output[0]
+      const chunk = (output as RolldownOutput).output[0]
       const mod = await import(
         path.join(
           import.meta.dirname,

@@ -18,7 +18,7 @@ export interface SSROptions {
   target?: SSRTarget
 
   /**
-   * Control over which dependencies are optimized during SSR and esbuild options
+   * Control over which dependencies are optimized during SSR and Rolldown options
    * During build:
    *   no external CJS dependencies are optimized by default
    * During dev:
@@ -40,7 +40,7 @@ export interface SSROptions {
     /**
      * Conditions that are used during ssr import (including `ssrLoadModule`) of externalized dependencies.
      *
-     * @default []
+     * @default ['node', 'module-sync']
      */
     externalConditions?: string[]
 
@@ -53,19 +53,21 @@ export interface ResolvedSSROptions extends SSROptions {
   optimizeDeps: SsrDepOptimizationConfig
 }
 
-export const ssrConfigDefaults = Object.freeze({
+const _ssrConfigDefaults = Object.freeze({
   // noExternal
   // external
   target: 'node',
   optimizeDeps: {},
   // resolve
 } satisfies SSROptions)
+export const ssrConfigDefaults: Readonly<Partial<SSROptions>> =
+  _ssrConfigDefaults
 
 export function resolveSSROptions(
   ssr: SSROptions | undefined,
   preserveSymlinks: boolean,
 ): ResolvedSSROptions {
-  const defaults = mergeWithDefaults(ssrConfigDefaults, {
+  const defaults = mergeWithDefaults(_ssrConfigDefaults, {
     optimizeDeps: { esbuildOptions: { preserveSymlinks } },
   } satisfies SSROptions)
   return mergeWithDefaults(defaults, ssr ?? {})

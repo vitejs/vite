@@ -1,19 +1,19 @@
 import fsp from 'node:fs/promises'
 import { styleText } from 'node:util'
 import type { DevEnvironment } from '..'
-import type { Plugin } from '../plugin'
+import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
+import { cleanUrl } from '../../shared/utils'
 import {
   DEP_VERSION_RE,
   ERR_FILE_NOT_FOUND_IN_OPTIMIZED_DEP_DIR,
   ERR_OPTIMIZE_DEPS_PROCESSING_ERROR,
 } from '../constants'
-import { createDebugger } from '../utils'
 import {
   isDepOptimizationDisabled,
   optimizedDepInfoFromFile,
 } from '../optimizer'
-import { cleanUrl } from '../../shared/utils'
-import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
+import type { Plugin } from '../plugin'
+import { createDebugger } from '../utils'
 
 const debug = createDebugger('vite:optimize-deps')
 
@@ -22,6 +22,9 @@ export function optimizedDepsPlugin(): Plugin {
     name: 'vite:optimized-deps',
 
     applyToEnvironment(environment) {
+      if (environment.config.isBundled) {
+        return false
+      }
       return !isDepOptimizationDisabled(environment.config.optimizeDeps)
     },
 
@@ -42,7 +45,7 @@ export function optimizedDepsPlugin(): Plugin {
       if (depsOptimizer?.isOptimizedDepFile(id)) {
         const metadata = depsOptimizer.metadata
         const file = cleanUrl(id)
-        const versionMatch = DEP_VERSION_RE.exec(file)
+        const versionMatch = DEP_VERSION_RE.exec(id)
         const browserHash = versionMatch
           ? versionMatch[1].split('=')[1]
           : undefined
@@ -50,11 +53,20 @@ export function optimizedDepsPlugin(): Plugin {
         // Search in both the currently optimized and newly discovered deps
         const info = optimizedDepInfoFromFile(metadata, file)
         if (info) {
-          if (browserHash && info.browserHash !== browserHash) {
+          if (
+            browserHash &&
+            info.browserHash !== browserHash &&
+            !environment.config.optimizeDeps.ignoreOutdatedRequests
+          ) {
             throwOutdatedRequest(id)
           }
           try {
             // This is an entry point, it may still not be bundled
+            if (info.processing && depsOptimizer.initState === 'idle') {
+              debug?.(
+                `transforming ${styleText('cyan', file)} is waiting for the dependency optimizer to initialize`,
+              )
+            }
             await info.processing
           } catch {
             // If the refresh has not happened after timeout, Vite considers
@@ -65,7 +77,10 @@ export function optimizedDepsPlugin(): Plugin {
           const newMetadata = depsOptimizer.metadata
           if (metadata !== newMetadata) {
             const currentInfo = optimizedDepInfoFromFile(newMetadata!, file)
-            if (info.browserHash !== currentInfo?.browserHash) {
+            if (
+              info.browserHash !== currentInfo?.browserHash &&
+              !environment.config.optimizeDeps.ignoreOutdatedRequests
+            ) {
               throwOutdatedRequest(id)
             }
           }
@@ -75,11 +90,26 @@ export function optimizedDepsPlugin(): Plugin {
         // load hooks to avoid race conditions, once processing is resolved,
         // we are sure that the file has been properly save to disk
         try {
-          return await fsp.readFile(file, 'utf-8')
+          const [code, map] = await Promise.all([
+            fsp.readFile(file, 'utf-8'),
+            fsp
+              .readFile(`${file}.map`, 'utf-8')
+              .then((map) => JSON.parse(map))
+              .catch(() => null),
+          ])
+          if (map) {
+            return {
+              code,
+              map,
+            }
+          }
+          return code
         } catch {
-          const newMetadata = depsOptimizer.metadata
-          if (optimizedDepInfoFromFile(newMetadata, file)) {
-            // Outdated non-entry points (CHUNK), loaded after a rerun
+          if (
+            browserHash &&
+            !environment.config.optimizeDeps.ignoreOutdatedRequests
+          ) {
+            // Outdated optimized files loaded after a rerun
             throwOutdatedRequest(id)
           }
           throwFileNotFoundInOptimizedDep(id)

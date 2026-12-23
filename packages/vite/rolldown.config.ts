@@ -1,40 +1,54 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import MagicString from 'magic-string'
-import type { Plugin } from 'rolldown'
-import { defineConfig } from 'rolldown'
 import { init, parse } from 'es-module-lexer'
+import MagicString from 'magic-string'
+import type { OutputOptions, Plugin } from 'rolldown'
+import { defineConfig } from 'rolldown'
+import pkg from './package.json' with { type: 'json' }
 import licensePlugin from './rollupLicensePlugin'
 
-const pkg = JSON.parse(
-  readFileSync(new URL('./package.json', import.meta.url)).toString(),
-)
-const __dirname = fileURLToPath(new URL('.', import.meta.url))
+// eslint-disable-next-line n/no-unsupported-features/node-builtins
+const dirname = import.meta.dirname
+
 const disableSourceMap = !!process.env.DEBUG_DISABLE_SOURCE_MAP
 
 const envConfig = defineConfig({
-  input: path.resolve(__dirname, 'src/client/env.ts'),
+  input: path.resolve(dirname, 'src/client/env.ts'),
   platform: 'browser',
   transform: {
     target: 'es2020',
   },
   output: {
-    dir: path.resolve(__dirname, 'dist'),
+    dir: path.resolve(dirname, 'dist'),
     entryFileNames: 'client/env.mjs',
   },
 })
 
 const clientConfig = defineConfig({
-  input: path.resolve(__dirname, 'src/client/client.ts'),
+  input: path.resolve(dirname, 'src/client/clientEntry.ts'),
   platform: 'browser',
   transform: {
     target: 'es2020',
   },
   external: ['@vite/env'],
   output: {
-    dir: path.resolve(__dirname, 'dist'),
+    dir: path.resolve(dirname, 'dist'),
     entryFileNames: 'client/client.mjs',
+  },
+})
+
+// separate entry so the full-bundle-mode HMR code is never bundled into `client.mjs`
+const bundledDevClientConfig = defineConfig({
+  input: path.resolve(dirname, 'src/client/bundledDevClient.ts'),
+  platform: 'browser',
+  transform: {
+    target: 'es2020',
+  },
+  // the runtime is served from the installed rolldown at dev time (`getRolldownDevRuntime`)
+  external: ['@vite/env', 'rolldown/experimental/runtime'],
+  output: {
+    dir: path.resolve(dirname, 'dist'),
+    entryFileNames: 'client/bundledDevClient.mjs',
   },
 })
 
@@ -51,57 +65,34 @@ const sharedNodeOptions = defineConfig({
         sideEffects: false,
       },
     ],
-    // TODO: not supported yet
-    // propertyReadSideEffects: false,
+    propertyReadSideEffects: false,
   },
   output: {
     dir: './dist',
     entryFileNames: `node/[name].js`,
-    chunkFileNames: 'node/chunks/dep-[hash].js',
+    chunkFileNames: 'node/chunks/[name].js',
     exports: 'named',
     format: 'esm',
     externalLiveBindings: false,
   },
-  onwarn(warning, warn) {
-    if (warning.message.includes('Circular dependency')) {
-      return
-    }
-    warn(warning)
-  },
 })
+
+const nodeSourceDir = path.resolve(dirname, 'src/node')
 
 const nodeConfig = defineConfig({
   ...sharedNodeOptions,
   input: {
-    index: path.resolve(__dirname, 'src/node/index.ts'),
-    cli: path.resolve(__dirname, 'src/node/cli.ts'),
-    constants: path.resolve(__dirname, 'src/node/constants.ts'),
-  },
-  resolve: {
-    alias: {
-      // we can always use node version (the default entry point has browser support)
-      debug: 'debug/src/node.js',
-    },
-  },
-  output: {
-    ...sharedNodeOptions.output,
-    // When polyfillRequire is enabled, `require` gets renamed by rolldown.
-    // But the current usage of require() inside inlined workers expects `require`
-    // to not be renamed. To workaround, polyfillRequire is disabled and
-    // the banner is used instead.
-    // Ideally we should move workers to ESM
-    polyfillRequire: false,
-    banner:
-      "import { createRequire as ___createRequire } from 'module'; const require = ___createRequire(import.meta.url);",
+    index: path.join(nodeSourceDir, 'index.ts'),
+    cli: path.join(nodeSourceDir, 'cli.ts'),
+    internal: path.join(nodeSourceDir, 'internalIndex.ts'),
   },
   external: [
     /^vite\//,
-    'fsevents',
-    'rollup/parseAst',
+    ...Object.keys(pkg.optionalDependencies),
+    /^rolldown\//,
     /^tsx\//,
+    /^@vitejs\/devtools\//,
     /^#/,
-    'sugarss', // postcss-import -> sugarss
-    'supports-color',
     'utf-8-validate', // ws
     'bufferutil', // ws
     ...Object.keys(pkg.dependencies),
@@ -141,10 +132,12 @@ const nodeConfig = defineConfig({
       ],
     }),
     buildTimeImportMetaUrlPlugin(),
+    copyEsModuleLexerPlugin(),
     licensePlugin(
-      path.resolve(__dirname, 'LICENSE.md'),
+      path.resolve(dirname, 'LICENSE.md'),
       'Vite core license',
       'Vite',
+      { additionalDeps: [import.meta.resolve('es-module-lexer')] },
     ),
     writeTypesPlugin(),
     enableSourceMapsInWatchModePlugin(),
@@ -155,21 +148,16 @@ const nodeConfig = defineConfig({
 const moduleRunnerConfig = defineConfig({
   ...sharedNodeOptions,
   input: {
-    'module-runner': path.resolve(__dirname, 'src/module-runner/index.ts'),
+    'module-runner': path.resolve(dirname, 'src/module-runner/index.ts'),
   },
-  external: [
-    'fsevents',
-    'lightningcss',
-    'rollup/parseAst',
-    ...Object.keys(pkg.dependencies),
-  ],
-  plugins: [bundleSizeLimit(54), enableSourceMapsInWatchModePlugin()],
+  external: [/^rolldown\//, ...Object.keys(pkg.dependencies)],
+  plugins: [bundleSizeLimit(79), enableSourceMapsInWatchModePlugin()],
   output: {
-    ...sharedNodeOptions.output,
+    ...(sharedNodeOptions.output as OutputOptions),
     minify: {
       compress: true,
       mangle: false,
-      removeWhitespace: false,
+      codegen: false,
     },
   },
 })
@@ -177,11 +165,46 @@ const moduleRunnerConfig = defineConfig({
 export default defineConfig([
   envConfig,
   clientConfig,
+  bundledDevClientConfig,
   nodeConfig,
   moduleRunnerConfig,
 ])
 
 // #region Plugins
+
+/** Bundling reformats the pre-minified lexer files and increases their size. */
+function copyEsModuleLexerPlugin(): Plugin {
+  const files: Record<string, string> = {
+    'es-module-lexer': 'node/chunks/lexer.js',
+    'es-module-lexer/js': 'node/chunks/lexer.asm.js',
+  }
+  return {
+    name: 'copy-es-module-lexer',
+    resolveId: {
+      filter: { id: /^es-module-lexer(?:\/js)?$/ },
+      handler(specifier) {
+        if (this.meta.watchMode) return
+        // Rolldown rebases relative externals from the common source entry directory.
+        return {
+          id: path.join(nodeSourceDir, files[specifier]),
+          external: 'relative',
+        }
+      },
+    },
+    buildStart() {
+      if (this.meta.watchMode) return
+
+      for (const [specifier, fileName] of Object.entries(files)) {
+        this.emitFile({
+          type: 'prebuilt-chunk',
+          fileName,
+          code: readFileSync(new URL(import.meta.resolve(specifier)), 'utf8'),
+          exports: ['init', 'parse'],
+        })
+      }
+    },
+  }
+}
 
 function enableSourceMapsInWatchModePlugin(): Plugin {
   return {
@@ -197,7 +220,7 @@ function enableSourceMapsInWatchModePlugin(): Plugin {
 function writeTypesPlugin(): Plugin {
   return {
     name: 'write-types',
-    async writeBundle() {
+    writeBundle() {
       if (this.meta.watchMode) {
         writeFileSync(
           'dist/node/index.d.ts',
@@ -220,9 +243,10 @@ function externalizeDepsInWatchPlugin(): Plugin {
         options.external ||= []
         if (!Array.isArray(options.external))
           throw new Error('external must be an array')
-        options.external = options.external.concat(
-          Object.keys(pkg.devDependencies),
-        )
+        options.external = [
+          ...options.external,
+          ...Object.keys(pkg.devDependencies),
+        ]
       }
     },
   }
@@ -249,9 +273,9 @@ function shimDepsPlugin(deps: Record<string, ShimOptions[]>): Plugin {
         )
         if (!file) return
 
-        for (const { src, replacement, pattern } of deps[file]) {
-          const magicString = new MagicString(code)
+        const magicString = new MagicString(code)
 
+        for (const { src, replacement, pattern } of deps[file]) {
           if (src) {
             const pos = code.indexOf(src)
             if (pos < 0) {
@@ -281,13 +305,14 @@ function shimDepsPlugin(deps: Record<string, ShimOptions[]>): Plugin {
               )
             }
           }
-
-          code = magicString.toString()
         }
 
         console.log(`shimmed: ${file}`)
 
-        return code
+        return {
+          code: magicString.toString(),
+          map: magicString.generateMap({ source: id, hires: 'boundary' }),
+        }
       },
     },
     buildEnd(err) {
@@ -320,7 +345,7 @@ function buildTimeImportMetaUrlPlugin(): Plugin {
         code: 'import.meta.url',
       },
       async handler(code, id) {
-        const relativeId = path.relative(__dirname, id).replaceAll('\\', '/')
+        const relativeId = path.relative(dirname, id).replaceAll('\\', '/')
         // only replace import.meta.url in src/
         if (!relativeId.startsWith('src/')) return
 
@@ -332,55 +357,70 @@ function buildTimeImportMetaUrlPlugin(): Plugin {
           lastIndex++
         }
 
-        await init
+        await init()
 
         const s = new MagicString(code)
         const [imports] = parse(code)
-        for (const { t, ss, se } of imports) {
-          if (t === 3 && code.slice(se, se + 4) === '.url') {
+        for (const { type, importStart, importEnd } of imports) {
+          if (
+            type === 'import-meta' &&
+            code.slice(importEnd, importEnd + 4) === '.url'
+          ) {
             // ignore import.meta.url with /** #__KEEP__ */ comment
-            if (keepCommentRE.test(code.slice(0, ss))) {
+            if (keepCommentRE.test(code.slice(0, importStart))) {
               keepCommentRE.lastIndex = 0
               continue
             }
 
             // import.meta.url
-            s.overwrite(ss, se + 4, `${prefix}${index}`)
+            s.overwrite(importStart, importEnd + 4, `${prefix}${index}`)
           }
         }
-        return s.hasChanged() ? s.toString() : undefined
+        return s.hasChanged()
+          ? {
+              code: s.toString(),
+              map: s.generateMap({ source: id, hires: 'boundary' }),
+            }
+          : undefined
       },
     },
     renderChunk(code, chunk, outputOptions) {
       if (!code.includes(prefix)) return
 
-      return code.replace(
-        /__vite_buildTimeImportMetaUrl_(\d+)/g,
-        (_, index) => {
-          const originalFile = Object.keys(idMap).find(
-            (key) => idMap[key] === +index,
+      const s = new MagicString(code)
+      const pattern = /__vite_buildTimeImportMetaUrl_(\d+)/g
+      let match
+      while ((match = pattern.exec(code))) {
+        const originalFile = Object.keys(idMap).find(
+          (key) => idMap[key] === +match![1],
+        )
+        if (!originalFile) {
+          throw new Error(
+            `Could not find original file for ${prefix}${match[1]} in ${chunk.fileName}`,
           )
-          if (!originalFile) {
-            throw new Error(
-              `Could not find original file for ${prefix}${index} in ${chunk.fileName}`,
-            )
-          }
-          const outputFile = path.resolve(outputOptions.dir!, chunk.fileName)
-          const relativePath = path
-            .relative(path.dirname(outputFile), originalFile)
-            .replaceAll('\\', '/')
+        }
+        const outputFile = path.resolve(outputOptions.dir!, chunk.fileName)
+        const relativePath = path
+          .relative(path.dirname(outputFile), originalFile)
+          .replaceAll('\\', '/')
 
-          if (outputOptions.format === 'es') {
-            return `new URL(${JSON.stringify(relativePath)}, import.meta.url)`
-          } else if (outputOptions.format === 'cjs') {
-            return `new URL(${JSON.stringify(
-              relativePath,
-            )}, require('node:url').pathToFileURL(__filename))`
-          } else {
-            throw new Error(`Unsupported output format ${outputOptions.format}`)
-          }
-        },
-      )
+        let replacement: string
+        if (outputOptions.format === 'es') {
+          replacement = `new URL(${JSON.stringify(relativePath)}, import.meta.url)`
+        } else if (outputOptions.format === 'cjs') {
+          replacement = `new URL(${JSON.stringify(
+            relativePath,
+          )}, require('node:url').pathToFileURL(__filename))`
+        } else {
+          throw new Error(`Unsupported output format ${outputOptions.format}`)
+        }
+        s.overwrite(match.index, match.index + match[0].length, replacement)
+      }
+
+      if (!outputOptions.sourcemap) {
+        return s.toString()
+      }
+      return { code: s.toString(), map: s.generateMap({ hires: 'boundary' }) }
     },
   }
 }

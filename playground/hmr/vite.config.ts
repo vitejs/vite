@@ -1,9 +1,70 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { globSync } from 'tinyglobby'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
+import { inject } from 'vitest'
+import { TestCssLinkPlugin } from './css-link/plugin.ts'
+import { TestCssStylePlugin } from './css-style/plugin.ts'
 
-export default defineConfig({
+const isBundledDev =
+  !!process.env.VITEST && inject('playgroundMode') === 'serve-bundled'
+
+const acceptExportsPages = globSync('./accept-exports/*/index.html', {
+  absolute: true,
+  expandDirectories: false,
+  onlyFiles: true,
+  // not used by any test cases
+  ignore: ['**/export-from/**', '**/reexports.bak/**'],
+  cwd: import.meta.dirname,
+})
+
+export default defineConfig(({ command }) => ({
+  input: [
+    path.resolve(import.meta.dirname, './index.html'),
+    ...(command === 'build'
+      ? []
+      : [
+          ...[
+            'css-link',
+            'css-style',
+            ...(isBundledDev ? [] : ['missing-import', 'missing-file']),
+          ].map((dir) => path.resolve(import.meta.dirname, dir, 'index.html')),
+          ...(isBundledDev
+            ? []
+            : [
+                path.resolve(
+                  import.meta.dirname,
+                  './missing-file/direct-script.html',
+                ),
+              ]),
+          path.resolve(import.meta.dirname, './entry-cycle/index.html'),
+          path.resolve(import.meta.dirname, './entry-cycle/entry-cycle.js'),
+          path.resolve(
+            import.meta.dirname,
+            './entry-import-removed/index.html',
+          ),
+          path.resolve(
+            import.meta.dirname,
+            './entry-import-removed/imported-entry.js',
+          ),
+          path.resolve(
+            import.meta.dirname,
+            './entry-import-removed/importing-entry.js',
+          ),
+          ...acceptExportsPages,
+        ]),
+    path.resolve(
+      import.meta.dirname,
+      './unicode-path/中文-にほんご-한글-🌕🌖🌗/index.html',
+    ),
+    path.resolve(import.meta.dirname, './counter/index.html'),
+    path.resolve(
+      import.meta.dirname,
+      './self-accept-within-circular/index.html',
+    ),
+    path.resolve(import.meta.dirname, './css-deps/index.html'),
+  ],
   experimental: {
     hmrPartialAccept: true,
   },
@@ -35,10 +96,42 @@ export default defineConfig({
       },
     },
     virtualPlugin(),
+    virtualInvalidationPlugin(),
     transformCountPlugin(),
     watchCssDepsPlugin(),
+    watchCssDepsLoadPlugin(),
+    TestCssLinkPlugin(),
+    TestCssStylePlugin(),
+    hotEventsPlugin(),
   ],
-})
+}))
+
+// Virtual module that calls invalidate()
+function virtualInvalidationPlugin(): Plugin {
+  return {
+    name: 'virtual-invalidation-file',
+    resolveId(id) {
+      if (id === 'virtual:invalidation-file') {
+        return '\0virtual:invalidation-file'
+      }
+    },
+    load(id) {
+      if (id === '\0virtual:invalidation-file') {
+        // Import a real file so editing it triggers Vite's HMR pipeline.
+        // The virtual module accepts and immediately invalidates,
+        // which should propagate to its importers.
+        return `\
+import { depValue } from '/virtual-invalidation/dep.js';
+export const value = depValue;
+if (import.meta.hot) {
+  import.meta.hot.accept(() => {
+    import.meta.hot.invalidate()
+  })
+}`
+      }
+    },
+  }
+}
 
 function virtualPlugin(): Plugin {
   let num = 0
@@ -89,12 +182,65 @@ function watchCssDepsPlugin(): Plugin {
       // replace the `replaced` identifier in the CSS file with the adjacent
       // `dep.js` file's `color` variable.
       if (id.includes('css-deps/main.css')) {
-        const depPath = path.resolve(__dirname, './css-deps/dep.js')
+        const depPath = path.resolve(import.meta.dirname, './css-deps/dep.js')
         const dep = await fs.readFile(depPath, 'utf-8')
         const color = dep.match(/color = '(.+?)'/)[1]
         this.addWatchFile(depPath)
         return code.replace('replaced', color)
       }
+    },
+  }
+}
+
+function watchCssDepsLoadPlugin(): Plugin {
+  const virtualId = '\0virtual:css-deps-load.css'
+  const depPath = path.resolve(import.meta.dirname, './css-deps/dep-load.js')
+  return {
+    name: 'watch-css-deps-load',
+    resolveId(id) {
+      if (id.includes('css-deps/main-load.css')) {
+        const query = id.includes('?') ? id.slice(id.indexOf('?')) : ''
+        return virtualId + query
+      }
+    },
+    load(id) {
+      if (id.startsWith(virtualId)) {
+        this.addWatchFile(depPath)
+        return `\
+.css-deps-load {
+  color: replaced;
+}
+`
+      }
+    },
+    async transform(code, id) {
+      if (id.startsWith(virtualId)) {
+        const dep = await fs.readFile(depPath, 'utf-8')
+        const color = dep.match(/color = '(.+?)'/)[1]
+        return code.replace('replaced', color)
+      }
+    },
+  }
+}
+
+function hotEventsPlugin(): Plugin {
+  return {
+    name: 'hot-events',
+    configureServer(server) {
+      let connectCount = 0
+      let disconnectCount = 0
+      const clientEnv = server.environments.client
+      clientEnv.hot.on('vite:client:connect', () => connectCount++)
+      clientEnv.hot.on('vite:client:disconnect', () => disconnectCount++)
+
+      server.middlewares.use((req, res, next) => {
+        if (req.url === '/hot-events-counts') {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ connectCount, disconnectCount }))
+          return
+        }
+        next()
+      })
     },
   }
 }

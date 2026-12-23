@@ -3,9 +3,10 @@ import type {
   FullReloadPayload,
   PrunePayload,
   UpdatePayload,
-} from './hmrPayload'
+} from './hmrPayload.js'
 
 export interface CustomEventMap {
+  // client events
   'vite:beforeUpdate': UpdatePayload
   'vite:afterUpdate': UpdatePayload
   'vite:beforePrune': PrunePayload
@@ -14,6 +15,16 @@ export interface CustomEventMap {
   'vite:invalidate': InvalidatePayload
   'vite:ws:connect': WebSocketConnectionPayload
   'vite:ws:disconnect': WebSocketConnectionPayload
+  /** @internal */
+  'vite:forward-console': ForwardConsolePayload
+  /** @internal */
+  'vite:client-connected': { clientId: string; fallback?: boolean }
+  /** @internal */
+  'vite:bundled-dev:reload-needed': { reason: string }
+
+  // server events
+  'vite:client:connect': undefined
+  'vite:client:disconnect': undefined
 }
 
 export interface WebSocketConnectionPayload {
@@ -28,10 +39,37 @@ export interface WebSocketConnectionPayload {
 }
 
 export interface InvalidatePayload {
+  /** Module URL of the invalidated module */
   path: string
   message: string | undefined
+  /** Module URL of the first module that invalidated the update */
   firstInvalidatedBy: string
 }
+
+export type ForwardConsolePayload =
+  | {
+      type: 'error'
+      data: {
+        name: string
+        message: string
+        stack?: string
+      }
+    }
+  | {
+      type: 'unhandled-rejection'
+      data: {
+        name: string
+        message: string
+        stack?: string
+      }
+    }
+  | {
+      type: 'log'
+      data: {
+        level: string
+        message: string
+      }
+    }
 
 /**
  * provides types for payloads of built-in Vite events

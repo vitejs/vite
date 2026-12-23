@@ -1,4 +1,6 @@
 import path from 'node:path'
+import type { PartialEnvironment } from './baseEnvironment'
+import type { Environment } from './environment'
 import type { InternalResolveOptions } from './plugins/resolve'
 import { tryNodeResolve } from './plugins/resolve'
 import {
@@ -9,8 +11,6 @@ import {
   isBuiltin,
   isInNodeModules,
 } from './utils'
-import type { Environment } from './environment'
-import type { PartialEnvironment } from './baseEnvironment'
 
 const debug = createDebugger('vite:external')
 
@@ -68,8 +68,6 @@ export function createIsConfiguredAsExternal(
         // unresolvable from root (which would be unresolvable from output bundles also)
         config.command === 'build' ? undefined : importer,
         resolveOptions,
-        undefined,
-        false,
       )
       if (!resolved) {
         return false
@@ -146,7 +144,7 @@ function createIsExternal(
   }
 }
 
-export function canExternalizeFile(filePath: string): boolean {
+function canExternalizeFile(filePath: string): boolean {
   const ext = path.extname(filePath)
   // only external js imports
   return !ext || ext === '.js' || ext === '.mjs' || ext === '.cjs'

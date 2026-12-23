@@ -1,196 +1,52 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import crypto from 'node:crypto'
-import { describe, expect, test } from 'vitest'
+import fs from 'node:fs'
+import os, { type NetworkInterfaceInfoIPv4 } from 'node:os'
+import path from 'node:path'
+import type { DecodedSourceMap, RawSourceMap } from '@jridgewell/remapping'
+import { decode, encode } from '@jridgewell/sourcemap-codec'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
+import MagicString from 'magic-string'
 import { fileURLToPath } from 'mlly'
+import { describe, expect, test, vi, onTestFinished } from 'vitest'
+import type { CommonServerOptions, ResolvedServerUrls } from '..'
+import { isWindows } from '../../shared/utils'
 import {
+  SourcemapEditor,
   asyncFlatten,
   bareImportRE,
   combineSourcemaps,
+  extractHostnamesFromCerts,
   extractHostnamesFromSubjectAltName,
   flattenId,
   generateCodeFrame,
+  getFileStartIndex,
   getHash,
   getLocalhostAddressIfDiffersFromDNS,
   getServerUrlByHost,
   injectQuery,
   isFileReadable,
+  isInNodeModules,
+  isNodeBuiltin,
+  isNodeLikeBuiltin,
+  isParentDirectory,
   mergeWithDefaults,
   normalizePath,
   numberToPos,
   posToNumber,
   processSrcSetSync,
+  removeTimestampQuery,
   resolveHostname,
+  resolveServerUrls,
+  safeRealpathSync,
 } from '../utils'
-import { isWindows } from '../../shared/utils'
-import type { CommonServerOptions, ResolvedServerUrls } from '..'
 
-describe('bareImportRE', () => {
-  test('should work with normal package name', () => {
-    expect(bareImportRE.test('vite')).toBe(true)
-  })
-  test('should work with scoped package name', () => {
-    expect(bareImportRE.test('@vitejs/plugin-vue')).toBe(true)
-  })
-
-  test('should work with absolute paths', () => {
-    expect(bareImportRE.test('/foo')).toBe(false)
-    expect(bareImportRE.test('C:/foo')).toBe(false)
-    expect(bareImportRE.test('C:\\foo')).toBe(false)
-  })
-  test('should work with relative path', () => {
-    expect(bareImportRE.test('./foo')).toBe(false)
-    expect(bareImportRE.test('.\\foo')).toBe(false)
-  })
-})
-
-describe('injectQuery', () => {
-  if (isWindows) {
-    // this test will work incorrectly on unix systems
-    test('normalize windows path', () => {
-      expect(injectQuery('C:\\User\\Vite\\Project', 'direct')).toEqual(
-        'C:/User/Vite/Project?direct',
-      )
-    })
-
-    test('absolute file path', () => {
-      expect(injectQuery('C:\\test-file.vue', 'direct')).toEqual(
-        'C:/test-file.vue?direct',
-      )
-    })
-
-    test('absolute file path with parameters', () => {
-      expect(
-        injectQuery('C:\\test-file.vue?vue&type=template&lang.js', 'direct'),
-      ).toEqual('C:/test-file.vue?direct&vue&type=template&lang.js')
-    })
-  }
-
-  test('relative path', () => {
-    expect(injectQuery('usr/vite/%20a%20', 'direct')).toEqual(
-      'usr/vite/%20a%20?direct',
-    )
-    expect(injectQuery('./usr/vite/%20a%20', 'direct')).toEqual(
-      './usr/vite/%20a%20?direct',
-    )
-    expect(injectQuery('../usr/vite/%20a%20', 'direct')).toEqual(
-      '../usr/vite/%20a%20?direct',
-    )
-  })
-
-  test('path with hash', () => {
-    expect(injectQuery('/usr/vite/path with space/#1?2/', 'direct')).toEqual(
-      '/usr/vite/path with space/?direct#1?2/',
-    )
-  })
-
-  test('path with protocol', () => {
-    expect(injectQuery('file:///usr/vite/%20a%20', 'direct')).toMatch(
-      'file:///usr/vite/%20a%20?direct',
-    )
-    expect(injectQuery('http://usr.vite/%20a%20', 'direct')).toMatch(
-      'http://usr.vite/%20a%20?direct',
-    )
-  })
-
-  test('path with multiple spaces', () => {
-    expect(injectQuery('/usr/vite/path with space', 'direct')).toEqual(
-      '/usr/vite/path with space?direct',
-    )
-  })
-
-  test('path with multiple % characters', () => {
-    expect(injectQuery('/usr/vite/not%20a%20space', 'direct')).toEqual(
-      '/usr/vite/not%20a%20space?direct',
-    )
-  })
-
-  test('path with %25', () => {
-    expect(injectQuery('/usr/vite/%25hello%25', 'direct')).toEqual(
-      '/usr/vite/%25hello%25?direct',
-    )
-  })
-
-  test('path with Unicode', () => {
-    expect(injectQuery('/usr/vite/東京', 'direct')).toEqual(
-      '/usr/vite/東京?direct',
-    )
-  })
-
-  test('path with Unicode, space, and %', () => {
-    expect(injectQuery('/usr/vite/東京 %20 hello', 'direct')).toEqual(
-      '/usr/vite/東京 %20 hello?direct',
-    )
-  })
-
-  test('path with url-encoded path as query parameter', () => {
-    const src = '/src/module.ts?url=https%3A%2F%2Fusr.vite%2F'
-    const expected = '/src/module.ts?t=1234&url=https%3A%2F%2Fusr.vite%2F'
-    expect(injectQuery(src, 't=1234')).toEqual(expected)
-  })
-})
-
-describe('resolveHostname', () => {
-  test('defaults to localhost', async () => {
-    const resolved = await getLocalhostAddressIfDiffersFromDNS()
-
-    expect(await resolveHostname(undefined)).toEqual({
-      host: 'localhost',
-      name: resolved ?? 'localhost',
-    })
-  })
-
-  test('accepts localhost', async () => {
-    const resolved = await getLocalhostAddressIfDiffersFromDNS()
-
-    expect(await resolveHostname('localhost')).toEqual({
-      host: 'localhost',
-      name: resolved ?? 'localhost',
-    })
-  })
-
-  test('accepts 0.0.0.0', async () => {
-    expect(await resolveHostname('0.0.0.0')).toEqual({
-      host: '0.0.0.0',
-      name: 'localhost',
-    })
-  })
-
-  test('accepts ::', async () => {
-    expect(await resolveHostname('::')).toEqual({
-      host: '::',
-      name: 'localhost',
-    })
-  })
-
-  test('accepts 0000:0000:0000:0000:0000:0000:0000:0000', async () => {
-    expect(
-      await resolveHostname('0000:0000:0000:0000:0000:0000:0000:0000'),
-    ).toEqual({
-      host: '0000:0000:0000:0000:0000:0000:0000:0000',
-      name: 'localhost',
-    })
-  })
-})
-
-describe('extractHostnamesFromSubjectAltName', () => {
-  const testCases = [
-    ['DNS:localhost', ['localhost']],
-    ['DNS:localhost, DNS:foo.localhost', ['localhost', 'foo.localhost']],
-    ['DNS:*.localhost', ['vite.localhost']],
-    ['DNS:[::1]', []], // [::1] is skipped
-    ['DNS:*.192.168.0.152, DNS:192.168.0.152', ['192.168.0.152']], // *.192.168.0.152 is skipped
-    ['othername:"foo,bar", DNS:localhost', ['localhost']], // handle quoted correctly
-  ] as const
-
-  for (const [input, expected] of testCases) {
-    test(`should extract names from subjectAltName: ${input}`, () => {
-      expect(extractHostnamesFromSubjectAltName(input)).toStrictEqual(expected)
-    })
-  }
-
-  test('should extract names from actual certificate', () => {
-    const certText = `
+// Test certificate for SAN parsing (localhost, foo.localhost, *.vite.localhost)
+// Generate once:
+// openssl req -x509 -nodes -newkey rsa:2048 -days 365 -subj "/CN=example.org" \
+//   -addext "subjectAltName=DNS:localhost,DNS:foo.localhost,DNS:*.vite.localhost" \
+//   -keyout /tmp/test.key -out /tmp/test.crt
+// Paste /tmp/test.crt below.
+const WORKING_TEST_CERT = `
 -----BEGIN CERTIFICATE-----
 MIID7zCCAtegAwIBAgIJS9D2rIN7tA8mMA0GCSqGSIb3DQEBCwUAMGkxFDASBgNV
 BAMTC2V4YW1wbGUub3JnMQswCQYDVQQGEwJVUzERMA8GA1UECBMIVmlyZ2luaWEx
@@ -215,8 +71,274 @@ lxMwFPTTWLFFjxbXjXmt5cEiL2mpcq13VCF2HmheCen37CyYIkrwK9IfLhBd5QQh
 WEIBLwjKCAscrtyayXWp6zUTmgvb8PQf//3Mh2DiEngAi3WI/nL+8Y0RkqbvxBar
 X2JN
 -----END CERTIFICATE-----
-    `.trim()
-    const cert = new crypto.X509Certificate(certText)
+`.trim()
+
+describe('bareImportRE', () => {
+  test('should work with normal package name', () => {
+    expect(bareImportRE.test('vite')).toBe(true)
+  })
+  test('should work with scoped package name', () => {
+    expect(bareImportRE.test('@vitejs/plugin-vue')).toBe(true)
+  })
+
+  test('should work with absolute paths', () => {
+    expect(bareImportRE.test('/foo')).toBe(false)
+    expect(bareImportRE.test('C:/foo')).toBe(false)
+    expect(bareImportRE.test('C:\\foo')).toBe(false)
+  })
+  test('should work with relative path', () => {
+    expect(bareImportRE.test('./foo')).toBe(false)
+    expect(bareImportRE.test('.\\foo')).toBe(false)
+  })
+})
+
+describe('isInNodeModules', () => {
+  test('should detect node_modules path segments', () => {
+    expect(isInNodeModules('/project/node_modules/foo/index.js')).toBe(true)
+    expect(isInNodeModules('node_modules/foo/index.js')).toBe(true)
+    expect(
+      isInNodeModules(
+        '/project/node_modules/.pnpm/foo@1/node_modules/foo/i.js',
+      ),
+    ).toBe(true)
+    expect(isInNodeModules('C:\\project\\node_modules\\foo\\index.js')).toBe(
+      true,
+    )
+    expect(isInNodeModules('/project/node_modules')).toBe(true)
+  })
+
+  test('should not match node_modules as part of a directory name', () => {
+    expect(isInNodeModules('/project/node_modules_bug/src/main.js')).toBe(false)
+    expect(isInNodeModules('/project/my_node_modules/src/main.js')).toBe(false)
+    expect(isInNodeModules('/project/src/node_modules.js')).toBe(false)
+    expect(isInNodeModules('C:\\node_modules_bug\\src\\main.js')).toBe(false)
+  })
+})
+
+describe('isNodeLikeBuiltin', () => {
+  test('bun is a runtime builtin, not a node builtin', () => {
+    expect(isNodeLikeBuiltin('bun')).toBe(true)
+    expect(isNodeLikeBuiltin('bun:sqlite')).toBe(true)
+    expect(isNodeBuiltin('bun')).toBe(false)
+  })
+})
+
+describe('isParentDirectory', () => {
+  const cases = {
+    '/parent': {
+      '/parent': false,
+      '/parenta': false,
+      '/parent/': true,
+      '/parent/child': true,
+      '/parent/child/child2': true,
+    },
+    '/parent/': {
+      '/parent': false,
+      '/parenta': false,
+      '/parent/': true,
+      '/parent/child': true,
+      '/parent/child/child2': true,
+    },
+  }
+
+  for (const [parent, children] of Object.entries(cases)) {
+    for (const [child, expected] of Object.entries(children)) {
+      test(`isParentDirectory("${parent}", "${child}")`, () => {
+        expect(isParentDirectory(parent, child)).toBe(expected)
+      })
+    }
+  }
+})
+
+test.runIf(isWindows)(
+  'safeRealpathSync preserves Windows drive letter case',
+  () => {
+    const realPath = fs.realpathSync.native(process.execPath)
+
+    const drive = realPath[0]
+    const rest = realPath.slice(2)
+    for (const driveLetter of [drive.toLowerCase(), drive.toUpperCase()]) {
+      expect(safeRealpathSync(`${driveLetter}:\\.${rest}`)).toBe(
+        `${driveLetter}:${rest}`,
+      )
+    }
+  },
+)
+
+describe('injectQuery', () => {
+  if (isWindows) {
+    // this test will work incorrectly on unix systems
+    test('normalize windows path', () => {
+      expect(injectQuery('C:\\User\\Vite\\Project', 'direct')).toBe(
+        'C:/User/Vite/Project?direct',
+      )
+    })
+
+    test('absolute file path', () => {
+      expect(injectQuery('C:\\test-file.vue', 'direct')).toBe(
+        'C:/test-file.vue?direct',
+      )
+    })
+
+    test('absolute file path with parameters', () => {
+      expect(
+        injectQuery('C:\\test-file.vue?vue&type=template&lang.js', 'direct'),
+      ).toBe('C:/test-file.vue?direct&vue&type=template&lang.js')
+    })
+  }
+
+  test('relative path', () => {
+    expect(injectQuery('usr/vite/%20a%20', 'direct')).toBe(
+      'usr/vite/%20a%20?direct',
+    )
+    expect(injectQuery('./usr/vite/%20a%20', 'direct')).toBe(
+      './usr/vite/%20a%20?direct',
+    )
+    expect(injectQuery('../usr/vite/%20a%20', 'direct')).toBe(
+      '../usr/vite/%20a%20?direct',
+    )
+  })
+
+  test('path with hash', () => {
+    expect(injectQuery('/usr/vite/path with space/#1?2/', 'direct')).toBe(
+      '/usr/vite/path with space/?direct#1?2/',
+    )
+  })
+
+  test('path with protocol', () => {
+    expect(injectQuery('file:///usr/vite/%20a%20', 'direct')).toMatch(
+      'file:///usr/vite/%20a%20?direct',
+    )
+    expect(injectQuery('http://usr.vite/%20a%20', 'direct')).toMatch(
+      'http://usr.vite/%20a%20?direct',
+    )
+  })
+
+  test('path with multiple spaces', () => {
+    expect(injectQuery('/usr/vite/path with space', 'direct')).toBe(
+      '/usr/vite/path with space?direct',
+    )
+  })
+
+  test('path with multiple % characters', () => {
+    expect(injectQuery('/usr/vite/not%20a%20space', 'direct')).toBe(
+      '/usr/vite/not%20a%20space?direct',
+    )
+  })
+
+  test('path with %25', () => {
+    expect(injectQuery('/usr/vite/%25hello%25', 'direct')).toBe(
+      '/usr/vite/%25hello%25?direct',
+    )
+  })
+
+  test('path with Unicode', () => {
+    expect(injectQuery('/usr/vite/東京', 'direct')).toBe(
+      '/usr/vite/東京?direct',
+    )
+  })
+
+  test('path with Unicode, space, and %', () => {
+    expect(injectQuery('/usr/vite/東京 %20 hello', 'direct')).toBe(
+      '/usr/vite/東京 %20 hello?direct',
+    )
+  })
+
+  test('path with url-encoded path as query parameter', () => {
+    const src = '/src/module.ts?url=https%3A%2F%2Fusr.vite%2F'
+    const expected = '/src/module.ts?t=1234&url=https%3A%2F%2Fusr.vite%2F'
+    expect(injectQuery(src, 't=1234')).toBe(expected)
+  })
+})
+
+describe('removeTimestampQuery', () => {
+  test('removes timestamp query parameter', () => {
+    expect(removeTimestampQuery('/foo.js?t=1712345678901')).toBe('/foo.js')
+    expect(removeTimestampQuery('/foo.js?t=1712345678901&bar=1')).toBe(
+      '/foo.js?bar=1',
+    )
+    expect(removeTimestampQuery('/foo.js?bar=1&t=1712345678901')).toBe(
+      '/foo.js?bar=1',
+    )
+    expect(removeTimestampQuery('/foo.js?bar=1&t=1712345678901&baz=2')).toBe(
+      '/foo.js?bar=1&baz=2',
+    )
+  })
+
+  test('does not strip params with names ending in hyphen-t', () => {
+    expect(removeTimestampQuery('/foo.js?current-t=1712345678901')).toBe(
+      '/foo.js?current-t=1712345678901',
+    )
+    expect(removeTimestampQuery('/foo.js?my-t=1712345678901&other=1')).toBe(
+      '/foo.js?my-t=1712345678901&other=1',
+    )
+    expect(removeTimestampQuery('/foo.js#t=1712345678901')).toBe(
+      '/foo.js#t=1712345678901',
+    )
+  })
+})
+
+describe('resolveHostname', () => {
+  test('defaults to localhost', async () => {
+    const resolved = await getLocalhostAddressIfDiffersFromDNS()
+
+    expect(await resolveHostname(undefined)).toStrictEqual({
+      host: 'localhost',
+      name: resolved ?? 'localhost',
+    })
+  })
+
+  test('accepts localhost', async () => {
+    const resolved = await getLocalhostAddressIfDiffersFromDNS()
+
+    expect(await resolveHostname('localhost')).toStrictEqual({
+      host: 'localhost',
+      name: resolved ?? 'localhost',
+    })
+  })
+
+  test('accepts 0.0.0.0', async () => {
+    expect(await resolveHostname('0.0.0.0')).toStrictEqual({
+      host: '0.0.0.0',
+      name: 'localhost',
+    })
+  })
+
+  test('accepts ::', async () => {
+    expect(await resolveHostname('::')).toStrictEqual({
+      host: '::',
+      name: 'localhost',
+    })
+  })
+
+  test('accepts 0000:0000:0000:0000:0000:0000:0000:0000', async () => {
+    expect(
+      await resolveHostname('0000:0000:0000:0000:0000:0000:0000:0000'),
+    ).toStrictEqual({
+      host: '0000:0000:0000:0000:0000:0000:0000:0000',
+      name: 'localhost',
+    })
+  })
+})
+
+describe('extractHostnamesFromSubjectAltName', () => {
+  const testCases = [
+    ['DNS:localhost', ['localhost']],
+    ['DNS:localhost, DNS:foo.localhost', ['localhost', 'foo.localhost']],
+    ['DNS:*.localhost', ['vite.localhost']],
+    ['DNS:[::1]', []], // [::1] is skipped
+    ['DNS:*.192.168.0.152, DNS:192.168.0.152', ['192.168.0.152']], // *.192.168.0.152 is skipped
+    ['othername:"foo,bar", DNS:localhost', ['localhost']], // handle quoted correctly
+  ] as const
+
+  for (const [input, expected] of testCases) {
+    test(`should extract names from subjectAltName: ${input}`, () => {
+      expect(extractHostnamesFromSubjectAltName(input)).toStrictEqual(expected)
+    })
+  }
+
+  test('should extract names from actual certificate', () => {
+    const cert = new crypto.X509Certificate(WORKING_TEST_CERT)
     expect(
       extractHostnamesFromSubjectAltName(cert.subjectAltName ?? ''),
     ).toStrictEqual([
@@ -240,6 +362,10 @@ describe('posToNumber', () => {
     const actual = posToNumber('a\n\nb', { line: 3, column: 0 })
     expect(actual).toBe(3)
   })
+  test('crlf', () => {
+    const actual = posToNumber('a\r\nb', { line: 2, column: 0 })
+    expect(actual).toBe(3)
+  })
   test('out of range', () => {
     const actual = posToNumber('a\nb', { line: 4, column: 0 })
     expect(actual).toBe(4)
@@ -249,23 +375,23 @@ describe('posToNumber', () => {
 describe('numberToPos', () => {
   test('simple', () => {
     const actual = numberToPos('a\nb', 2)
-    expect(actual).toEqual({ line: 2, column: 0 })
+    expect(actual).toStrictEqual({ line: 2, column: 0 })
   })
   test('pass though pos', () => {
     const actual = numberToPos('a\nb', { line: 2, column: 0 })
-    expect(actual).toEqual({ line: 2, column: 0 })
+    expect(actual).toStrictEqual({ line: 2, column: 0 })
   })
   test('empty line', () => {
     const actual = numberToPos('a\n\nb', 3)
-    expect(actual).toEqual({ line: 3, column: 0 })
+    expect(actual).toStrictEqual({ line: 3, column: 0 })
   })
   test('middle of line', () => {
     const actual = numberToPos('abc\ndef', 5)
-    expect(actual).toEqual({ line: 2, column: 1 })
+    expect(actual).toStrictEqual({ line: 2, column: 1 })
   })
   test('end of line', () => {
     const actual = numberToPos('abc\ndef', 3)
-    expect(actual).toEqual({ line: 1, column: 3 })
+    expect(actual).toStrictEqual({ line: 1, column: 3 })
   })
   test('out of range', () => {
     expect(() => numberToPos('a\nb', 5)).toThrowError(
@@ -288,6 +414,9 @@ foo()
 // 2
 // 3
 `.trim()
+  const veryLongSource = Array.from({ length: 2000 }, (_, i) => `// ${i}`).join(
+    '\n',
+  )
 
   const expectSnapshot = (value: string) => {
     try {
@@ -295,7 +424,9 @@ foo()
       expect('\n' + value + '\n').toMatchSnapshot()
     } catch (e) {
       // don't include this function in stacktrace
-      Error.captureStackTrace(e, expectSnapshot)
+      if (e instanceof Error) {
+        Error.captureStackTrace(e, expectSnapshot)
+      }
       throw e
     }
   }
@@ -315,6 +446,25 @@ foo()
 
   test('works with CRLF', () => {
     expectSnapshot(generateCodeFrame(sourceCrLf, { line: 2, column: 0 }))
+  })
+
+  test('works with CRLF given an offset', () => {
+    const longSourceCrLf = longSource.replaceAll('\n', '\r\n')
+    // the frame should point to the same location regardless of the line endings
+    expect(
+      generateCodeFrame(longSourceCrLf, longSourceCrLf.indexOf('// 3')),
+    ).toBe(generateCodeFrame(longSource, longSource.indexOf('// 3')))
+  })
+
+  test('works with CRLF given a range', () => {
+    const longSourceCrLf = longSource.replaceAll('\n', '\r\n')
+    expectSnapshot(
+      generateCodeFrame(
+        longSourceCrLf,
+        longSourceCrLf.indexOf('foo()'),
+        longSourceCrLf.indexOf('// 2'),
+      ),
+    )
   })
 
   test('end', () => {
@@ -340,6 +490,103 @@ foo()
   test('invalid start > end', () => {
     expectSnapshot(generateCodeFrame(source, 2, 0))
   })
+
+  test('supports more than 1000 lines', () => {
+    expectSnapshot(generateCodeFrame(veryLongSource, { line: 1200, column: 0 }))
+  })
+
+  test('long line (start)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 1, column: 0 },
+      { line: 1, column: 30 },
+    )
+    expectSnapshot(frame)
+  })
+
+  test('long line (center)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 1, column: 90 },
+      { line: 1, column: 120 },
+    )
+    expectSnapshot(frame)
+  })
+
+  test('long line (end)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 1, column: 150 },
+      { line: 1, column: 180 },
+    )
+    expectSnapshot(frame)
+  })
+
+  test('long line (whole)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 1, column: 0 },
+      { line: 1, column: 180 },
+    )
+    expectSnapshot(frame)
+  })
+
+  test('long line (multiline 1)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 1, column: 170 },
+      { line: 2, column: 5 },
+    )
+    expectSnapshot(frame)
+  })
+
+  test('long line (multiline 2)', () => {
+    const longLine = 'a'.repeat(60) + 'b'.repeat(60) + 'c'.repeat(60)
+    const src = `${longLine}\nshort line\n${longLine}`
+    const frame = generateCodeFrame(
+      src,
+      { line: 2, column: 5 },
+      { line: 3, column: 30 },
+    )
+    expectSnapshot(frame)
+  })
+})
+
+describe('getFileStartIndex', () => {
+  const LINE_TERMINATORS = {
+    LF: '\n',
+    CRLF: '\r\n',
+    CR: '\r',
+    'LINE SEPARATOR': '\u2028',
+    'PARAGRAPH SEPARATOR': '\u2029',
+  }
+  for (const [terminatorName, terminator] of Object.entries(LINE_TERMINATORS)) {
+    test(`returns the index after a hashbang ending in ${terminatorName}`, () => {
+      const hashbang = `#!/usr/bin/env node${terminator}`
+      expect(getFileStartIndex(`${hashbang}console.log(1)`)).toBe(
+        hashbang.length,
+      )
+    })
+  }
+
+  test('returns the end of an unterminated hashbang', () => {
+    const code = '#!/usr/bin/env node'
+    expect(getFileStartIndex(code)).toBe(code.length)
+  })
+
+  test('returns zero without a hashbang', () => {
+    expect(getFileStartIndex('console.log(1)')).toBe(0)
+  })
 })
 
 describe('getHash', () => {
@@ -352,22 +599,22 @@ describe('getHash', () => {
 describe('asyncFlatten', () => {
   test('plain array', async () => {
     const arr = await asyncFlatten([1, 2, 3])
-    expect(arr).toEqual([1, 2, 3])
+    expect(arr).toStrictEqual([1, 2, 3])
   })
 
   test('nested array', async () => {
     const arr = await asyncFlatten([1, 2, 3, [4, 5, 6]])
-    expect(arr).toEqual([1, 2, 3, 4, 5, 6])
+    expect(arr).toStrictEqual([1, 2, 3, 4, 5, 6])
   })
 
   test('nested falsy array', async () => {
     const arr = await asyncFlatten([1, 2, false, [4, null, undefined]])
-    expect(arr).toEqual([1, 2, false, 4, null, undefined])
+    expect(arr).toStrictEqual([1, 2, false, 4, null, undefined])
   })
 
   test('plain promise array', async () => {
     const arr = await asyncFlatten([1, 2, Promise.resolve(3)])
-    expect(arr).toEqual([1, 2, 3])
+    expect(arr).toStrictEqual([1, 2, 3])
   })
 
   test('nested promise array', async () => {
@@ -377,7 +624,7 @@ describe('asyncFlatten', () => {
       Promise.resolve(3),
       Promise.resolve([4, 5, 6]),
     ])
-    expect(arr).toEqual([1, 2, 3, 4, 5, 6])
+    expect(arr).toStrictEqual([1, 2, 3, 4, 5, 6])
   })
 
   test('2x nested promise array', async () => {
@@ -387,7 +634,7 @@ describe('asyncFlatten', () => {
       Promise.resolve(3),
       Promise.resolve([4, 5, Promise.resolve(6), Promise.resolve([7, 8, 9])]),
     ])
-    expect(arr).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(arr).toStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
   })
 })
 
@@ -396,14 +643,37 @@ describe('isFileReadable', () => {
     expect(isFileReadable('/does_not_exist')).toBe(false)
   })
 
-  const testFile = require.resolve(
+  const testFile = path.resolve(
+    import.meta.dirname,
     './utils/isFileReadable/permission-test-file',
   )
   test('file with normal permission', async () => {
     expect(isFileReadable(testFile)).toBe(true)
   })
 
+  test('directory', () => {
+    expect(isFileReadable(path.dirname(testFile))).toBe(false)
+  })
+
   if (process.platform !== 'win32') {
+    test('character device', () => {
+      expect(isFileReadable('/dev/null')).toBe(false)
+    })
+
+    test('follows symlinks to files and directories', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-readable-'))
+      try {
+        const fileLink = path.join(dir, 'file')
+        const dirLink = path.join(dir, 'dir')
+        fs.symlinkSync(testFile, fileLink)
+        fs.symlinkSync(path.dirname(testFile), dirLink)
+        expect(isFileReadable(fileLink)).toBe(true)
+        expect(isFileReadable(dirLink)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     test('file with read-only permission', async () => {
       fs.chmodSync(testFile, '400')
       expect(isFileReadable(testFile)).toBe(true)
@@ -450,6 +720,26 @@ describe('processSrcSetSync', () => {
     ).toBe('"/base/nested/asset.png" 1x, "/base/nested/asset.png" 2x')
   })
 
+  test('keep the url when a density descriptor omits its leading zero', async () => {
+    const devBase = '/base/'
+    expect(
+      processSrcSetSync(
+        './nested/asset.png .5x, ./nested/asset.png 1x',
+        ({ url }) => path.posix.join(devBase, url),
+      ),
+    ).toBe('/base/nested/asset.png .5x, /base/nested/asset.png 1x')
+  })
+
+  test('keep the quoted url when a density descriptor omits its leading zero', async () => {
+    const devBase = '/base/'
+    expect(
+      processSrcSetSync(
+        '"./nested/asset.png" .75x,"./nested/asset.png" 1x',
+        ({ url }) => `"${path.posix.join(devBase, url.slice(1, -1))}"`,
+      ),
+    ).toBe('"/base/nested/asset.png" .75x, "/base/nested/asset.png" 1x')
+  })
+
   test('should not split the comma inside base64 value', async () => {
     const base64 =
       'data:image/avif;base64,aA+/0= 400w, data:image/avif;base64,bB+/9= 800w'
@@ -484,6 +774,18 @@ describe('processSrcSetSync', () => {
     `
     const result =
       'https://example.com/dpr_1,f_auto,fl_progressive,q_auto,w_100/v1/img 1x, https://example.com/dpr_2,f_auto,fl_progressive,q_auto,w_100/v1/img 2x'
+    expect(processSrcSetSync(source, ({ url }) => url)).toBe(result)
+  })
+
+  test('should convert newline-separated srcset candidates to space-separated', async () => {
+    const source = 'asset.png\n1x,\nnested/asset.png\n2x'
+    const result = 'asset.png 1x, nested/asset.png 2x'
+    expect(processSrcSetSync(source, ({ url }) => url)).toBe(result)
+  })
+
+  test('should convert CRLF-separated srcset candidates to space-separated', async () => {
+    const source = 'asset.png\r\n1x,\r\nnested/asset.png\r\n2x'
+    const result = 'asset.png 1x, nested/asset.png 2x'
     expect(processSrcSetSync(source, ({ url }) => url)).toBe(result)
   })
 
@@ -538,7 +840,7 @@ describe('processSrcSetSync', () => {
       result.push(url)
       return url
     })
-    expect(result).toEqual(expected)
+    expect(result).toStrictEqual(expected)
   })
 })
 
@@ -558,6 +860,43 @@ describe('flattenId', () => {
     id += tenChars
     const result2 = flattenId(id)
     expect(result2).toHaveLength(170)
+  })
+
+  test('should replace + symbols in package subpath exports', () => {
+    // Packages like ravelinjs use + in their subpath exports
+    const id = 'ravelinjs/core+track+encrypt+promise'
+    const result = flattenId(id)
+    expect(result).not.toContain('+')
+    expect(result).toBe('ravelinjs_core_02b_track_02b_encrypt_02b_promise')
+  })
+
+  test('escape _', () => {
+    expect(flattenId('foo_bar')).toMatchInlineSnapshot(`"foo___bar"`)
+    expect(flattenId('foo__bar')).toMatchInlineSnapshot(`"foo____bar"`)
+    expect(flattenId('foo___bar')).toMatchInlineSnapshot(`"foo_____bar"`)
+    expect(flattenId('foo____bar')).toMatchInlineSnapshot(`"foo______bar"`)
+  })
+
+  test('escape /', () => {
+    expect(flattenId('foo/bar')).toMatchInlineSnapshot(`"foo_bar"`)
+  })
+
+  test('escape .', () => {
+    expect(flattenId('foo.bar')).toMatchInlineSnapshot(`"foo__bar"`)
+  })
+
+  test('escape invalid URL path chars', () => {
+    expect(flattenId('foo#bar')).toMatchInlineSnapshot(`"foo_023_bar"`)
+    expect(flattenId('foo$bar')).toMatchInlineSnapshot(`"foo_024_bar"`)
+    expect(flattenId('foo*bar')).toMatchInlineSnapshot(`"foo_02a_bar"`)
+    expect(flattenId('foo+bar')).toMatchInlineSnapshot(`"foo_02b_bar"`)
+  })
+
+  test('escape nested IDs', () => {
+    expect(flattenId('foo>bar')).toMatchInlineSnapshot(`"foo_n_bar"`)
+    expect(flattenId('foo >bar')).toMatchInlineSnapshot(`"foo_n_bar"`)
+    expect(flattenId('foo> bar')).toMatchInlineSnapshot(`"foo_n_bar"`)
+    expect(flattenId('foo > bar')).toMatchInlineSnapshot(`"foo_n_bar"`)
   })
 })
 
@@ -615,6 +954,28 @@ describe('combineSourcemaps', () => {
   const resolveFile = (file: string) => {
     return normalizePath(path.resolve(_dirname, file))
   }
+
+  test('composes decoded intermediate mappings identically', () => {
+    const filename = 'assets/index.js'
+    const s = new MagicString('export const value = 1')
+    const originalMap = s.generateMap({
+      source: filename,
+      hires: true,
+      includeContent: true,
+    })
+    const options = { source: filename, hires: 'boundary' as const }
+    const encoded = combineSourcemaps(filename, [
+      s.generateMap(options) as RawSourceMap,
+      originalMap as RawSourceMap,
+    ])
+    const decoded = combineSourcemaps(filename, [
+      s.generateDecodedMap(options) as DecodedSourceMap,
+      originalMap as RawSourceMap,
+    ])
+
+    expect(decoded).toStrictEqual(encoded)
+    expect(decoded.sourcesContent).toStrictEqual(originalMap.sourcesContent)
+  })
 
   test('should combine sourcemaps with single sources', () => {
     const sourcemaps = [
@@ -757,6 +1118,181 @@ describe('combineSourcemaps', () => {
   })
 })
 
+describe('SourcemapEditor', () => {
+  test('reports whether the code has changed', () => {
+    const s = new SourcemapEditor('foo(bar)')
+    expect(s.hasChanged()).toBe(false)
+    s.update(4, 7, '[]')
+    expect(s.hasChanged()).toBe(true)
+  })
+
+  // segments are [generated column, original line, original column]
+  const chunkMap = (lines: [number, number, number][][]): RawSourceMap => ({
+    version: 3,
+    file: 'index.js',
+    sources: ['src/index.js'],
+    names: [],
+    mappings: encode(
+      lines.map((segments) =>
+        segments.map(([column, line, originalColumn]) => [
+          column,
+          0,
+          line,
+          originalColumn,
+        ]),
+      ),
+    ),
+  })
+
+  // Compares every position of the edited code against the chunk map traced
+  // through a character-level map of the edits.
+  const expectExactMapping = (
+    code: string,
+    map: RawSourceMap,
+    edit: (s: SourcemapEditor | MagicString) => void,
+  ) => {
+    const s = new SourcemapEditor(code)
+    const expected = new MagicString(code)
+    edit(s)
+    edit(expected)
+    expect(s.toString()).toBe(expected.toString())
+    const exact = new TraceMap(
+      combineSourcemaps('index.js', [
+        expected.generateDecodedMap({ source: 'index.js', hires: true }),
+        map,
+      ]),
+    )
+    const actual = new TraceMap(s.generateMap('index.js', map))
+
+    s.toString()
+      .split('\n')
+      .forEach((text, line) => {
+        for (let column = 0; column <= text.length; column++) {
+          const position = { line: line + 1, column }
+          expect(
+            originalPositionFor(actual, position),
+            `${line}:${column}`,
+          ).toStrictEqual(originalPositionFor(exact, position))
+        }
+      })
+  }
+
+  const marker = '__MARKER__'
+
+  test('replaces spans with longer and shorter content', () => {
+    const code = `a(${marker});b(${marker});c()`
+    expectExactMapping(
+      code,
+      chunkMap([
+        [
+          [0, 0, 0],
+          [2, 0, 4],
+          [12, 0, 20],
+          [14, 1, 0],
+          [16, 1, 4],
+          [26, 1, 20],
+          [28, 2, 0],
+        ],
+      ]),
+      (s) => {
+        s.update(2, 12, '__vite__mapDeps([0,1])')
+        s.update(16, 26, '[]')
+      },
+    )
+  })
+
+  test('maps the code after a replaced span like the segment inside it', () => {
+    const code = `a(${marker}, b)`
+    expectExactMapping(
+      code,
+      chunkMap([
+        [
+          [0, 0, 0],
+          [5, 3, 7],
+          [14, 4, 0],
+        ],
+      ]),
+      (s) => s.update(2, 12, 'void 0'),
+    )
+  })
+
+  test('keeps segments that share a column', () => {
+    const code = `a(${marker});parent?.x`
+    expectExactMapping(
+      code,
+      chunkMap([
+        [
+          [0, 0, 0],
+          [14, 1, 4],
+          [14, 2, 6],
+          [21, 2, 13],
+        ],
+      ]),
+      (s) => s.update(2, 12, '[]'),
+    )
+  })
+
+  test('moves lines down for inserted lines', () => {
+    const code = `#!/usr/bin/env node\nfoo(${marker})\nbar()`
+    expectExactMapping(
+      code,
+      chunkMap([
+        [[0, 0, 0]],
+        [
+          [0, 1, 0],
+          [4, 1, 4],
+        ],
+        [[0, 2, 0]],
+      ]),
+      (s) => {
+        s.prependLeft(20, 'const __vite__mapDeps=0;\n')
+        s.update(24, 34, '[]')
+      },
+    )
+  })
+
+  test('drops redundant segments and unused names', () => {
+    const map: RawSourceMap = {
+      version: 3,
+      file: 'index.js',
+      sources: ['src/index.js'],
+      names: ['unused', 'foo'],
+      mappings: encode([
+        [[0], [5, 0, 0, 0], [9, 0, 0, 0], [12], [14], [16, 0, 1, 0]],
+        [
+          [0, 0, 2, 0],
+          [7, 0, 2, 0],
+          [7, 0, 2, 0, 1],
+          [9, 0, 2, 0, 1],
+        ],
+      ]),
+    }
+    const s = new SourcemapEditor('x'.repeat(20) + '\n')
+    const result = s.generateMap('index.js', map)
+    expect(result.names).toStrictEqual(['foo'])
+    expect(decode(result.mappings)).toStrictEqual([
+      [[5, 0, 0, 0], [12], [16, 0, 1, 0]],
+      [
+        [0, 0, 2, 0],
+        [7, 0, 2, 0],
+        [7, 0, 2, 0, 0],
+      ],
+    ])
+  })
+
+  test('maps replacements that span lines', () => {
+    const code = 'a(\nb)\nc'
+    const map = chunkMap([[[0, 0, 0]], [[0, 1, 0]], [[0, 2, 0]]])
+    expectExactMapping(code, map, (s) => s.update(1, 4, 'x'))
+  })
+
+  test('maps line insertions within a line', () => {
+    const code = 'a(\nb)\nc'
+    const map = chunkMap([[[0, 0, 0]], [[0, 1, 0]], [[0, 2, 0]]])
+    expectExactMapping(code, map, (s) => s.prependLeft(1, 'x;\n'))
+  })
+})
+
 describe('getServerUrlByHost', () => {
   const urls: ResolvedServerUrls = {
     local: ['http://localhost:5173'],
@@ -806,4 +1342,263 @@ describe('getServerUrlByHost', () => {
       expect(actual).toBe(expected)
     })
   }
+})
+
+describe('extractHostnamesFromCerts', () => {
+  test('should extract hostnames from certificate', () => {
+    const certs = [WORKING_TEST_CERT]
+    const result = extractHostnamesFromCerts(certs)
+    expect(result).toStrictEqual([
+      'localhost',
+      'foo.localhost',
+      'vite.vite.localhost',
+    ])
+  })
+
+  test('should extract hostnames from multiple certificates', () => {
+    const certs = [WORKING_TEST_CERT, WORKING_TEST_CERT]
+    const result = extractHostnamesFromCerts(certs)
+    expect(result).toStrictEqual([
+      'localhost',
+      'foo.localhost',
+      'vite.vite.localhost',
+    ])
+  })
+})
+
+describe('resolveServerUrls', () => {
+  const createMockServer = (
+    family: 'IPv4' | 'IPv6' = 'IPv4',
+    address: string = '127.0.0.1',
+  ) =>
+    ({
+      address: () => ({ port: 3000, address, family }),
+    }) as any
+
+  const createTestConfig = () => ({
+    options: { https: true } as any,
+    hostname: { host: '127.0.0.1', name: 'localhost' } as any,
+    config: { rawBase: '/' } as any,
+  })
+
+  test('should handle no certificate', () => {
+    const mockServer = createMockServer()
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = {}
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+  })
+
+  test('should handle IPv4 single certificate', () => {
+    const mockServer = createMockServer()
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = { cert: [WORKING_TEST_CERT] }
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+    expect(result.local).toContain('https://foo.localhost:3000/')
+    expect(result.local).toContain('https://vite.vite.localhost:3000/')
+  })
+
+  test('should handle IPv4 multiple certificates', () => {
+    const mockServer = createMockServer()
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = { cert: [WORKING_TEST_CERT, WORKING_TEST_CERT] }
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+    expect(result.local).toContain('https://foo.localhost:3000/')
+    expect(result.local).toContain('https://vite.vite.localhost:3000/')
+  })
+
+  test('should handle IPv6 single certificate', () => {
+    const mockServer = createMockServer('IPv6', '::1')
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = { cert: [WORKING_TEST_CERT] }
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+    expect(result.local).toContain('https://foo.localhost:3000/')
+    expect(result.local).toContain('https://vite.vite.localhost:3000/')
+  })
+
+  test('should handle IPv6 multiple certificates', () => {
+    const mockServer = createMockServer('IPv6', '::1')
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = { cert: [WORKING_TEST_CERT, WORKING_TEST_CERT] }
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+    expect(result.local).toContain('https://foo.localhost:3000/')
+    expect(result.local).toContain('https://vite.vite.localhost:3000/')
+  })
+
+  test('should handle invalid certificate', () => {
+    const mockServer = createMockServer()
+    const { options, hostname, config } = createTestConfig()
+    const httpsOptions = { cert: ['invalid-cert'] }
+
+    const result = resolveServerUrls(
+      mockServer,
+      options,
+      hostname,
+      httpsOptions,
+      config,
+    )
+
+    expect(result.local).toContain('https://localhost:3000/')
+  })
+
+  test('captures interface names aligned with the network URLs', () => {
+    const mockServer = createMockServer('IPv4', '0.0.0.0')
+    const networkInterfacesSpy = vi
+      .spyOn(os, 'networkInterfaces')
+      .mockReturnValue({
+        lo: [
+          { address: '127.0.0.1', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+        ],
+        eth0: [
+          {
+            address: '192.168.1.10',
+            family: 'IPv4',
+          } as NetworkInterfaceInfoIPv4,
+        ],
+        wlan0: [
+          { address: '10.0.0.5', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+        ],
+      })
+    onTestFinished(() => {
+      networkInterfacesSpy.mockRestore()
+    })
+
+    const result = resolveServerUrls(
+      mockServer,
+      { https: false } as any,
+      { host: undefined, name: 'localhost' } as any,
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.network).toStrictEqual([
+      'http://192.168.1.10:3000/',
+      'http://10.0.0.5:3000/',
+    ])
+    expect(result.networkInterfaceNames).toStrictEqual(['eth0', 'wlan0'])
+    expect(result.networkInterfaceNames).toHaveLength(result.network.length)
+    // The loopback interface is reported as a local URL, not a network one.
+    expect(result.local).toContain('http://localhost:3000/')
+  })
+
+  test('uses an undefined interface name for an explicit network host', () => {
+    const mockServer = createMockServer('IPv4', '0.0.0.0')
+
+    const result = resolveServerUrls(
+      mockServer,
+      { https: false } as any,
+      { host: 'example.com', name: 'example.com' } as any,
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.network).toStrictEqual(['http://example.com:3000/'])
+    expect(result.networkInterfaceNames).toStrictEqual([undefined])
+  })
+
+  test('resolves interface name for an explicit host IP that matches a network interface', () => {
+    const mockServer = createMockServer('IPv4', '0.0.0.0')
+    const networkInterfacesSpy = vi
+      .spyOn(os, 'networkInterfaces')
+      .mockReturnValue({
+        lo: [
+          { address: '127.0.0.1', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+        ],
+        eth0: [
+          {
+            address: '192.168.1.10',
+            family: 'IPv4',
+          } as NetworkInterfaceInfoIPv4,
+        ],
+      })
+    onTestFinished(() => {
+      networkInterfacesSpy.mockRestore()
+    })
+
+    const result = resolveServerUrls(
+      mockServer,
+      { https: false } as any,
+      { host: '192.168.1.10', name: '192.168.1.10' } as any,
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.network).toStrictEqual(['http://192.168.1.10:3000/'])
+    expect(result.networkInterfaceNames).toStrictEqual(['eth0'])
+  })
+
+  test('uses undefined interface name when explicit host IP does not match any interface', () => {
+    const mockServer = createMockServer('IPv4', '0.0.0.0')
+    const networkInterfacesSpy = vi
+      .spyOn(os, 'networkInterfaces')
+      .mockReturnValue({
+        lo: [
+          { address: '127.0.0.1', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+        ],
+        eth0: [
+          {
+            address: '192.168.1.10',
+            family: 'IPv4',
+          } as NetworkInterfaceInfoIPv4,
+        ],
+      })
+    onTestFinished(() => {
+      networkInterfacesSpy.mockRestore()
+    })
+
+    const result = resolveServerUrls(
+      mockServer,
+      { https: false } as any,
+      { host: '10.0.0.5', name: '10.0.0.5' } as any,
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.network).toStrictEqual(['http://10.0.0.5:3000/'])
+    expect(result.networkInterfaceNames).toStrictEqual([undefined])
+  })
 })

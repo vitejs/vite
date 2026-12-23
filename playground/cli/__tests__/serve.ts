@@ -1,8 +1,9 @@
 // this is automatically detected by playground/vitestSetup.ts and will replace
 // the default e2e test serve behavior
 
-import { execaCommand } from 'execa'
+import { stripVTControlCharacters } from 'node:util'
 import kill from 'kill-port'
+import { x } from 'tinyexec'
 import {
   isBuild,
   isWindows,
@@ -29,8 +30,8 @@ export async function serve() {
     process.stderr.on('data', (d) => streams[name].err.push(d.toString()))
   }
   const collectErrorStreams = (name, e) => {
-    e.stdout && streams[name].out.push(e.stdout)
-    e.stderr && streams[name].err.push(e.stderr)
+    e.output?.stdout && streams[name].out.push(e.output.stdout)
+    e.output?.stderr && streams[name].err.push(e.output.stderr)
   }
 
   // helper to output stream content on error
@@ -48,11 +49,11 @@ export async function serve() {
   if (isBuild) {
     const buildCommand = `${viteBinPath} build`
     try {
-      const buildProcess = execaCommand(buildCommand, {
-        cwd: rootDir,
-        stdio: 'pipe',
+      const buildProcess = x(viteBinPath, ['build'], {
+        nodeOptions: { cwd: rootDir },
+        throwOnError: true,
       })
-      collectStreams('build', buildProcess)
+      collectStreams('build', buildProcess.process)
       await buildProcess
     } catch (e) {
       console.error(`error while executing cli command "${buildCommand}":`, e)
@@ -70,12 +71,10 @@ export async function serve() {
     viteServerArgs.unshift('preview')
   }
   const serverCommand = `${viteBinPath} ${viteServerArgs.join(' ')}`
-  const serverProcess = execaCommand(serverCommand, {
-    cwd: rootDir,
-    stdio: 'pipe',
-    forceKillAfterDelay: 3000,
+  const serverProcess = x(viteBinPath, viteServerArgs, {
+    nodeOptions: { cwd: rootDir },
   })
-  collectStreams('server', serverProcess)
+  collectStreams('server', serverProcess.process)
 
   // close server helper, send SIGTERM followed by SIGKILL if needed, give up after 3sec
   const close = async () => {
@@ -98,7 +97,7 @@ export async function serve() {
   }
 
   try {
-    await startedOnPort(serverProcess, port, 5173)
+    await startedOnPort(serverProcess.process, port, 5173)
     return { close }
   } catch (e) {
     collectErrorStreams('server', e)
@@ -120,14 +119,12 @@ async function startedOnPort(serverProcess, port, timeout) {
   let checkPort
   const startedPromise = new Promise<void>((resolve, reject) => {
     checkPort = (data) => {
-      const str = data.toString()
-      // hack, console output may contain color code gibberish
-      // skip gibberish between localhost: and port number
+      const str = stripVTControlCharacters(data.toString())
       const match = str.match(
-        /(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):).*(\d{4})/,
+        /http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{4})/,
       )
       if (match) {
-        const startedPort = parseInt(match[2], 10)
+        const startedPort = parseInt(match[1], 10)
         if (startedPort === port) {
           resolve()
         } else {

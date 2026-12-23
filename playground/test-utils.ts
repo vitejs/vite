@@ -3,20 +3,35 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  fromComment,
+  fromMapFileComment,
+  removeComments,
+} from 'convert-source-map'
 import colors from 'css-color-names'
 import type {
   ConsoleMessage,
   ElementHandle,
+  Frame,
   Locator,
 } from 'playwright-chromium'
+import { xSync, type Result as TinyExecResult } from 'tinyexec'
 import type { DepOptimizationMetadata, Manifest } from 'vite'
 import { normalizePath } from 'vite'
-import { fromComment } from 'convert-source-map'
 import { expect } from 'vitest'
-import type { ResultPromise as ExecaResultPromise } from 'execa'
-import { isWindows, page, testDir } from './vitestSetup'
+import type { TaskMeta, TestOptions } from 'vitest'
+import {
+  isBundledDev,
+  isWindows,
+  page,
+  sourcemapSnapshot,
+  testDir,
+  viteServer,
+  watchBuilds,
+  watchIdleSince,
+} from './vitestSetupUtils'
 
-export * from './vitestSetup'
+export * from './vitestSetupUtils'
 
 // make sure these ports are unique
 export const ports = {
@@ -34,6 +49,7 @@ export const ports = {
   'ssr-html': 9602,
   'ssr-noexternal': 9603,
   'ssr-pug': 9604,
+  'ssr-wasm': 9608,
   'ssr-webworker': 9605,
   'proxy-bypass': 9606, // not imported but used in `proxy-hmr/vite.config.js`
   'proxy-bypass/non-existent-app': 9607, // not imported but used in `proxy-hmr/other-app/vite.config.js`
@@ -41,6 +57,7 @@ export const ports = {
   'proxy-hmr': 9616, // not imported but used in `proxy-hmr/vite.config.js`
   'proxy-hmr/other-app': 9617, // not imported but used in `proxy-hmr/other-app/vite.config.js`
   'ssr-conditions': 9620,
+  'ssr-bundled-dev': 9621,
   'css/postcss-caching': 5005,
   'css/postcss-plugins-different-dir': 5006,
   'css/dynamic-import': 5007,
@@ -57,11 +74,13 @@ export const hmrPorts = {
   'ssr-html': 24683,
   'ssr-noexternal': 24684,
   'ssr-pug': 24685,
+  'ssr-wasm': 24691,
   'css/lightningcss-proxy': 24686,
   json: 24687,
   'ssr-conditions': 24688,
   'client-reload/hmr-port': 24689,
   'client-reload/cross-origin': 24690,
+  'ssr-bundled-dev': 24692,
 }
 
 const hexToNameMap: Record<string, string> = {}
@@ -119,6 +138,25 @@ export async function getBg(
   return el.evaluate((el) => getComputedStyle(el as Element).backgroundImage)
 }
 
+/**
+ * Unlike `getBg`, this function returns the raw value of the `background-image` CSS property.
+ *
+ * `getBg` returns the resolved value, which has the hostname and port prepended due to `computedStyle` call.
+ */
+export async function getCssRuleBg(selector: string): Promise<string> {
+  return page.evaluate((sel) => {
+    for (const sheet of document.styleSheets) {
+      try {
+        for (const rule of sheet.cssRules) {
+          if (rule instanceof CSSStyleRule && rule.selectorText === sel) {
+            return rule.style.backgroundImage
+          }
+        }
+      } catch (_e) {}
+    }
+  }, selector)
+}
+
 export async function getBgColor(
   el: string | ElementHandle | Locator,
 ): Promise<string> {
@@ -129,17 +167,53 @@ export async function getBgColor(
   return hexToNameMap[rgbToHex(rgb)] ?? rgb
 }
 
-export function readFile(filename: string): string {
-  return fs.readFileSync(path.resolve(testDir, filename), 'utf-8')
+export function readFile(filename: string, encoding?: BufferEncoding): string
+export function readFile(filename: string, encoding: null): Buffer
+export function readFile(
+  filename: string,
+  encoding?: BufferEncoding | null,
+): Buffer | string {
+  if (encoding === undefined) encoding = 'utf-8'
+  return fs.readFileSync(path.resolve(testDir, filename), encoding)
 }
 
 export function editFile(
   filename: string,
-  replacer: (str: string) => string,
+  replacer: (content: string) => string,
+): void
+export function editFile(
+  filename: string,
+  encoding: null,
+  replacer: (content: Buffer) => Buffer,
+): void
+export function editFile(
+  filename: string,
+  encoding: BufferEncoding | null,
+  replacer: ((content: Buffer) => Buffer) | ((content: string) => string),
+): void
+export function editFile(
+  filename: string,
+  encodingOrReplacer: BufferEncoding | null | ((content: string) => string),
+  maybeReplacer?: ((content: Buffer) => Buffer) | ((content: string) => string),
 ): void {
   filename = path.resolve(testDir, filename)
-  const content = fs.readFileSync(filename, 'utf-8')
-  const modified = replacer(content)
+  const [encoding, replacer] = maybeReplacer
+    ? [encodingOrReplacer as BufferEncoding | null, maybeReplacer]
+    : ['utf-8' as const, encodingOrReplacer as (content: string) => string]
+  const content: string | Buffer = fs.readFileSync(filename, encoding)
+  const modified = (replacer as (content: string | Buffer) => string | Buffer)(
+    content,
+  )
+  if (Buffer.byteLength(modified) === Buffer.byteLength(content)) {
+    const e = new Error(
+      `editFile("${filename}") did not change the file size. The polling ` +
+        `watcher used in tests may miss same-length edits and cause flaky ` +
+        `failures; change the edit so the file's byte length changes. See ` +
+        `https://github.com/vitejs/vite/blob/main/CONTRIBUTING.md#test-env-and-helpers`,
+    )
+    Error.captureStackTrace(e, editFile)
+    throw e
+  }
   fs.writeFileSync(filename, modified)
 }
 
@@ -163,14 +237,14 @@ export function findAssetFile(
   base = '',
   assets = 'assets',
   matchAll = false,
-): string {
+): string | undefined {
   const assetsDir = path.join(testDir, 'dist', base, assets)
   let files: string[]
   try {
     files = fs.readdirSync(assetsDir)
   } catch (e) {
     if (e.code === 'ENOENT') {
-      return ''
+      return undefined
     }
     throw e
   }
@@ -182,12 +256,12 @@ export function findAssetFile(
             fs.readFileSync(path.resolve(assetsDir, file), 'utf-8'),
           )
           .join('')
-      : ''
+      : undefined
   } else {
     const matchedFile = files.find((file) => file.match(match))
     return matchedFile
       ? fs.readFileSync(path.resolve(assetsDir, matchedFile), 'utf-8')
-      : ''
+      : undefined
   }
 }
 
@@ -210,6 +284,51 @@ export function readDepOptimizationMetadata(
       'utf-8',
     ),
   )
+}
+
+export async function gotoLatestBuild(url: string): Promise<void> {
+  if (isBundledDev) {
+    // Earlier HMR edits leave the bundled-dev output stale. Opening a page then
+    // serves the fallback page first, which reloads into the real page later.
+    const bundledDev = viteServer.environments.client.bundledDev as any
+    await bundledDev.devEngine.ensureLatestBuildOutput()
+  }
+  await page.goto(url)
+}
+
+/**
+ * Wait for every output containing the edited module to finish rebuilding.
+ * Workaround for Rolldown emitting END per output before all outputs finish:
+ * https://github.com/rolldown/rolldown/issues/10613
+ * Call immediately after a synchronous edit, before yielding to watcher callbacks.
+ *
+ * Wait for 100 ms of idle time to allow queued rebuilds to empty and refill outDir.
+ */
+export async function waitForRebuild(filename: string): Promise<void> {
+  const id = path.resolve(testDir, filename)
+  const builds = watchBuilds
+    .filter((build) => build.files.has(id))
+    .map((build) => ({
+      build,
+      version: build.invalidated.get(id) ?? 0,
+    }))
+  if (!builds.length) {
+    throw new Error(`No build output contains "${filename}"`)
+  }
+  await expect
+    .poll(() =>
+      builds.every(
+        ({ build, version }) => (build.completed.get(id) ?? 0) > version,
+      ),
+    )
+    .toBe(true)
+  await expect.poll(() => performance.now() - watchIdleSince > 100).toBe(true)
+}
+
+export function hotUpdatedLog(file: string): string {
+  return isBundledDev
+    ? `[vite] hot updated: ${normalizePath(path.relative(process.cwd(), testDir))}/${file}`
+    : `[vite] hot updated: /${file}`
 }
 
 type UntilBrowserLogAfterCallback = (logs: string[]) => PromiseLike<void> | void
@@ -243,46 +362,76 @@ export async function untilBrowserLogAfter(
   return logs
 }
 
+/**
+ * Like `untilBrowserLogAfter`, for an `operation` that opens a page. Only logs
+ * from the page that ends up open count: the previous page can still log while
+ * it unloads, and in bundled dev a stale build is served as a fallback page
+ * that reloads into the real one. Either could otherwise end the wait before
+ * the real page's HMR client has connected.
+ */
+export async function untilBrowserLogAfterNavigation(
+  operation: () => any,
+  target: string | RegExp | Array<string | RegExp>,
+  callback?: UntilBrowserLogAfterCallback,
+): Promise<string[]> {
+  const promise = untilBrowserLog(target, false, true)
+  await operation()
+  const logs = await promise
+  if (callback) {
+    await callback(logs)
+  }
+  return logs
+}
+
 async function untilBrowserLog(
   target?: string | RegExp | Array<string | RegExp>,
   expectOrder = true,
+  restartOnNavigation = false,
 ): Promise<string[]> {
   const { promise, resolve, reject } = promiseWithResolvers<void>()
+  let timeoutId: ReturnType<typeof setTimeout>
 
   const logs = []
 
-  try {
-    const isMatch = (matcher: string | RegExp) => (text: string) =>
-      typeof matcher === 'string' ? text === matcher : matcher.test(text)
+  const handleNavigation = (frame: Frame) => {
+    if (frame !== page.mainFrame()) return
+    logs.length = 0
+    processMsg = createProcessMsg()
+  }
 
-    let processMsg: (text: string) => boolean
+  const isMatch = (matcher: string | RegExp) => (text: string) =>
+    typeof matcher === 'string' ? text === matcher : matcher.test(text)
 
+  const createProcessMsg = (): ((text: string) => boolean) => {
     if (!target) {
-      processMsg = () => true
-    } else if (Array.isArray(target)) {
+      return () => true
+    }
+    if (Array.isArray(target)) {
       if (expectOrder) {
         const remainingTargets = [...target]
-        processMsg = (text: string) => {
+        return (text: string) => {
           const nextTarget = remainingTargets.shift()
           expect(text).toMatch(nextTarget)
           return remainingTargets.length === 0
         }
-      } else {
-        const remainingMatchers = target.map(isMatch)
-        processMsg = (text: string) => {
-          const nextIndex = remainingMatchers.findIndex((matcher) =>
-            matcher(text),
-          )
-          if (nextIndex >= 0) {
-            remainingMatchers.splice(nextIndex, 1)
-          }
-          return remainingMatchers.length === 0
-        }
       }
-    } else {
-      processMsg = isMatch(target)
+      const remainingMatchers = target.map(isMatch)
+      return (text: string) => {
+        const nextIndex = remainingMatchers.findIndex((matcher) =>
+          matcher(text),
+        )
+        if (nextIndex >= 0) {
+          remainingMatchers.splice(nextIndex, 1)
+        }
+        return remainingMatchers.length === 0
+      }
     }
+    return isMatch(target)
+  }
 
+  let processMsg = createProcessMsg()
+
+  try {
     const handleMsg = (msg: ConsoleMessage) => {
       try {
         const text = msg.text()
@@ -296,26 +445,76 @@ async function untilBrowserLog(
       }
     }
 
+    timeoutId = setTimeout(() => {
+      const nextTarget = Array.isArray(target)
+        ? expectOrder
+          ? target[0]
+          : target.join(', ')
+        : target
+      reject(
+        new Error(
+          `Timeout waiting for browser logs. Waiting for: ${nextTarget}`,
+        ),
+      )
+      page.off('console', handleMsg)
+    }, 5000)
+
     page.on('console', handleMsg)
+    if (restartOnNavigation) {
+      page.on('framenavigated', handleNavigation)
+    }
   } catch (err) {
     reject(err)
   }
 
-  await promise
+  try {
+    await promise
+  } finally {
+    page.off('framenavigated', handleNavigation)
+  }
+  clearTimeout(timeoutId)
 
   return logs
 }
 
-export const extractSourcemap = (content: string): any => {
+export function extractSourcemap(content: string): any
+export function extractSourcemap(
+  content: string,
+  read: (filename: string) => Promise<string>,
+): Promise<any>
+export function extractSourcemap(
+  content: string,
+  read?: (filename: string) => Promise<string>,
+): any {
   const lines = content.trim().split('\n')
-  return fromComment(lines[lines.length - 1]).toObject()
+  const lastLine = lines.at(-1)
+  if (read) {
+    const result = fromMapFileComment(lastLine, async (url) => {
+      if (url.startsWith('data:')) {
+        throw new Error(`Omit read argument when sourcemap is inline`)
+      }
+      const content = await read(url)
+      return content
+    })
+    return result.then((r) => r.toObject())
+  }
+  return fromComment(lastLine).toObject()
 }
 
-export const formatSourcemapForSnapshot = (map: any): any => {
+export const formatSourcemapForSnapshot = (
+  map: any,
+  code: string,
+  withoutContent = false,
+): any => {
   const root = normalizePath(testDir)
   const m = { ...map }
   delete m.file
-  delete m.names
+  if (m.names && m.names.length === 0) {
+    delete m.names
+  }
+  if (m.ignoreList && m.ignoreList.length === 0) {
+    delete m.ignoreList
+  }
   if (m.debugId) {
     m.debugId = '00000000-0000-0000-0000-000000000000'
   }
@@ -323,22 +522,35 @@ export const formatSourcemapForSnapshot = (map: any): any => {
   if (m.sourceRoot) {
     m.sourceRoot = m.sourceRoot.replace(root, '/root')
   }
-  return m
+  const normalized = Object.fromEntries(
+    Object.keys(m)
+      .filter((key) => m[key] != null)
+      .sort()
+      .map((key) => [key, m[key]]),
+  )
+  const c = removeComments(code.replace(/\?v=[\da-f]{8}/g, '?v=00000000'))
+  return { map: normalized, code: c, [sourcemapSnapshot]: { withoutContent } }
 }
 
 // helper function to kill process, uses taskkill on windows to ensure child process is killed too
 export async function killProcess(
-  serverProcess: ExecaResultPromise,
+  serverProcess: TinyExecResult,
 ): Promise<void> {
   if (isWindows) {
     try {
-      const { execaCommandSync } = await import('execa')
-      execaCommandSync(`taskkill /pid ${serverProcess.pid} /T /F`)
+      xSync('taskkill', ['/pid', `${serverProcess.pid}`, '/T', '/F'])
     } catch (e) {
       console.error('failed to taskkill:', e)
     }
   } else {
     serverProcess.kill('SIGTERM')
+    // follow up with SIGKILL if the process has not exited after 3 seconds
+    const forceKillTimer = setTimeout(() => {
+      if (serverProcess.exitCode === undefined) {
+        serverProcess.kill('SIGKILL')
+      }
+    }, 3000)
+    serverProcess.process?.once('close', () => clearTimeout(forceKillTimer))
   }
 }
 
@@ -355,4 +567,30 @@ export function promiseWithResolvers<T>(): PromiseWithResolvers<T> {
     reject = _reject
   })
   return { promise, resolve, reject }
+}
+
+type BundledDevIssues = NonNullable<TaskMeta['issues']>
+
+/**
+ * Test options for a case that does not pass under bundled dev yet.
+ * See the `bundled-dev/*` tags in `vitest.config.e2e.ts`.
+ */
+export function bundledDevTodo(
+  reason: string,
+  issues?: BundledDevIssues,
+): TestOptions {
+  return { tags: ['bundled-dev/todo'], meta: { reason, issues } }
+}
+
+/** Test options for a case that does not apply to bundled dev, by design. */
+export function bundledDevUnsupported(
+  reason: string,
+  issues?: BundledDevIssues,
+): TestOptions {
+  return { tags: ['bundled-dev/unsupported'], meta: { reason, issues } }
+}
+
+/** Matches the code of a bundled dev payload that registers the factory of `file`. */
+export function factoryPattern(file: string): RegExp {
+  return new RegExp(`registerFactory\\("[^"]*/${file.replaceAll('.', '\\.')}"`)
 }

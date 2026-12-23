@@ -1,5 +1,5 @@
 /**
-Types from https://github.com/rollup/plugins/blob/master/packages/alias/types/index.d.ts
+Types from https://github.com/rollup/plugins/blob/4e85ed78cd2e941107fdf0e8e118e7bee550109d/packages/alias/types/index.d.ts
 Inlined because the plugin is bundled.
 
 https://github.com/rollup/plugins/blob/master/LICENSE
@@ -27,7 +27,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 */
 
-import type { PluginHooks } from 'rollup'
+import type { FunctionPluginHooks } from 'rolldown'
 
 export interface Alias {
   find: string | RegExp
@@ -36,16 +36,17 @@ export interface Alias {
    * Instructs the plugin to use an alternative resolving algorithm,
    * rather than the Rollup's resolver.
    * @default null
+   * @deprecated Use a custom plugin with resolveId hook and `enforce: 'pre'` instead
    */
   customResolver?: ResolverFunction | ResolverObject | null
 }
 
 export type MapToFunction<T> = T extends Function ? T : never
 
-export type ResolverFunction = MapToFunction<PluginHooks['resolveId']>
+export type ResolverFunction = MapToFunction<FunctionPluginHooks['resolveId']>
 
 export interface ResolverObject {
-  buildStart?: PluginHooks['buildStart']
+  buildStart?: FunctionPluginHooks['buildStart']
   resolveId: ResolverFunction
 }
 

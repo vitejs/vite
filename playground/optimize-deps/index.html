@@ -6,6 +6,8 @@
 <div class="cjs-phoenix">fail</div>
 <h2>CommonJS w/ default export (clipboard)</h2>
 <div class="cjs-clipboard">fail</div>
+<h2>CommonJS w/ default export (dep-cjs-with-es-module-flag)</h2>
+<div class="cjs-with-es-module-flag">fail</div>
 <h2>CommonJS import default (dep-cjs-compiled-from-esm)</h2>
 <div class="cjs-dep-cjs-compiled-from-esm"></div>
 <h2>CommonJS import default (dep-cjs-compiled-from-cjs)</h2>
@@ -13,18 +15,9 @@
 
 <script type="module" src="./cjs.js"></script>
 
-<h2>CommonJS dynamic import default + named (react)</h2>
-<div class="cjs-dynamic"></div>
-<h2>CommonJS dynamic import named (phoenix)</h2>
-<div class="cjs-dynamic-phoenix"></div>
-<h2>CommonJS dynamic import default (clipboard)</h2>
-<div class="cjs-dynamic-clipboard"></div>
-<h2>CommonJS dynamic import default (dep-cjs-compiled-from-esm)</h2>
-<div class="cjs-dynamic-dep-cjs-compiled-from-esm"></div>
-<h2>CommonJS dynamic import default (dep-cjs-compiled-from-cjs)</h2>
-<div class="cjs-dynamic-dep-cjs-compiled-from-cjs"></div>
-
-<script type="module" src="./cjs-dynamic.js"></script>
+<h2>Named import injected into an optimized dep by a plugin</h2>
+<div class="injected-import-in-optimized-dep"></div>
+<script type="module" src="./injected-import.js"></script>
 
 <h2>Dedupe (dep in linked & optimized package)</h2>
 <div class="dedupe"></div>
@@ -48,14 +41,24 @@
 <h2>CJS Dep with CSS</h2>
 <div class="cjs-with-assets">This should be blue</div>
 
+<h2>CJS Dep requiring dep with CSS main field</h2>
+<div class="cjs-require-css-main-field">This should be coral</div>
+
 <h2>import * as ...</h2>
 <div class="import-star"></div>
 
 <h2>Import from dependency with process.env.NODE_ENV</h2>
 <div class="node-env"></div>
 
+<h2>Import from dependency with subpath imports (#) conditions</h2>
+<div class="subpath-imports"></div>
+
 <h2>Import from dependency with .notjs files</h2>
 <div class="not-js"></div>
+
+<h2>Deep import from dependency with .svelte files</h2>
+<div class="svelte-deep-import"></div>
+<script type="module" src="./svelte-deep-import.js"></script>
 
 <h2>
   Import from dependency which uses relative path which needs to be resolved by
@@ -77,6 +80,9 @@
 <h2>Import from dependency with optional peer dep (cjs)</h2>
 <div class="dep-with-optional-peer-dep-cjs"></div>
 <div class="dep-with-optional-peer-dep-cjs-error"></div>
+
+<h2>Import from optimized dependency with excluded optional peer dep (cjs)</h2>
+<div class="dep-with-excluded-optional-peer-dep-cjs"></div>
 
 <h2>Externalize known non-js files in optimize included dep</h2>
 <div class="externalize-known-non-js"></div>
@@ -105,6 +111,7 @@
 <h2>Flatten Id</h2>
 <div class="clonedeep-slash"></div>
 <div class="clonedeep-dot"></div>
+<div class="dep-with-plus-subpath"></div>
 
 <h2>Non Optimized Module isn't duplicated</h2>
 <div class="non-optimized-module-is-not-duplicated"></div>
@@ -166,6 +173,7 @@
   }
 
   import '@vitejs/test-dep-cjs-with-assets'
+  import '@vitejs/test-dep-cjs-require-css-main-field'
   import '@vitejs/test-dep-css-require'
   import cssModuleRequire from '@vitejs/test-dep-css-require/mod.cjs'
   document
@@ -174,6 +182,9 @@
 
   import { env } from '@vitejs/test-dep-node-env'
   text('.node-env', env)
+
+  import { mode } from '@vitejs/test-dep-with-subpath-imports'
+  text('.subpath-imports', mode)
 
   import { notjsValue } from '@vitejs/test-dep-not-js'
   text('.not-js', notjsValue)
@@ -213,8 +224,8 @@
 
   // All these imports should end up resolved to the same URL (same ?v= injected on them)
   import { add as addFromDirectAbsolutePath } from '/node_modules/@vitejs/test-dep-non-optimized/index.js'
-  import { add as addFromDirectRelativePath } from './node_modules/@vitejs/test-dep-non-optimized/index.js'
   import { get as getFromBareImport } from '@vitejs/test-dep-non-optimized'
+  import { add as addFromDirectRelativePath } from './node_modules/@vitejs/test-dep-non-optimized/index.js'
 
   addFromDirectAbsolutePath('from-absolute-path')
   addFromDirectRelativePath('from-relative-path')
@@ -291,6 +302,15 @@
 </script>
 
 <script type="module">
+  import { callPeerDep } from '@vitejs/test-dep-with-excluded-optional-peer-dep-cjs'
+
+  text(
+    '.dep-with-excluded-optional-peer-dep-cjs',
+    callPeerDep() === 'fallback' ? '[success]' : `[failed]: did not fallback`,
+  )
+</script>
+
+<script type="module">
   // should error on builtin modules (named import)
   // no node: protocol intentionally
   import { Buffer } from 'buffer'
@@ -315,6 +335,12 @@
   }
 </script>
 
+<p class="browser-false-optimized">[pending]</p>
+<script type="module">
+  import browserFalse from '@vitejs/test-dep-browser-false'
+  text('.browser-false-optimized', browserFalse)
+</script>
+
 <script type="module">
   // should error on builtin modules from dep
   import { read } from '@vitejs/test-dep-with-builtin-module-cjs'
@@ -324,11 +350,13 @@
 </script>
 
 <script type="module">
-  import cloneDeepSlash from 'lodash/cloneDeep'
-  import cloneDeepDot from 'lodash.clonedeep'
+  import cloneDeepDot from '@vitejs/test-dep-lodash.clonedeep'
+  import cloneDeepSlash from '@vitejs/test-dep-lodash/cloneDeep'
+  import { msg as plusSubpath } from '@vitejs/test-dep-with-plus-subpath/core+feature'
 
   text('.clonedeep-slash', cloneDeepSlash({ name: 'clonedeep-slash' }).name)
   text('.clonedeep-dot', cloneDeepDot({ name: 'clonedeep-dot' }).name)
+  text('.dep-with-plus-subpath', plusSubpath)
 </script>
 
 <script type="module">
@@ -349,9 +377,9 @@
 </script>
 
 <script type="module">
+  import * as all from '@vitejs/test-dep-source-map-no-sources/all.js'
   // manually check Firefox doesn't show warning in devtool debugger
   import * as sub from '@vitejs/test-dep-source-map-no-sources/sub.js'
-  import * as all from '@vitejs/test-dep-source-map-no-sources/all.js'
 </script>
 
 <h2>Pre-bundle dependency with external sub-dependencies</h2>
@@ -372,4 +400,52 @@
     '.dep-cjs-with-external-deps-node-builtin',
     optimized.externalDummyNodeBuiltinResult,
   )
+</script>
+
+<h2>TypeScript Enum Import</h2>
+<div>
+  Named import from TypeScript enum:
+  <span class="ts-enum-named-import"></span>
+</div>
+<script type="module">
+  import { Status, statusMessage } from '@vitejs/test-dep-ts-enum'
+  text(
+    '.ts-enum-named-import',
+    `${Status.GREEN}:${statusMessage(Status.GREEN)}`,
+  )
+</script>
+
+<h2>Virtual module with .vue extension</h2>
+<div>
+  This should not error during dep scan:
+  <span class="virtual-module-vue"></span>
+</div>
+<script type="module">
+  import VirtualComponent from 'virtual:test-virtual-file/Foo.vue'
+  text(
+    '.virtual-module-vue',
+    `${VirtualComponent.name === 'VirtualComponent' ? 'ok' : 'ng'}`,
+  )
+</script>
+
+<h2>Relative asset URLs in optimized dependencies</h2>
+<div>
+  Message from lib worker:
+  <span class="worker-lib"></span>
+</div>
+<div>
+  Message from nested worker:
+  <span class="worker-nested"></span>
+</div>
+<h2>Non-worker asset from optimized dep</h2>
+<div>
+  Asset URL from lib:
+  <span class="asset-url"></span>
+</div>
+<script type="module">
+  import * as lib from '@vitejs/test-dep-with-assets'
+  import * as nested from '@vitejs/test-dep-with-assets/nested'
+  lib.urlImportWorker().then((m) => text('.worker-lib', m))
+  nested.urlImportWorker().then((m) => text('.worker-nested', m))
+  text('.asset-url', lib.getAssetUrl())
 </script>

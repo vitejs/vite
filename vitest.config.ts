@@ -6,12 +6,13 @@ const _dirname = path.dirname(url.fileURLToPath(import.meta.url))
 
 export default defineConfig({
   test: {
+    includeTaskLocation: true,
     include: ['**/__tests__/**/*.spec.[tj]s'],
     exclude: [
       '**/node_modules/**',
       '**/dist/**',
       './playground/**/*.*',
-      './playground-temp/**/*.*',
+      './playground-temp-*/**/*.*',
     ],
     deps: {
       // we specify 'packages' so Vitest doesn't inline the files
@@ -20,7 +21,7 @@ export default defineConfig({
     testTimeout: 20000,
     isolate: false,
   },
-  esbuild: {
+  oxc: {
     target: 'node20',
   },
   publicDir: false,

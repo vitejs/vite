@@ -1,33 +1,46 @@
 import aliasPlugin, { type ResolverFunction } from '@rollup/plugin-alias'
-import type { ObjectHook } from 'rollup'
+import type { ObjectHook, RollupError } from 'rolldown'
+import {
+  viteAliasPlugin as nativeAliasPlugin,
+  viteJsonPlugin as nativeJsonPlugin,
+  oxcRuntimePlugin,
+} from 'rolldown/experimental'
+import { resolveBuildPlugins } from '../build'
 import type { PluginHookUtils, ResolvedConfig } from '../config'
-import type { HookHandler, Plugin, PluginWithRequiredHook } from '../plugin'
 import { watchPackageDataPlugin } from '../packages'
-import { jsonPlugin } from './json'
-import { resolvePlugin } from './resolve'
-import { optimizedDepsPlugin } from './optimizedDeps'
-import { esbuildPlugin } from './esbuild'
-import { importAnalysisPlugin } from './importAnalysis'
-import { cssAnalysisPlugin, cssPlugin, cssPostPlugin } from './css'
+import {
+  type HookHandler,
+  type Plugin,
+  type PluginWithRequiredHook,
+} from '../plugin'
 import { assetPlugin } from './asset'
-import { clientInjectionsPlugin } from './clientInjections'
-import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
-import { wasmFallbackPlugin, wasmHelperPlugin } from './wasm'
-import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
-import { webWorkerPlugin } from './worker'
-import { preAliasPlugin } from './preAlias'
-import { definePlugin } from './define'
-import { workerImportMetaUrlPlugin } from './workerImportMetaUrl'
 import { assetImportMetaUrlPlugin } from './assetImportMetaUrl'
-import { metadataPlugin } from './metadata'
+import {
+  bundledDevClientImportsPlugin,
+  clientInjectionsPlugin,
+} from './clientInjections'
+import { cssAnalysisPlugin, cssPlugin, cssPostPlugin } from './css'
+import { definePlugin } from './define'
 import { dynamicImportVarsPlugin } from './dynamicImportVars'
+import { esbuildBannerFooterCompatPlugin } from './esbuildBannerFooterCompatPlugin'
+import { forwardConsolePlugin } from './forwardConsole'
+import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
+import { importAnalysisPlugin } from './importAnalysis'
 import { importGlobPlugin } from './importMetaGlob'
+import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
+import { optimizedDepsPlugin } from './optimizedDeps'
+import { oxcPlugin } from './oxc'
 import {
   type PluginFilter,
   type TransformHookFilter,
   createFilterForTransform,
   createIdFilter,
 } from './pluginFilter'
+import { preAliasPlugin } from './preAlias'
+import { oxcResolvePlugin } from './resolve'
+import { wasmHelperPlugin } from './wasm'
+import { webWorkerPlugin } from './worker'
+import { workerImportMetaUrlPlugin } from './workerImportMetaUrl'
 
 export async function resolvePlugins(
   config: ResolvedConfig,
@@ -37,49 +50,95 @@ export async function resolvePlugins(
 ): Promise<Plugin[]> {
   const isBuild = config.command === 'build'
   const isWorker = config.isWorker
-  const buildPlugins = isBuild
-    ? await (await import('../build')).resolveBuildPlugins(config)
+  const anyEnvBundled =
+    isBuild || Object.values(config.environments).some((env) => env.isBundled)
+  const buildPlugins = anyEnvBundled
+    ? resolveBuildPlugins(config)
     : { pre: [], post: [] }
   const { modulePreload } = config.build
 
   return [
-    !isBuild ? optimizedDepsPlugin() : null,
-    isBuild ? metadataPlugin() : null,
+    optimizedDepsPlugin(),
     !isWorker ? watchPackageDataPlugin(config.packageCache) : null,
-    !isBuild ? preAliasPlugin(config) : null,
-    aliasPlugin({
-      entries: config.resolve.alias,
-      customResolver: viteAliasCustomResolver,
-    }),
+    preAliasPlugin(config),
+    {
+      ...aliasPlugin({
+        // @ts-expect-error aliasPlugin receives rollup types
+        entries: config.resolve.alias,
+        customResolver: viteAliasCustomResolver,
+      }),
+      applyToEnvironment(environment) {
+        if (
+          environment.config.isBundled &&
+          !environment.config.resolve.alias.some((v) => v.customResolver)
+        ) {
+          return nativeAliasPlugin({
+            entries: config.resolve.alias.map((item) => {
+              return {
+                find: item.find,
+                replacement: item.replacement,
+              }
+            }),
+          })
+        }
+        return true
+      },
+    } as Plugin,
 
     ...prePlugins,
 
     modulePreload !== false && modulePreload.polyfill
-      ? modulePreloadPolyfillPlugin(config)
+      ? modulePreloadPolyfillPlugin()
       : null,
-    resolvePlugin({
-      root: config.root,
-      isProduction: config.isProduction,
-      isBuild,
-      packageCache: config.packageCache,
-      asSrc: true,
-      optimizeDeps: true,
-      externalize: true,
-    }),
+    // before the resolver, which cannot resolve the client's public URL
+    bundledDevClientImportsPlugin(config),
+    ...oxcResolvePlugin(
+      {
+        root: config.root,
+        isProduction: config.isProduction,
+        isBuild,
+        packageCache: config.packageCache,
+        asSrc: true,
+        optimizeDeps: true,
+        legacyInconsistentCjsInterop: config.legacy?.inconsistentCjsInterop,
+      },
+      isWorker
+        ? {
+            ...config,
+            consumer: 'client',
+            isBundled: true,
+            optimizeDepsPluginNames: [],
+            safeModulePaths: config.environments.client.safeModulePaths,
+          }
+        : undefined,
+    ),
     htmlInlineProxyPlugin(config),
     cssPlugin(config),
-    config.esbuild !== false ? esbuildPlugin(config) : null,
-    jsonPlugin(config.json, isBuild),
+    esbuildBannerFooterCompatPlugin(config),
+    // @oxc-project/runtime resolution is handled by rolldown in build
+    config.oxc !== false
+      ? ({
+          // oxlint-disable-next-line typescript/no-misused-spread - BuiltinPlugin is fine
+          ...oxcRuntimePlugin(),
+          applyToEnvironment(environment) {
+            return !environment.config.isBundled
+          },
+        } satisfies Plugin)
+      : null,
+    config.oxc !== false ? oxcPlugin(config) : null,
+    nativeJsonPlugin({ ...config.json, minify: isBuild }),
     wasmHelperPlugin(),
     webWorkerPlugin(config),
     assetPlugin(config),
+    // for now client only
+    config.server.forwardConsole.enabled &&
+      forwardConsolePlugin({ environments: ['client'] }),
 
     ...normalPlugins,
 
-    wasmFallbackPlugin(),
     definePlugin(config),
     cssPostPlugin(config),
-    isBuild && buildHtmlPlugin(config),
+    buildHtmlPlugin(config),
     workerImportMetaUrlPlugin(config),
     assetImportMetaUrlPlugin(config),
     ...buildPlugins.pre,
@@ -91,13 +150,9 @@ export async function resolvePlugins(
     ...buildPlugins.post,
 
     // internal server-only plugins are always applied after everything else
-    ...(isBuild
-      ? []
-      : [
-          clientInjectionsPlugin(config),
-          cssAnalysisPlugin(config),
-          importAnalysisPlugin(config),
-        ]),
+    clientInjectionsPlugin(config),
+    cssAnalysisPlugin(config),
+    importAnalysisPlugin(config),
   ].filter(Boolean) as Plugin[]
 }
 
@@ -119,7 +174,7 @@ export function createPluginHookUtils(
     hookName: K,
   ): NonNullable<HookHandler<Plugin[K]>>[] {
     const plugins = getSortedPlugins(hookName)
-    return plugins.map((p) => getHookHandler(p[hookName])).filter(Boolean)
+    return plugins.map((p) => getPluginHookHandler(p, hookName)).filter(Boolean)
   }
 
   return {
@@ -164,6 +219,65 @@ export function getHookHandler<T extends ObjectHook<Function>>(
   return (typeof hook === 'object' ? hook.handler : hook) as HookHandler<T>
 }
 
+interface TaggedHandler {
+  handler: Function
+  tagged: Function
+}
+
+const taggedHandlers = new WeakMap<Plugin, Map<keyof Plugin, TaggedHandler>>()
+
+export function getPluginHookHandler<K extends keyof Plugin>(
+  plugin: Plugin,
+  hookName: K,
+): NonNullable<HookHandler<Plugin[K]>> {
+  const handler = getHookHandler(plugin[hookName])
+  if (!handler) return handler
+
+  let handlers = taggedHandlers.get(plugin)
+  if (!handlers) {
+    handlers = new Map()
+    taggedHandlers.set(plugin, handlers)
+  }
+  let cached = handlers.get(hookName)
+  if (cached?.handler !== handler) {
+    cached = {
+      handler,
+      tagged: tagHandlerErrors(handler, plugin, hookName),
+    }
+    handlers.set(hookName, cached)
+  }
+  return cached.tagged as NonNullable<HookHandler<Plugin[K]>>
+}
+
+function tagHandlerErrors(
+  handler: (this: unknown, ...args: unknown[]) => unknown,
+  plugin: Plugin,
+  hook: string,
+) {
+  const rethrowTagged = (e: unknown): never => {
+    tagPluginError(e, plugin.name, hook)
+    throw e
+  }
+  return function (this: unknown, ...args: unknown[]) {
+    try {
+      const result = handler.apply(this, args)
+      return result instanceof Promise
+        ? result.then(undefined, rethrowTagged)
+        : result
+    } catch (e) {
+      rethrowTagged(e)
+    }
+  }
+}
+
+function tagPluginError(e: unknown, plugin: string, hook: string): void {
+  if (typeof e !== 'object' || e == null) return
+  const err = e as RollupError
+  if (err.plugin) return
+  err.plugin = plugin
+  err.hook = hook
+}
+
 type FilterForPluginValue = {
   resolveId?: PluginFilter | undefined
   load?: PluginFilter | undefined
@@ -187,35 +301,35 @@ export function getCachedFilterForPlugin<
   let filter: PluginFilter | TransformHookFilter | undefined
   switch (hookName) {
     case 'resolveId': {
-      const rawFilter =
-        typeof plugin.resolveId === 'object'
-          ? plugin.resolveId.filter?.id
-          : undefined
+      const rawFilter = extractFilter(plugin.resolveId)?.id
       filters.resolveId = createIdFilter(rawFilter)
       filter = filters.resolveId
       break
     }
     case 'load': {
-      const rawFilter =
-        typeof plugin.load === 'object' ? plugin.load.filter?.id : undefined
+      const rawFilter = extractFilter(plugin.load)?.id
       filters.load = createIdFilter(rawFilter)
       filter = filters.load
       break
     }
     case 'transform': {
-      const rawFilters =
-        typeof plugin.transform === 'object'
-          ? plugin.transform.filter
-          : undefined
+      const rawFilters = extractFilter(plugin.transform)
       filters.transform = createFilterForTransform(
         rawFilters?.id,
         rawFilters?.code,
+        rawFilters?.moduleType,
       )
       filter = filters.transform
       break
     }
   }
   return filter as FilterForPluginValue[H] | undefined
+}
+
+function extractFilter<T extends Function, F>(
+  hook: ObjectHook<T, { filter?: F }> | undefined,
+) {
+  return hook && 'filter' in hook && hook.filter ? hook.filter : undefined
 }
 
 // Same as `@rollup/plugin-alias` default resolver, but we attach additional meta

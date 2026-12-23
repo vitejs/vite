@@ -1,28 +1,22 @@
 import { isAbsolute, posix } from 'node:path'
 import { styleText } from 'node:util'
-import picomatch from 'picomatch'
-import { stripLiteral } from 'strip-literal'
-import type {
-  ArrayExpression,
-  Expression,
-  Literal,
-  Node,
-  SpreadElement,
-  TemplateLiteral,
-} from 'estree'
-import type { CustomPluginOptions, RollupAstNode, RollupError } from 'rollup'
 import MagicString from 'magic-string'
-import { stringifyQuery } from 'ufo'
-import type { GeneralImportGlobOptions } from 'types/importGlob'
-import { parseAstAsync } from 'rollup/parseAst'
+import picomatch from 'picomatch'
+import type { CustomPluginOptions, RollupError } from 'rolldown'
+import { viteImportGlobPlugin as nativeImportGlobPlugin } from 'rolldown/experimental'
+import { parseAstAsync } from 'rolldown/parseAst'
+import type { ESTree } from 'rolldown/utils'
+import { stripLiteral } from 'strip-literal'
 import { escapePath, glob } from 'tinyglobby'
+import { stringifyQuery } from 'ufo'
+import type { GeneralImportGlobOptions } from '#types/importGlob'
+import { slash } from '../../shared/utils'
+import type { ResolvedConfig } from '../config'
+import type { Environment } from '../environment'
+import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
-import type { ResolvedConfig } from '../config'
 import { evalValue, normalizePath, transformStableResult } from '../utils'
-import type { Logger } from '../logger'
-import { slash } from '../../shared/utils'
-import type { Environment } from '../environment'
 
 export interface ParsedImportGlob {
   index: number
@@ -48,12 +42,26 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
 
   return {
     name: 'vite:import-glob',
+    perEnvironmentStartEndDuringDev: true,
+    applyToEnvironment(environment) {
+      if (environment.config.isBundled) {
+        return nativeImportGlobPlugin({
+          root: environment.config.root,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
+          restoreQueryExtension:
+            environment.config.experimental.importGlobRestoreExtension,
+        })
+      }
+      return true
+    },
     buildStart() {
-      importGlobMaps.clear()
+      importGlobMaps.delete(this.environment)
     },
     transform: {
+      filter: { code: 'import.meta.glob' },
       async handler(code, id) {
-        if (!code.includes('import.meta.glob')) return
         const result = await transformGlobImport(
           code,
           id,
@@ -64,19 +72,32 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
           config.logger,
         )
         if (result) {
-          const allGlobs = result.matches.map((i) => i.globsResolved)
           if (!importGlobMaps.has(this.environment)) {
             importGlobMaps.set(this.environment, new Map())
           }
 
-          const globMatchers = allGlobs.map((globs) => {
+          const globMatchers = result.matches.map((i) => {
             const affirmed: string[] = []
             const negated: string[] = []
-            for (const glob of globs) {
-              ;(glob[0] === '!' ? negated : affirmed).push(glob)
+            for (const glob of i.globsResolved) {
+              if (glob[0] === '!') {
+                negated.push(glob.slice(1))
+              } else {
+                affirmed.push(glob)
+              }
             }
-            const affirmedMatcher = picomatch(affirmed)
-            const negatedMatcher = picomatch(negated)
+            const affirmedMatcher = picomatch(affirmed, {
+              noextglob: true,
+              dot: !!i.options.exhaustive,
+              nocase: !(i.options.caseSensitive ?? true),
+              ignore: i.options.exhaustive ? [] : ['**/node_modules/**'],
+            })
+            const negatedMatcher = picomatch(negated, {
+              noextglob: true,
+              dot: !!i.options.exhaustive,
+              nocase: !(i.options.caseSensitive ?? true),
+              ignore: i.options.exhaustive ? [] : ['**/node_modules/**'],
+            })
 
             return (file: string) => {
               // (glob1 || glob2) && !(glob3 || glob4)...
@@ -121,6 +142,7 @@ const knownOptions = {
   exhaustive: ['boolean'],
   query: ['object', 'string'],
   base: ['string'],
+  caseSensitive: ['boolean'],
 }
 
 const forceDefaultAs = ['raw', 'url']
@@ -244,14 +266,14 @@ export async function parseImportGlob(
     // skip invalid js code
     return []
   }
-  const matches = Array.from(cleanCode.matchAll(importGlobRE))
+  const matches = [...cleanCode.matchAll(importGlobRE)]
 
   const tasks = matches.map(async (match, index) => {
     const start = match.index!
 
-    const err = (msg: string) => {
+    const err = (msg: string, pos: number = start) => {
       const e = new Error(`Invalid glob import syntax: ${msg}`)
-      ;(e as any).pos = start
+      ;(e as any).pos = pos
       return e
     }
 
@@ -275,30 +297,37 @@ export async function parseImportGlob(
       throw err(`Expect CallExpression, got ${ast.type}`)
     }
     if (ast.arguments.length < 1 || ast.arguments.length > 2)
-      throw err(`Expected 1-2 arguments, but got ${ast.arguments.length}`)
+      throw err(
+        `Expected 1-2 arguments, but got ${ast.arguments.length}`,
+        ast.arguments.length > 2 ? start + ast.arguments[2].start : start,
+      )
 
-    const arg1 = ast.arguments[0] as ArrayExpression | Literal | TemplateLiteral
-    const arg2 = ast.arguments[1] as RollupAstNode<Node> | undefined
+    const arg1 = ast.arguments[0]
+    const arg2 = ast.arguments[1]
 
     const globs: string[] = []
 
-    const validateLiteral = (element: Expression | SpreadElement | null) => {
+    const validateLiteral = (
+      element: ESTree.Expression | ESTree.SpreadElement | null,
+    ) => {
       if (!element) return
       if (element.type === 'Literal') {
         if (typeof element.value !== 'string')
           throw err(
             `Expected glob to be a string, but got "${typeof element.value}"`,
+            start + element.start,
           )
         globs.push(element.value)
       } else if (element.type === 'TemplateLiteral') {
         if (element.expressions.length !== 0) {
           throw err(
             `Expected glob to be a string, but got dynamic template literal`,
+            start + element.start,
           )
         }
         globs.push(element.quasis[0].value.raw)
       } else {
-        throw err('Could only use literals')
+        throw err('Could only use literals', start + element.start)
       }
     }
 
@@ -316,6 +345,7 @@ export async function parseImportGlob(
       if (arg2.type !== 'ObjectExpression')
         throw err(
           `Expected the second argument to be an object literal, but got "${arg2.type}"`,
+          start + arg2.start,
         )
 
       options = parseGlobOptions(
@@ -433,6 +463,10 @@ export async function transformGlobImport(
           onlyKeys,
           onlyValues,
         }) => {
+          if (!dir && !options.base && isRelative) {
+            throw new Error("In virtual modules, all globs must start with '/'")
+          }
+
           const cwd = getCommonBase(globsResolved) ?? root
           const files = (
             await glob(globsResolved, {
@@ -440,7 +474,9 @@ export async function transformGlobImport(
               cwd,
               dot: !!options.exhaustive,
               expandDirectories: false,
+              caseSensitiveMatch: options.caseSensitive ?? true,
               ignore: options.exhaustive ? [] : ['**/node_modules/**'],
+              extglob: false,
             })
           )
             .filter((file) => file !== id)
@@ -451,22 +487,24 @@ export async function transformGlobImport(
 
           const resolvePaths = (file: string) => {
             if (!dir) {
-              if (!options.base && isRelative)
-                throw new Error(
-                  "In virtual modules, all globs must start with '/'",
-                )
               const importPath = `/${relative(root, file)}`
               let filePath = options.base
                 ? `${relative(posix.join(root, options.base), file)}`
                 : importPath
-              if (options.base && filePath[0] !== '.') {
+              if (
+                options.base &&
+                !filePath.startsWith('./') &&
+                !filePath.startsWith('../')
+              ) {
                 filePath = `./${filePath}`
               }
               return { filePath, importPath }
             }
 
             let importPath = relative(dir, file)
-            if (importPath[0] !== '.') importPath = `./${importPath}`
+            if (!importPath.startsWith('./') && !importPath.startsWith('../')) {
+              importPath = `./${importPath}`
+            }
 
             let filePath: string
             if (options.base) {
@@ -475,15 +513,16 @@ export async function transformGlobImport(
                 posix.join(resolvedBasePath, options.base),
                 file,
               )
-              if (filePath[0] !== '.') filePath = `./${filePath}`
-              if (options.base[0] === '/') {
-                importPath = `/${relative(root, file)}`
+              if (!filePath.startsWith('./') && !filePath.startsWith('../')) {
+                filePath = `./${filePath}`
               }
             } else if (isRelative) {
               filePath = importPath
             } else {
               filePath = relative(root, file)
-              if (filePath[0] !== '.') filePath = `/${filePath}`
+              if (!filePath.startsWith('./') && !filePath.startsWith('../')) {
+                filePath = `/${filePath}`
+              }
             }
 
             return { filePath, importPath }
@@ -627,7 +666,7 @@ export async function toAbsoluteGlob(
   root = globSafePath(root)
   let dir
   if (base) {
-    if (base.startsWith('/')) {
+    if (base[0] === '/') {
       dir = posix.join(root, base)
     } else {
       dir = posix.resolve(
@@ -677,7 +716,11 @@ export function getCommonBase(globsResolved: string[]): null | string {
   const dirS = bases[0].split('/')
   for (let i = 0; i < dirS.length; i++) {
     const candidate = dirS.slice(0, i + 1).join('/')
-    if (bases.every((base) => base.startsWith(candidate)))
+    if (
+      bases.every(
+        (base) => base === candidate || base.startsWith(`${candidate}/`),
+      )
+    )
       commonAncestor = candidate
     else break
   }
@@ -687,6 +730,6 @@ export function getCommonBase(globsResolved: string[]): null | string {
 }
 
 export function isVirtualModule(id: string): boolean {
-  // https://vite.dev/guide/api-plugin.html#virtual-modules-convention
+  // https://rolldown.rs/apis/plugin-api#virtual-modules
   return id.startsWith('virtual:') || id[0] === '\0' || !id.includes('/')
 }

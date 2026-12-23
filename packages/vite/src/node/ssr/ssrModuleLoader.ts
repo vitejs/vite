@@ -1,13 +1,18 @@
 import { styleText } from 'node:util'
 import type { EvaluatedModuleNode } from 'vite/module-runner'
-import { ESModulesEvaluator, ModuleRunner } from 'vite/module-runner'
-import type { ViteDevServer } from '../server'
+import {
+  ESModulesEvaluator,
+  ModuleRunner,
+  createNodeImportMeta,
+} from 'vite/module-runner'
+import { isRunnableDevEnvironment } from '../../node'
 import { unwrapId } from '../../shared/utils'
+import type { ViteDevServer } from '../server'
 import type { DevEnvironment } from '../server/environment'
 import type { NormalizedServerHotChannel } from '../server/hmr'
 import { buildErrorMessage } from '../server/middlewares/error'
-import { ssrFixStacktrace } from './ssrStacktrace'
 import { createServerModuleRunnerTransport } from './runtime/serverModuleRunner'
+import { ssrFixStacktrace } from './ssrStacktrace'
 
 type SSRModule = Record<string, any>
 
@@ -17,6 +22,11 @@ export async function ssrLoadModule(
   fixStacktrace?: boolean,
 ): Promise<SSRModule> {
   const environment = server.environments.ssr
+  if (!isRunnableDevEnvironment(environment)) {
+    throw new Error(
+      `ssrLoadModule requires the 'ssr' environment to be a runnable environment.`,
+    )
+  }
   server._ssrCompatModuleRunner ||= new SSRCompatModuleRunner(environment)
   url = unwrapId(url)
 
@@ -72,6 +82,7 @@ class SSRCompatModuleRunner extends ModuleRunner {
         transport: createServerModuleRunnerTransport({
           channel: environment.hot as NormalizedServerHotChannel,
         }),
+        createImportMeta: createNodeImportMeta,
         sourcemapInterceptor: false,
         hmr: false,
       },

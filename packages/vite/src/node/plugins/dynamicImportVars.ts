@@ -1,13 +1,18 @@
-import { posix } from 'node:path'
-import MagicString from 'magic-string'
-import { init, parse as parseImports } from 'es-module-lexer'
-import type { ImportSpecifier } from 'es-module-lexer'
-import { parseAst } from 'rollup/parseAst'
+import path, { posix } from 'node:path'
 import { dynamicImportToGlob } from '@rollup/plugin-dynamic-import-vars'
-import type { Plugin } from '../plugin'
+import type { Import } from 'es-module-lexer'
+import MagicString from 'magic-string'
+import { viteDynamicImportVarsPlugin as nativeDynamicImportVarsPlugin } from 'rolldown/experimental'
+import { exactRegex } from 'rolldown/filter'
+import { parseAst } from 'rolldown/parseAst'
+import type { PartialEnvironment } from '../baseEnvironment'
 import type { ResolvedConfig } from '../config'
 import { CLIENT_ENTRY } from '../constants'
+import type { Environment } from '../environment'
+import { perEnvironmentState } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { createBackCompatIdResolver } from '../idResolver'
+import type { Plugin } from '../plugin'
 import {
   createFilter,
   normalizePath,
@@ -17,9 +22,8 @@ import {
   transformStableResult,
   urlRE,
 } from '../utils'
-import type { Environment } from '../environment'
-import { perEnvironmentState } from '../environment'
 import { hasViteIgnoreRE } from './importAnalysis'
+import { resolveSubpathImports } from './resolve'
 import { workerOrSharedWorkerRE } from './worker'
 
 export const dynamicImportHelperId = '\0vite/dynamic-import-helper.js'
@@ -170,6 +174,22 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
     tryIndex: false,
     extensions: [],
   })
+  const resolveDynamicImport = (
+    environment: PartialEnvironment,
+    id: string,
+    importer?: string,
+  ) => {
+    const subpathImports = resolveSubpathImports(id, importer, {
+      ...environment.config.resolve,
+      packageCache: config.packageCache,
+      isProduction: config.isProduction,
+      isRequire: false,
+    })
+    if (subpathImports && importer) {
+      return normalizePath(path.resolve(path.dirname(importer), subpathImports))
+    }
+    return resolve(environment, id, importer)
+  }
 
   const getFilter = perEnvironmentState((environment: Environment) => {
     const { include, exclude } =
@@ -180,38 +200,55 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
   return {
     name: 'vite:dynamic-import-vars',
 
+    applyToEnvironment(environment) {
+      if (environment.config.isBundled) {
+        const { include, exclude } =
+          environment.config.build.dynamicImportVarsOptions
+
+        return nativeDynamicImportVarsPlugin({
+          include,
+          exclude,
+          resolver(id, importer) {
+            return resolveDynamicImport(environment, id, importer)
+          },
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
+        })
+      }
+      return true
+    },
+
     resolveId: {
+      filter: { id: exactRegex(dynamicImportHelperId) },
       handler(id) {
-        if (id === dynamicImportHelperId) {
-          return id
-        }
+        return id
       },
     },
 
     load: {
-      handler(id) {
-        if (id === dynamicImportHelperId) {
-          return `export default ${dynamicImportHelper.toString()}`
-        }
+      filter: { id: exactRegex(dynamicImportHelperId) },
+      handler(_id) {
+        return `export default ${dynamicImportHelper.toString()}`
       },
     },
 
     transform: {
+      filter: {
+        id: { exclude: exactRegex(CLIENT_ENTRY) },
+        code: hasDynamicImportRE,
+      },
       async handler(source, importer) {
         const { environment } = this
-        if (
-          !getFilter(this)(importer) ||
-          importer === CLIENT_ENTRY ||
-          !hasDynamicImportRE.test(source)
-        ) {
+        if (!getFilter(this)(importer)) {
           return
         }
 
-        await init
+        await initEsModuleLexer()
 
-        let imports: readonly ImportSpecifier[] = []
+        let imports: readonly Import[] = []
         try {
-          imports = parseImports(source)[0]
+          imports = parseWithEsModuleLexer(source)[0]
         } catch {
           // ignore as it might not be a JS file, the subsequent plugins will catch the error
           return null
@@ -225,15 +262,15 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
         let needDynamicImportHelper = false
 
         for (let index = 0; index < imports.length; index++) {
+          const importSpecifier = imports[index]
           const {
-            s: start,
-            e: end,
-            ss: expStart,
-            se: expEnd,
-            d: dynamicIndex,
-          } = imports[index]
+            start,
+            end,
+            importStart: expStart,
+            importEnd: expEnd,
+          } = importSpecifier
 
-          if (dynamicIndex === -1 || source[start] !== '`') {
+          if (importSpecifier.type !== 'dynamic' || source[start] !== '`') {
             continue
           }
 
@@ -247,15 +284,11 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
             result = await transformDynamicImport(
               source.slice(start, end),
               importer,
-              (id, importer) => resolve(environment, id, importer),
+              (id, importer) => resolveDynamicImport(environment, id, importer),
               config.root,
             )
           } catch (error) {
-            if (environment.config.build.dynamicImportVarsOptions.warnOnError) {
-              this.warn(error)
-            } else {
-              this.error(error)
-            }
+            this.warn(error)
           }
 
           if (!result) {

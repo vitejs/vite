@@ -1,22 +1,22 @@
 /**
  * The following is modified based on source found in
- * https://github.com/facebook/create-react-app
+ * https://github.com/react/create-react-app
  *
  * MIT Licensed
  * Copyright (c) 2015-present, Facebook, Inc.
- * https://github.com/facebook/create-react-app/blob/master/LICENSE
+ * https://github.com/react/create-react-app/blob/main/LICENSE
  *
  */
 
-import { join } from 'node:path'
 import { exec } from 'node:child_process'
 import type { ExecOptions } from 'node:child_process'
+import { join } from 'node:path'
 import { styleText } from 'node:util'
 import open from 'open'
 import type { Options } from 'open'
-import spawn from 'cross-spawn'
-import type { Logger } from '../logger'
+import { x } from 'tinyexec'
 import { VITE_PACKAGE_DIR } from '../constants'
+import type { Logger } from '../logger'
 
 /**
  * Reads the BROWSER environment variable and decides what to do with it.
@@ -41,18 +41,17 @@ export function openBrowser(
 
 function executeNodeScript(scriptPath: string, url: string, logger: Logger) {
   const extraArgs = process.argv.slice(2)
-  const child = spawn(process.execPath, [scriptPath, ...extraArgs, url], {
-    stdio: 'inherit',
-  })
-  child.on('close', (code) => {
-    if (code !== 0) {
+  x(process.execPath, [scriptPath, ...extraArgs, url], {
+    nodeOptions: { stdio: 'inherit' },
+  }).then(({ exitCode }) => {
+    if (exitCode !== 0) {
       logger.error(
         styleText(
           'red',
           `\nThe script specified as BROWSER environment variable failed.\n\n${styleText(
             'cyan',
             scriptPath,
-          )} exited with code ${code}.`,
+          )} exited with code ${exitCode}.`,
         ),
         { error: null },
       )
@@ -79,16 +78,16 @@ async function startBrowserProcess(
 ) {
   // If we're on OS X, the user hasn't specifically
   // requested a different browser, we can try opening
-  // a Chromium browser with AppleScript. This lets us reuse an
+  // a Chromium browser with JXA. This lets us reuse an
   // existing tab when possible instead of creating a new one.
   const preferredOSXBrowser =
     browser === 'google chrome' ? 'Google Chrome' : browser
-  const shouldTryOpenChromeWithAppleScript =
+  const shouldTryOpenChromeWithJXA =
     process.platform === 'darwin' &&
     (!preferredOSXBrowser ||
       supportedChromiumBrowsers.includes(preferredOSXBrowser))
 
-  if (shouldTryOpenChromeWithAppleScript) {
+  if (shouldTryOpenChromeWithJXA) {
     try {
       const ps = await execAsync('ps cax')
       const openedBrowser =
@@ -96,13 +95,10 @@ async function startBrowserProcess(
           ? preferredOSXBrowser
           : supportedChromiumBrowsers.find((b) => ps.includes(b))
       if (openedBrowser) {
-        // Try our best to reuse existing tab with AppleScript
-        await execAsync(
-          `osascript openChrome.applescript "${url}" "${openedBrowser}"`,
-          {
-            cwd: join(VITE_PACKAGE_DIR, 'bin'),
-          },
-        )
+        // Try our best to reuse existing tab with JXA
+        await execAsync(`osascript openChrome.js "${url}" "${openedBrowser}"`, {
+          cwd: join(VITE_PACKAGE_DIR, 'bin'),
+        })
         return true
       }
     } catch {
@@ -113,7 +109,7 @@ async function startBrowserProcess(
   // Another special case: on OS X, check if BROWSER has been set to "open".
   // In this case, instead of passing the string `open` to `open` function (which won't work),
   // just ignore it (thus ensuring the intended behavior, i.e. opening the system browser):
-  // https://github.com/facebook/create-react-app/pull/1690#issuecomment-283518768
+  // https://github.com/react/create-react-app/pull/1690#issuecomment-283518768
   if (process.platform === 'darwin' && browser === 'open') {
     browser = undefined
   }
@@ -145,6 +141,7 @@ function execAsync(command: string, options?: ExecOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     exec(command, options, (error, stdout) => {
       if (error) {
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- ExecError does not extend Error but quite similar
         reject(error)
       } else {
         resolve(stdout.toString())

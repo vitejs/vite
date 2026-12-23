@@ -1,44 +1,45 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { styleText } from 'node:util'
+import type { RawSourceMap } from '@jridgewell/remapping'
+import { dataToEsm } from '@rollup/pluginutils'
+import { WorkerWithFallback } from 'artichokie'
+import type Less from 'less'
+import type {
+  TransformAttributeResult as LightningCssTransformAttributeResult,
+  TransformResult as LightningCssTransformResult,
+} from 'lightningcss'
+import MagicString from 'magic-string'
+import type * as PostCSS from 'postcss'
 import postcssrc from 'postcss-load-config'
 import type {
   ExistingRawSourceMap,
-  ModuleFormat,
+  InternalModuleFormat,
+  MinimalPluginContext,
   OutputAsset,
   OutputChunk,
   RenderedChunk,
   RenderedModule,
   RollupError,
   SourceMapInput,
-} from 'rollup'
-import { dataToEsm } from '@rollup/pluginutils'
-import MagicString from 'magic-string'
-import type * as PostCSS from 'postcss'
+} from 'rolldown'
 import type Sass from 'sass'
 import type Stylus from 'stylus'
-import type Less from 'less'
-import type { LightningCSSOptions } from 'types/internal/lightningcssOptions'
-import type { TransformOptions } from 'esbuild'
-import { formatMessages, transform } from 'esbuild'
-import type { RawSourceMap } from '@ampproject/remapping'
-import { WorkerWithFallback } from 'artichokie'
 import { globSync } from 'tinyglobby'
 import type {
   LessPreprocessorBaseOptions,
   SassModernPreprocessBaseOptions,
   StylusPreprocessorBaseOptions,
-} from 'types/internal/cssPreprocessorOptions'
-import type {
-  TransformAttributeResult as LightningCssTransformAttributeResult,
-  TransformResult as LightningCssTransformResult,
-} from 'lightningcss'
-import type { CustomPluginOptionsVite } from 'types/metadata'
-import { getCodeWithSourcemap, injectSourcesContent } from '../server/sourcemap'
-import type { EnvironmentModuleNode } from '../server/moduleGraph'
+} from '#types/internal/cssPreprocessorOptions'
+import type { EsbuildTransformOptions } from '#types/internal/esbuildOptions'
+import type { LightningCSSOptions } from '#types/internal/lightningcssOptions'
+import type { CustomPluginOptionsVite } from '#types/metadata'
+import { type DevEnvironment } from '..'
+import { NULL_BYTE_PLACEHOLDER } from '../../shared/constants'
+import { cleanUrl, isWindows, joinUrlSegments, slash } from '../../shared/utils'
+import { PartialEnvironment } from '../baseEnvironment'
 import {
   createToImportMetaURLBasedRelativeRuntime,
   resolveUserExternal,
@@ -46,6 +47,7 @@ import {
   toOutputFilePathInJS,
 } from '../build'
 import type { LibraryOptions } from '../build'
+import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,
   CSS_LANGS_RE,
@@ -53,18 +55,30 @@ import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
   SPECIAL_QUERY_RE,
 } from '../constants'
-import type { ResolvedConfig } from '../config'
+import { createBackCompatIdResolver } from '../idResolver'
+import type { ResolveIdFn } from '../idResolver'
+import type { Logger } from '../logger'
+import { nodeResolveWithVite } from '../nodeResolve'
+import type { PackageCache } from '../packages'
+import { findNearestMainPackageData } from '../packages'
 import type { Plugin } from '../plugin'
 import { checkPublicFile } from '../publicDir'
+import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import type { TransformPluginContext } from '../server/pluginContainer'
+import { searchForWorkspaceRoot } from '../server/searchRoot'
+import { getCodeWithSourcemap, injectSourcesContent } from '../server/sourcemap'
 import {
+  _dirname,
   arraify,
   asyncReplace,
   combineSourcemaps,
   createSerialPromiseQueue,
+  decodeURIIfPossible,
   emptyCssComments,
   encodeURIPath,
   escapeRegex,
   generateCodeFrame,
+  getFileStartIndex,
   getHash,
   getPackageManagerCommand,
   getPkgName,
@@ -73,43 +87,48 @@ import {
   isDataUrl,
   isExternalUrl,
   isObject,
-  joinUrlSegments,
+  lineTerminatorRE,
   mergeWithDefaults,
   normalizePath,
   processSrcSet,
   removeDirectQuery,
   removeUrlQuery,
-  requireResolveFromRootWithFallback,
   stripBomTag,
+  trailingSeparatorRE,
   urlRE,
 } from '../utils'
-import type { Logger } from '../logger'
-import { cleanUrl, isWindows, slash } from '../../shared/utils'
-import { NULL_BYTE_PLACEHOLDER } from '../../shared/constants'
-import { createBackCompatIdResolver } from '../idResolver'
-import type { ResolveIdFn } from '../idResolver'
-import { PartialEnvironment } from '../baseEnvironment'
-import type { TransformPluginContext } from '../server/pluginContainer'
-import { searchForWorkspaceRoot } from '../server/searchRoot'
-import { type DevEnvironment } from '..'
-import type { PackageCache } from '../packages'
-import { findNearestMainPackageData } from '../packages'
-import { addToHTMLProxyTransformResult } from './html'
 import {
   assetUrlRE,
   cssEntriesMap,
-  fileToDevUrl,
   fileToUrl,
+  getAssetUrlPostfix,
   publicAssetUrlCache,
   publicAssetUrlRE,
   publicFileToBuiltUrl,
   renderAssetUrlInJS,
+  toOutputFilePathInJSForBundledDev,
 } from './asset'
 import type { ESBuildOptions } from './esbuild'
+import { addToHTMLProxyTransformResult, getImportMap } from './html'
 import { getChunkOriginalFileName } from './manifest'
+import { IIFE_BEGIN_RE, UMD_BEGIN_RE } from './oxc'
 
 const decoder = new TextDecoder()
 // const debug = createDebugger('vite:css')
+
+/**
+ * The shape of a PostCSS config file (e.g. `postcss.config.js`), re-exported
+ * from the `postcss-load-config` version that Vite uses to load it. Use it to
+ * write a type-safe PostCSS config:
+ *
+ * ```ts
+ * import type { PostcssUserConfig } from 'vite'
+ *
+ * const config: PostcssUserConfig = { plugins: [] }
+ * export default config
+ * ```
+ */
+export type { Config as PostcssUserConfig } from 'postcss-load-config'
 
 export interface CSSOptions {
   /**
@@ -155,6 +174,7 @@ export interface CSSOptions {
    * Enables css sourcemaps during dev
    * @default false
    * @experimental
+   * @deprecated Use `dev.sourcemap.css` instead.
    */
   devSourcemap?: boolean
 
@@ -192,17 +212,19 @@ export interface CSSModulesOptions {
       ) => string)
 }
 
-export const cssConfigDefaults = Object.freeze({
+const _cssConfigDefaults = Object.freeze({
   /** @experimental */
   transformer: 'postcss',
   // modules
   // preprocessorOptions
   preprocessorMaxWorkers: true,
   // postcss
-  /** @experimental */
+  /** @deprecated @experimental */
   devSourcemap: false,
   // lightningcss
 } satisfies CSSOptions)
+export const cssConfigDefaults: Readonly<Partial<CSSOptions>> =
+  _cssConfigDefaults
 
 export type ResolvedCSSOptions = Omit<CSSOptions, 'lightningcss'> &
   Required<Pick<CSSOptions, 'transformer' | 'devSourcemap'>> & {
@@ -212,7 +234,7 @@ export type ResolvedCSSOptions = Omit<CSSOptions, 'lightningcss'> &
 export function resolveCSSOptions(
   options: CSSOptions | undefined,
 ): ResolvedCSSOptions {
-  const resolved = mergeWithDefaults(cssConfigDefaults, options ?? {})
+  const resolved = mergeWithDefaults(_cssConfigDefaults, options ?? {})
   if (resolved.transformer === 'lightningcss') {
     resolved.lightningcss ??= {}
     resolved.lightningcss.targets ??= convertTargets(
@@ -230,8 +252,14 @@ const commonjsProxyRE = /[?&]commonjs-proxy/
 const inlineRE = /[?&]inline\b/
 const inlineCSSRE = /[?&]inline-css\b/
 const styleAttrRE = /[?&]style-attr\b/
+const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
-const transformOnlyRE = /[?&]transform-only\b/
+const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+
+function removeTransformOnlyQuery(url: string): string {
+  return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
 
 const defaultCssBundleName = 'style.css'
@@ -269,13 +297,48 @@ const cssModulesCache = new WeakMap<
   Map<string, Record<string, string>>
 >()
 
-export const removedPureCssFilesCache = new WeakMap<
-  ResolvedConfig,
-  Map<string, RenderedChunk>
+const renderedModulesCache = new WeakMap<
+  Record<string, RenderedChunk>,
+  {
+    modules: Map<string, RenderedModule>
+    chunks: ArrayIterator<string>
+  }
 >()
 
+function getRenderedModule(
+  chunks: Record<string, RenderedChunk>,
+  importerId: string,
+): RenderedModule | undefined {
+  let cache = renderedModulesCache.get(chunks)
+  if (!cache) {
+    cache = {
+      modules: new Map(),
+      chunks: Object.keys(chunks).values(),
+    }
+    renderedModulesCache.set(chunks, cache)
+  }
+
+  const cached = cache.modules.get(importerId)
+  if (cached) return cached
+
+  // Resume indexing at the next chunk, stopping once the importer is found.
+  for (const name of cache.chunks) {
+    const modules = chunks[name].modules
+    for (const id in modules) {
+      if (!cache.modules.has(id)) cache.modules.set(id, modules[id])
+    }
+    const importer = cache.modules.get(importerId)
+    if (importer) return importer
+  }
+}
+
+export const removedPureCssFilesCache: WeakMap<
+  ResolvedConfig,
+  Map<string, RenderedChunk>
+> = new WeakMap()
+
 // Used only if the config doesn't code-split CSS (builds a single CSS file)
-export const cssBundleNameCache = new WeakMap<ResolvedConfig, string>()
+export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
 
 const postcssConfigCache = new WeakMap<
   ResolvedConfig,
@@ -287,6 +350,7 @@ function encodePublicUrlsInCSS(config: ResolvedConfig) {
 }
 
 const cssUrlAssetRE = /__VITE_CSS_URL__([\da-f]+)__/g
+const cssLocalFragmentRE = /(['"]?)__VITE_CSS_LOCAL_FRAGMENT__([\da-f]+)__\1/g
 
 /**
  * Plugin applied before user plugins
@@ -329,14 +393,15 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
       )
     },
 
-    buildEnd() {
-      preprocessorWorkerController?.close()
+    async buildEnd() {
+      await preprocessorWorkerController?.close()
     },
 
     load: {
-      async handler(id) {
-        if (!isCSSRequest(id)) return
-
+      filter: {
+        id: CSS_LANGS_RE,
+      },
+      handler(id) {
         if (urlRE.test(id)) {
           if (isModuleCSSRequest(id)) {
             throw new Error(
@@ -347,52 +412,83 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           }
 
           // *.css?url
-          // in dev, it's handled by assets plugin.
-          if (isBuild) {
+          // in unbundled dev, it's handled by the assets plugin.
+          if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
-            return (
-              `import ${JSON.stringify(id)};` +
-              `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                'hex',
-              )}__"`
-            )
+            if (isBuild) {
+              return {
+                code:
+                  `import ${JSON.stringify(id)};` +
+                  `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                    'hex',
+                  )}__"`,
+                map: { mappings: '' },
+              }
+            }
+            return {
+              code: `export { default } from ${JSON.stringify(id)}`,
+              map: { mappings: '' },
+            }
           }
         }
       },
     },
     transform: {
+      filter: {
+        id: {
+          include: CSS_LANGS_RE,
+          exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
+        },
+      },
       async handler(raw, id) {
-        if (
-          !isCSSRequest(id) ||
-          commonjsProxyRE.test(id) ||
-          SPECIAL_QUERY_RE.test(id)
-        ) {
-          return
-        }
-
         const { environment } = this
-        const resolveUrl = (url: string, importer?: string) =>
-          idResolver(environment, url, importer)
 
         const urlResolver: CssUrlResolver = async (url, importer) => {
-          const decodedUrl = decodeURI(url)
+          // a `%` that doesn't start an escape sequence (e.g. `url(100%.png)`)
+          // is kept as is, like browsers do
+          const decodedUrl = decodeURIIfPossible(url) ?? url
           if (checkPublicFile(decodedUrl, config)) {
             if (encodePublicUrlsInCSS(config)) {
               return [publicFileToBuiltUrl(decodedUrl, config), undefined]
             } else {
-              return [joinUrlSegments(config.base, decodedUrl), undefined]
+              const base = joinUrlSegments(
+                config.server.origin ?? '',
+                config.base,
+              )
+              return [joinUrlSegments(base, decodedUrl), undefined]
             }
           }
-          const [id, fragment] = decodedUrl.split('#')
-          let resolved = await resolveUrl(id, importer)
+          // Preserve the leading # when resolving package imports.
+          const [id, fragment] =
+            decodedUrl[0] === '#' ? [decodedUrl] : decodedUrl.split('#')
+          let resolved = await resolveCssUrl(
+            idResolver,
+            environment,
+            id,
+            importer,
+          )
           if (resolved) {
+            if (environment.mode === 'dev') {
+              environment.safeModulePaths.addId(resolved)
+            }
             if (fragment) resolved += '#' + fragment
-            return [await fileToUrl(this, resolved), resolved]
+            let url = await fileToUrl(this, resolved, 'string')
+            // Inherit HMR timestamp if this asset was invalidated
+            if (!url.startsWith('data:') && this.environment.mode === 'dev') {
+              const mod = [
+                ...(this.environment.moduleGraph.getModulesByFile(resolved) ??
+                  []),
+              ].find((mod) => mod.type === 'asset')
+              if (mod?.lastHMRTimestamp) {
+                url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
+              }
+            }
+            return [url, cleanUrl(resolved)]
           }
-          if (config.command === 'build') {
-            const isExternal = config.build.rollupOptions.external
+          if (config.command === 'build' && decodedUrl[0] !== '#') {
+            const isExternal = config.build.rolldownOptions.external
               ? resolveUserExternal(
-                  config.build.rollupOptions.external,
+                  config.build.rolldownOptions.external,
                   decodedUrl, // use URL as id since id could not be resolved
                   id,
                   false,
@@ -433,11 +529,16 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
         return {
           code: css,
-          map,
+          map: map ?? null,
         }
       },
     },
   }
+}
+
+interface ChunkStyle {
+  content: string
+  moduleId: string
 }
 
 /**
@@ -450,19 +551,24 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   let codeSplitEmitQueue = createSerialPromiseQueue<string>()
   const urlEmitQueue = createSerialPromiseQueue<unknown>()
   let pureCssChunks: Set<RenderedChunk>
+  let chunkCssReferences: Map<string, string>
 
   // when there are multiple rollup outputs and extracting CSS, only emit once,
   // since output formats have no effect on the generated CSS.
   let hasEmitted = false
-  let chunkCSSMap: Map<string, string>
+  // the CSS of each style module in a chunk, keyed by the chunk's file name
+  let chunkCSSMap: Map<string, ChunkStyle[]>
 
-  const rollupOptionsOutput = config.build.rollupOptions.output
+  const rolldownOptionsOutput = config.build.rolldownOptions.output
   const assetFileNames = (
-    Array.isArray(rollupOptionsOutput)
-      ? rollupOptionsOutput[0]
-      : rollupOptionsOutput
+    Array.isArray(rolldownOptionsOutput)
+      ? rolldownOptionsOutput[0]
+      : rolldownOptionsOutput
   )?.assetFileNames
-  const getCssAssetDirname = (cssAssetName: string) => {
+  const getCssAssetDirname = (
+    cssAssetName: string,
+    originalFileName?: string,
+  ) => {
     const cssAssetNameDir = path.dirname(cssAssetName)
     if (!assetFileNames) {
       return path.join(config.build.assetsDir, cssAssetNameDir)
@@ -474,8 +580,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           type: 'asset',
           name: cssAssetName,
           names: [cssAssetName],
-          originalFileName: null,
-          originalFileNames: [],
+          originalFileName,
+          originalFileNames: originalFileName ? [originalFileName] : [],
           source: '/* vite internal call, ignore */',
         }),
       )
@@ -503,21 +609,20 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
     renderStart() {
       // Ensure new caches for every build (i.e. rebuilding in watch mode)
       pureCssChunks = new Set<RenderedChunk>()
+      chunkCssReferences = new Map<string, string>()
       hasEmitted = false
       chunkCSSMap = new Map()
       codeSplitEmitQueue = createSerialPromiseQueue()
     },
 
     transform: {
+      filter: {
+        id: {
+          include: CSS_LANGS_RE,
+          exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
+        },
+      },
       async handler(css, id) {
-        if (
-          !isCSSRequest(id) ||
-          commonjsProxyRE.test(id) ||
-          SPECIAL_QUERY_RE.test(id)
-        ) {
-          return
-        }
-
         css = stripBomTag(css)
 
         // cache css compile result to map
@@ -528,6 +633,11 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         if (inlineCSS && isHTMLProxy) {
           if (styleAttrRE.test(id)) {
             css = css.replace(/"/g, '&quot;')
+          } else {
+            if (config.command !== 'serve' && config.build.cssMinify) {
+              css = await minifyCSS(css, config, true, id)
+            }
+            css = css.replace(styleTagCloseRE, '<\\/style')
           }
           const index = htmlProxyIndexRE.exec(id)?.[1]
           if (index == null) {
@@ -537,7 +647,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             `${getHash(cleanUrl(id))}_${Number.parseInt(index)}`,
             css,
           )
-          return `export default ''`
+          return {
+            code: `export default ''`,
+            map: { mappings: '' },
+          }
         }
 
         const inlined = inlineRE.test(id)
@@ -552,10 +665,19 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           dataToEsm(modules, { namedExports: true, preferConst: true })
 
         if (config.command === 'serve') {
+          const isBundledCssUrl =
+            this.environment.config.isBundled && transformOnlyRE.test(id)
           const getContentWithSourcemap = async (content: string) => {
-            if (config.css.devSourcemap) {
+            if (this.environment.config.dev.sourcemap.css) {
               const sourcemap = this.getCombinedSourcemap()
               if (sourcemap.mappings) {
+                if (isBundledCssUrl) {
+                  sourcemap.sources = sourcemap.sources.map((source) =>
+                    source != null && transformOnlyRE.test(source)
+                      ? removeTransformOnlyQuery(source)
+                      : source,
+                  )
+                }
                 await injectSourcesContent(
                   sourcemap,
                   cleanUrl(id),
@@ -565,6 +687,26 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               return getCodeWithSourcemap('css', content, sourcemap)
             }
             return content
+          }
+
+          if (isBundledCssUrl) {
+            const filename = cleanUrl(id)
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: path.basename(filename, path.extname(filename)) + '.css',
+              originalFileName: filename,
+              source: await getContentWithSourcemap(css),
+            })
+            const outputUrl = toOutputFilePathInJSForBundledDev(
+              this.environment,
+              this.getFileName(referenceId),
+            )
+            return {
+              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+              map: { mappings: '' },
+              moduleSideEffects: false,
+              moduleType: 'js',
+            }
           }
 
           if (isDirectCSSRequest(id)) {
@@ -589,7 +731,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             `${modulesCode || 'import.meta.hot.accept()'}`,
             `import.meta.hot.prune(() => __vite__removeStyle(__vite__id))`,
           ].join('\n')
-          return { code, map: { mappings: '' } }
+          return { code, map: { mappings: '' }, moduleType: 'js' }
         }
 
         // build CSS handling ----------------------------------------------------
@@ -605,7 +747,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         } else if (inlined) {
           let content = css
           if (config.build.cssMinify) {
-            content = await minifyCSS(content, config, true)
+            content = await minifyCSS(content, config, true, id)
           }
           code = `export default ${JSON.stringify(content)}`
         } else {
@@ -613,343 +755,387 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           code = ''
         }
 
+        const { cssCodeSplit } = this.environment.config.build
         return {
           code,
           map: { mappings: '' },
           // avoid the css module from being tree-shaken so that we can retrieve
           // it in renderChunk()
           moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
+          moduleType: 'js',
+          ...(cssCodeSplit &&
+            !inlined &&
+            !transformOnlyRE.test(id) && {
+              declaredModuleSize:
+                Buffer.byteLength(code) + Buffer.byteLength(css),
+            }),
         }
       },
     },
 
-    async renderChunk(code, chunk, opts, meta) {
-      let chunkCSS = ''
-      const renderedModules = new Proxy(
-        {} as Record<string, RenderedModule | undefined>,
-        {
-          get(_target, p) {
-            for (const name in meta.chunks) {
-              const modules = meta.chunks[name].modules
-              const module = modules[p as string]
-              if (module) {
-                return module
+    ...(config.command === 'build'
+      ? {
+          async renderChunk(code, chunk, opts, meta) {
+            const chunkStyles: ChunkStyle[] = []
+            // the chunk is empty if it's a dynamic entry chunk that only contains a CSS import
+            const isJsChunkEmpty = code === '' && !chunk.isEntry
+            let isPureCssChunk = chunk.exports.length === 0
+            const ids = Object.keys(chunk.modules)
+            for (const id of ids) {
+              const content = styles.get(id)
+              if (content !== undefined) {
+                // ?transform-only is used for ?url and shouldn't be included in normal CSS chunks
+                if (transformOnlyRE.test(id)) {
+                  continue
+                }
+
+                // If this CSS is scoped to its importers exports, check if those importers exports
+                // are rendered in the chunks. If they are not, we can skip bundling this CSS.
+                const cssScopeTo =
+                  this.getModuleInfo(id)?.meta?.vite?.cssScopeTo
+                if (
+                  cssScopeTo &&
+                  !isCssScopeToRendered(cssScopeTo, meta.chunks)
+                ) {
+                  continue
+                }
+
+                // a css module contains JS, so it makes this not a pure css chunk
+                if (cssModuleRE.test(id)) {
+                  isPureCssChunk = false
+                }
+
+                chunkStyles.push({ content, moduleId: id })
+              } else if (!isJsChunkEmpty) {
+                // if the module does not have a style, then it's not a pure css chunk.
+                // this is true because in the `transform` hook above, only modules
+                // that are css gets added to the `styles` map.
+                isPureCssChunk = false
               }
             }
-          },
-        },
-      )
-      // the chunk is empty if it's a dynamic entry chunk that only contains a CSS import
-      const isJsChunkEmpty = code === '' && !chunk.isEntry
-      let isPureCssChunk = chunk.exports.length === 0
-      const ids = Object.keys(chunk.modules)
-      for (const id of ids) {
-        if (styles.has(id)) {
-          // ?transform-only is used for ?url and shouldn't be included in normal CSS chunks
-          if (transformOnlyRE.test(id)) {
-            continue
-          }
 
-          // If this CSS is scoped to its importers exports, check if those importers exports
-          // are rendered in the chunks. If they are not, we can skip bundling this CSS.
-          const cssScopeTo = this.getModuleInfo(id)?.meta?.vite?.cssScopeTo
-          if (
-            cssScopeTo &&
-            !isCssScopeToRendered(cssScopeTo, renderedModules)
-          ) {
-            continue
-          }
+            const publicAssetUrlMap = publicAssetUrlCache.get(config)!
 
-          // a css module contains JS, so it makes this not a pure css chunk
-          if (cssModuleRE.test(id)) {
-            isPureCssChunk = false
-          }
+            // resolve asset URL placeholders to their built file URLs
+            const resolveAssetUrlsInCss = (
+              chunkCSS: string,
+              cssAssetName: string,
+              assetDirname: string,
+            ) => {
+              const cssAssetDirname = slash(assetDirname)
 
-          chunkCSS += styles.get(id)
-        } else if (!isJsChunkEmpty) {
-          // if the module does not have a style, then it's not a pure css chunk.
-          // this is true because in the `transform` hook above, only modules
-          // that are css gets added to the `styles` map.
-          isPureCssChunk = false
-        }
-      }
+              const toRelative = (filename: string) => {
+                // relative base + extracted CSS
+                const relativePath = normalizePath(
+                  path.relative(cssAssetDirname, filename),
+                )
+                return relativePath[0] === '.'
+                  ? relativePath
+                  : './' + relativePath
+              }
 
-      const publicAssetUrlMap = publicAssetUrlCache.get(config)!
+              // replace asset url references with resolved url.
+              chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
+                const filename =
+                  this.getFileName(fileHash) +
+                  getAssetUrlPostfix(this.environment, urlId)
+                chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
+                return encodeURIPath(
+                  toOutputFilePathInCss(
+                    filename,
+                    'asset',
+                    cssAssetName,
+                    'css',
+                    config,
+                    toRelative,
+                  ),
+                )
+              })
+              // resolve public URL from CSS paths
+              const relativePathToPublicFromCSS = normalizePath(
+                path.relative(cssAssetDirname, ''),
+              )
+              chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
+                const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
+                return encodeURIPath(
+                  toOutputFilePathInCss(
+                    publicUrl,
+                    'public',
+                    cssAssetName,
+                    'css',
+                    config,
+                    () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+                  ),
+                )
+              })
+              return chunkCSS
+            }
 
-      // resolve asset URL placeholders to their built file URLs
-      const resolveAssetUrlsInCss = (
-        chunkCSS: string,
-        cssAssetName: string,
-      ) => {
-        const encodedPublicUrls = encodePublicUrlsInCSS(config)
+            function ensureFileExt(name: string, ext: string) {
+              return normalizePath(
+                path.format({ ...path.parse(name), base: undefined, ext }),
+              )
+            }
 
-        const relative = config.base === './' || config.base === ''
-        const cssAssetDirname =
-          encodedPublicUrls || relative
-            ? slash(getCssAssetDirname(cssAssetName))
-            : undefined
+            let s: MagicString | undefined
+            const urlEmitTasks: Array<{
+              cssAssetName: string
+              originalFileName: string
+              content: string
+              start: number
+              end: number
+            }> = []
 
-        const toRelative = (filename: string) => {
-          // relative base + extracted CSS
-          const relativePath = normalizePath(
-            path.relative(cssAssetDirname!, filename),
-          )
-          return relativePath[0] === '.' ? relativePath : './' + relativePath
-        }
+            if (code.includes('__VITE_CSS_URL__')) {
+              let match: RegExpExecArray | null
+              cssUrlAssetRE.lastIndex = 0
+              while ((match = cssUrlAssetRE.exec(code))) {
+                const [full, idHex] = match
+                const id = Buffer.from(idHex, 'hex').toString()
+                const originalFileName = cleanUrl(id)
+                const cssAssetName = ensureFileExt(
+                  path.basename(originalFileName),
+                  '.css',
+                )
+                let cssContent = styles.get(id)
+                if (cssContent === undefined) {
+                  throw new Error(
+                    `css content for ${JSON.stringify(id)} was not found`,
+                  )
+                }
 
-        // replace asset url references with resolved url.
-        chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, postfix = '') => {
-          const filename = this.getFileName(fileHash) + postfix
-          chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-          return encodeURIPath(
-            toOutputFilePathInCss(
-              filename,
-              'asset',
-              cssAssetName,
-              'css',
-              config,
-              toRelative,
-            ),
-          )
-        })
-        // resolve public URL from CSS paths
-        if (encodedPublicUrls) {
-          const relativePathToPublicFromCSS = normalizePath(
-            path.relative(cssAssetDirname!, ''),
-          )
-          chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
-            const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-            return encodeURIPath(
-              toOutputFilePathInCss(
-                publicUrl,
-                'public',
-                cssAssetName,
-                'css',
-                config,
-                () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+                cssContent = resolveAssetUrlsInCss(
+                  cssContent,
+                  cssAssetName,
+                  getCssAssetDirname(cssAssetName, originalFileName),
+                )
+
+                urlEmitTasks.push({
+                  cssAssetName,
+                  originalFileName,
+                  content: cssContent,
+                  start: match.index,
+                  end: match.index + full.length,
+                })
+              }
+            }
+
+            // should await even if this chunk does not include __VITE_CSS_URL__
+            // so that code after this line runs in the same order
+            await urlEmitQueue.run(async () =>
+              Promise.all(
+                urlEmitTasks.map(async (info) => {
+                  info.content = await finalizeCss(info.content, config)
+                }),
               ),
             )
-          })
-        }
-        return chunkCSS
-      }
+            if (urlEmitTasks.length > 0) {
+              const toRelativeRuntime =
+                createToImportMetaURLBasedRelativeRuntime(
+                  opts.format,
+                  config.isWorker,
+                )
+              s ||= new MagicString(code)
 
-      function ensureFileExt(name: string, ext: string) {
-        return normalizePath(
-          path.format({ ...path.parse(name), base: undefined, ext }),
-        )
-      }
+              for (const {
+                cssAssetName,
+                originalFileName,
+                content,
+                start,
+                end,
+              } of urlEmitTasks) {
+                const referenceId = this.emitFile({
+                  type: 'asset',
+                  name: cssAssetName,
+                  originalFileName,
+                  source: content,
+                })
 
-      let s: MagicString | undefined
-      const urlEmitTasks: Array<{
-        cssAssetName: string
-        originalFileName: string
-        content: string
-        start: number
-        end: number
-      }> = []
-
-      if (code.includes('__VITE_CSS_URL__')) {
-        let match: RegExpExecArray | null
-        cssUrlAssetRE.lastIndex = 0
-        while ((match = cssUrlAssetRE.exec(code))) {
-          const [full, idHex] = match
-          const id = Buffer.from(idHex, 'hex').toString()
-          const originalFileName = cleanUrl(id)
-          const cssAssetName = ensureFileExt(
-            path.basename(originalFileName),
-            '.css',
-          )
-          if (!styles.has(id)) {
-            throw new Error(
-              `css content for ${JSON.stringify(id)} was not found`,
-            )
-          }
-
-          let cssContent = styles.get(id)!
-
-          cssContent = resolveAssetUrlsInCss(cssContent, cssAssetName)
-
-          urlEmitTasks.push({
-            cssAssetName,
-            originalFileName,
-            content: cssContent,
-            start: match.index,
-            end: match.index + full.length,
-          })
-        }
-      }
-
-      // should await even if this chunk does not include __VITE_CSS_URL__
-      // so that code after this line runs in the same order
-      await urlEmitQueue.run(async () =>
-        Promise.all(
-          urlEmitTasks.map(async (info) => {
-            info.content = await finalizeCss(info.content, true, config)
-          }),
-        ),
-      )
-      if (urlEmitTasks.length > 0) {
-        const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-          opts.format,
-          config.isWorker,
-        )
-        s ||= new MagicString(code)
-
-        for (const {
-          cssAssetName,
-          originalFileName,
-          content,
-          start,
-          end,
-        } of urlEmitTasks) {
-          const referenceId = this.emitFile({
-            type: 'asset',
-            name: cssAssetName,
-            originalFileName,
-            source: content,
-          })
-
-          const filename = this.getFileName(referenceId)
-          chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-          const replacement = toOutputFilePathInJS(
-            this.environment,
-            filename,
-            'asset',
-            chunk.fileName,
-            'js',
-            toRelativeRuntime,
-          )
-          const replacementString =
-            typeof replacement === 'string'
-              ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
-              : `"+${replacement.runtime}+"`
-          s.update(start, end, replacementString)
-        }
-      }
-
-      if (chunkCSS) {
-        if (isPureCssChunk && (opts.format === 'es' || opts.format === 'cjs')) {
-          // this is a shared CSS-only chunk that is empty.
-          pureCssChunks.add(chunk)
-        }
-
-        if (this.environment.config.build.cssCodeSplit) {
-          if (opts.format === 'es' || opts.format === 'cjs') {
-            const isEntry = chunk.isEntry && isPureCssChunk
-            const cssFullAssetName = ensureFileExt(chunk.name, '.css')
-            // if facadeModuleId doesn't exist or doesn't have a CSS extension,
-            // that means a JS entry file imports a CSS file.
-            // in this case, only use the filename for the CSS chunk name like JS chunks.
-            const cssAssetName =
-              chunk.isEntry &&
-              (!chunk.facadeModuleId || !isCSSRequest(chunk.facadeModuleId))
-                ? path.basename(cssFullAssetName)
-                : cssFullAssetName
-            const originalFileName = getChunkOriginalFileName(
-              chunk,
-              config.root,
-              opts.format,
-            )
-
-            chunkCSS = resolveAssetUrlsInCss(chunkCSS, cssAssetName)
-
-            // wait for previous tasks as well
-            chunkCSS = await codeSplitEmitQueue.run(async () => {
-              return finalizeCss(chunkCSS, true, config)
-            })
-
-            // emit corresponding css file
-            const referenceId = this.emitFile({
-              type: 'asset',
-              name: cssAssetName,
-              originalFileName,
-              source: chunkCSS,
-            })
-            if (isEntry) {
-              cssEntriesMap.get(this.environment)!.add(referenceId)
+                const filename = this.getFileName(referenceId)
+                chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
+                const replacement = toOutputFilePathInJS(
+                  this.environment,
+                  filename,
+                  'asset',
+                  chunk.fileName,
+                  'js',
+                  toRelativeRuntime,
+                )
+                const replacementString =
+                  typeof replacement === 'string'
+                    ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+                    : `"+${replacement.runtime}+"`
+                s.update(start, end, replacementString)
+              }
             }
-            chunk.viteMetadata!.importedCss.add(this.getFileName(referenceId))
-          } else if (this.environment.config.consumer === 'client') {
-            // legacy build and inline css
 
-            // Entry chunk CSS will be collected into `chunk.viteMetadata.importedCss`
-            // and injected later by the `'vite:build-html'` plugin into the `index.html`
-            // so it will be duplicated. (https://github.com/vitejs/vite/issues/2062#issuecomment-782388010)
-            // But because entry chunk can be imported by dynamic import,
-            // we shouldn't remove the inlined CSS. (#10285)
+            if (chunkStyles.length > 0) {
+              if (
+                isPureCssChunk &&
+                (opts.format === 'es' || opts.format === 'cjs')
+              ) {
+                if (
+                  chunk.isEntry &&
+                  !this.environment.config.build.cssCodeSplit
+                ) {
+                  this.error(
+                    `When "build.cssCodeSplit: false" is set, CSS files cannot be used as entry points (found "${chunk.facadeModuleId ?? chunk.name}").`,
+                  )
+                }
+                // this is a shared CSS-only chunk that is empty.
+                pureCssChunks.add(chunk)
+              }
 
-            chunkCSS = await finalizeCss(chunkCSS, true, config)
-            let cssString = JSON.stringify(chunkCSS)
-            cssString =
-              renderAssetUrlInJS(this, chunk, opts, cssString)?.toString() ||
-              cssString
-            const style = `__vite_style__`
-            const injectCode =
-              `var ${style} = document.createElement('style');` +
-              `${style}.textContent = ${cssString};` +
-              `document.head.appendChild(${style});`
-            let injectionPoint
-            const wrapIdx = code.indexOf('System.register')
-            const singleQuoteUseStrict = `'use strict';`
-            const doubleQuoteUseStrict = `"use strict";`
-            if (wrapIdx >= 0) {
-              const executeFnStart = code.indexOf('execute:', wrapIdx)
-              injectionPoint = code.indexOf('{', executeFnStart) + 1
-            } else if (code.includes(singleQuoteUseStrict)) {
-              injectionPoint =
-                code.indexOf(singleQuoteUseStrict) + singleQuoteUseStrict.length
-            } else if (code.includes(doubleQuoteUseStrict)) {
-              injectionPoint =
-                code.indexOf(doubleQuoteUseStrict) + doubleQuoteUseStrict.length
-            } else {
-              throw new Error('Injection point for inlined CSS not found')
+              if (this.environment.config.build.cssCodeSplit) {
+                let chunkCSS = chunkStyles
+                  .map(({ content }) => content)
+                  .join('')
+                if (
+                  (opts.format === 'es' || opts.format === 'cjs') &&
+                  !chunk.fileName.includes('-legacy')
+                ) {
+                  const isEntry = chunk.isEntry && isPureCssChunk
+                  const cssFullAssetName = ensureFileExt(chunk.name, '.css')
+                  // if facadeModuleId doesn't exist or doesn't have a CSS extension,
+                  // that means a JS entry file imports a CSS file.
+                  // in this case, only use the filename for the CSS chunk name like JS chunks.
+                  const cssAssetName =
+                    chunk.isEntry &&
+                    (!chunk.facadeModuleId ||
+                      !isCSSRequest(chunk.facadeModuleId))
+                      ? path.basename(cssFullAssetName)
+                      : cssFullAssetName
+                  const originalFileName = getChunkOriginalFileName(
+                    chunk,
+                    config.root,
+                    this.environment.config.isOutputOptionsForLegacyChunks?.(
+                      opts,
+                    ) ?? false,
+                  )
+
+                  chunkCSS = resolveAssetUrlsInCss(
+                    chunkCSS,
+                    cssAssetName,
+                    getCssAssetDirname(cssAssetName, originalFileName),
+                  )
+
+                  // wait for previous tasks as well
+                  chunkCSS = await codeSplitEmitQueue.run(async () => {
+                    return finalizeCss(chunkCSS, config)
+                  })
+
+                  if (chunkCSS || isEntry) {
+                    // emit corresponding css file
+                    const referenceId = this.emitFile({
+                      type: 'asset',
+                      name: cssAssetName,
+                      originalFileName,
+                      source: chunkCSS,
+                    })
+                    chunkCssReferences.set(chunk.fileName, referenceId)
+                    if (isEntry) {
+                      cssEntriesMap
+                        .get(this.environment)!
+                        .set(chunk.fileName, { referenceId, name: chunk.name })
+                    }
+                    chunk.viteMetadata!.importedCss.add(
+                      this.getFileName(referenceId),
+                    )
+                  }
+                } else if (this.environment.config.consumer === 'client') {
+                  // legacy build and inline css
+
+                  // Entry chunk CSS will be collected into `chunk.viteMetadata.importedCss`
+                  // and injected later by the `'vite:build-html'` plugin into the `index.html`
+                  // so it will be duplicated. (https://github.com/vitejs/vite/issues/2062#issuecomment-782388010)
+                  // But because entry chunk can be imported by dynamic import,
+                  // we shouldn't remove the inlined CSS. (#10285)
+
+                  chunkCSS = await finalizeCss(chunkCSS, config)
+                  let cssString = JSON.stringify(chunkCSS)
+                  cssString =
+                    renderAssetUrlInJS(
+                      this,
+                      chunk,
+                      opts,
+                      cssString,
+                    )?.toString() || cssString
+                  const style = `__vite_style__`
+                  const injectCode =
+                    `var ${style} = document.createElement('style');` +
+                    `${style}.textContent = ${cssString};` +
+                    `document.head.appendChild(${style});`
+
+                  s ||= new MagicString(code)
+                  injectInlinedCSS(s, this, code, opts.format, injectCode)
+                }
+              } else {
+                // resolve public URL from CSS paths, we need to use absolute paths
+                const cssAssetName = getCssBundleName()
+                const cssAssetDirname = getCssAssetDirname(
+                  cssAssetName,
+                  defaultCssBundleName,
+                )
+                for (const style of chunkStyles) {
+                  style.content = resolveAssetUrlsInCss(
+                    style.content,
+                    cssAssetName,
+                    cssAssetDirname,
+                  )
+                }
+                // finalizeCss is called for the aggregated chunk in generateBundle
+
+                chunkCSSMap.set(chunk.fileName, chunkStyles)
+              }
             }
-            s ||= new MagicString(code)
-            s.appendRight(injectionPoint, injectCode)
-          }
-        } else {
-          // resolve public URL from CSS paths, we need to use absolute paths
-          chunkCSS = resolveAssetUrlsInCss(chunkCSS, getCssBundleName())
-          // finalizeCss is called for the aggregated chunk in generateBundle
 
-          chunkCSSMap.set(chunk.fileName, chunkCSS)
-        }
-      }
+            if (s) {
+              if (this.environment.config.build.sourcemap) {
+                return {
+                  code: s.toString(),
+                  map: s.generateMap({ hires: 'boundary' }),
+                }
+              } else {
+                return { code: s.toString() }
+              }
+            }
+            return null
+          },
 
-      if (s) {
-        if (config.build.sourcemap) {
-          return {
-            code: s.toString(),
-            map: s.generateMap({ hires: 'boundary' }),
-          }
-        } else {
-          return { code: s.toString() }
+          augmentChunkHash(chunk) {
+            if (chunk.viteMetadata?.importedCss.size) {
+              let hash = ''
+              for (const id of chunk.viteMetadata.importedCss) {
+                hash += id
+              }
+              return hash
+            }
+          },
         }
-      }
-      return null
-    },
-
-    augmentChunkHash(chunk) {
-      if (chunk.viteMetadata?.importedCss.size) {
-        let hash = ''
-        for (const id of chunk.viteMetadata.importedCss) {
-          hash += id
-        }
-        return hash
-      }
-    },
+      : {}),
 
     async generateBundle(opts, bundle) {
-      // @ts-expect-error asset emits are skipped in legacy bundle
-      if (opts.__vite_skip_asset_emit__) {
+      // to avoid emitting duplicate assets for modern build and legacy build
+      if (this.environment.config.isOutputOptionsForLegacyChunks?.(opts)) {
         return
       }
 
+      // vite:asset cleans up earlier assets of 'renderChunk',
+      // but with cssCodeSplit=false we may still emit CSS here.
+      // So is our responsibility to respect emitAssets
+      const canEmitAssets =
+        config.command !== 'build' || this.environment.config.build.emitAssets
+
       // extract as single css bundle if no codesplit
-      if (!this.environment.config.build.cssCodeSplit && !hasEmitted) {
+      if (
+        canEmitAssets &&
+        !this.environment.config.build.cssCodeSplit &&
+        !hasEmitted
+      ) {
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
+        // with `inlineChunks`, a module can be in more than one chunk
+        const collectedStyleIds = new Set<string>()
         // will be populated in order they are used by entry points
         const dynamicImports = new Set<string>()
 
@@ -964,7 +1150,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             dynamicImports.add(importName),
           )
           // Then collect the styles of the current chunk (might overwrite some styles from previous imports)
-          extractedCss += chunkCSSMap.get(chunk.preliminaryFileName) ?? ''
+          const chunkStyles = chunkCSSMap.get(chunk.preliminaryFileName) ?? []
+          for (const { content, moduleId } of chunkStyles) {
+            if (collectedStyleIds.has(moduleId)) continue
+            collectedStyleIds.add(moduleId)
+            extractedCss += content
+          }
         }
 
         // The bundle is guaranteed to be deterministic, if not then we have a bug in rollup.
@@ -979,19 +1170,64 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           collect(bundle[chunkName])
         }
 
-        // Finally, if there's any extracted CSS, we emit the asset
+        if (extractedCss) {
+          extractedCss = await finalizeCss(extractedCss, config)
+        }
+
+        // Emit the asset if CSS remains after finalization.
         if (extractedCss) {
           hasEmitted = true
-          extractedCss = await finalizeCss(extractedCss, true, config)
           this.emitFile({
             name: getCssBundleName(),
             type: 'asset',
             source: extractedCss,
-            // this file is an implicit entry point, use `style.css` as the original file name
+            // this file is an implicit entry point, use defaultCssBundleName as the original file name
             // this name is also used as a key in the manifest
-            originalFileName: 'style.css',
+            originalFileName: defaultCssBundleName,
           })
         }
+      }
+
+      // With `cssCodeSplit: false`, CSS is emitted as a single stylesheet in the HTML,
+      // so this per-chunk import map handling is irrelevant.
+      const importMap = getImportMap(bundle, this.environment.config)
+      if (importMap && chunkCssReferences.size) {
+        // The import map hash identifies the JS chunk independently of its content.
+        // Since each chunk has at most one extracted CSS sidecar, we can reuse that
+        // stable identity with a `.css` extension while mapping it to the CSS content hash.
+        const importMapReverseMapping = Object.fromEntries(
+          Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
+        )
+        const chunksByPreliminaryFileName = new Map(
+          Object.values(bundle)
+            .filter((output): output is OutputChunk => output.type === 'chunk')
+            .map((chunk) => [chunk.preliminaryFileName, chunk]),
+        )
+
+        for (const [chunkFileName, referenceId] of chunkCssReferences) {
+          const chunk = chunksByPreliminaryFileName.get(chunkFileName)
+          if (!chunk) continue
+
+          // A hashed chunk that `chunkImportMap.include` leaves out of the import map
+          // has no stable name, so its CSS file is not added to the import map.
+          if (
+            !importMapReverseMapping[chunk.fileName] &&
+            chunk.fileName !== chunk.preliminaryFileName
+          ) {
+            continue
+          }
+
+          const stableChunkFileName =
+            importMapReverseMapping[chunk.fileName] ?? chunk.fileName
+          const extension = path.posix.extname(stableChunkFileName)
+          const stableCssFileName = `${stableChunkFileName.slice(
+            0,
+            extension ? -extension.length : undefined,
+          )}.css`
+          importMap.content.imports[config.base + stableCssFileName] =
+            config.base + this.getFileName(referenceId)
+        }
+        importMap.asset.source = JSON.stringify(importMap.content)
       }
 
       // remove empty css chunks and their imports
@@ -999,7 +1235,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // map each pure css chunk (rendered chunk) to it's corresponding bundle
         // chunk. we check that by `preliminaryFileName` as they have different
         // `filename`s (rendered chunk has the !~{XXX}~ placeholder)
-        const prelimaryNameToChunkMap = Object.fromEntries(
+        const preliminaryNameToChunkMap = Object.fromEntries(
           Object.values(bundle)
             .filter((chunk): chunk is OutputChunk => chunk.type === 'chunk')
             .map((chunk) => [chunk.preliminaryFileName, chunk.fileName]),
@@ -1010,23 +1246,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // but they are still in `pureCssChunks`.
         // So we need to filter the names and only use those who are defined
         const pureCssChunkNames = [...pureCssChunks]
-          .map((pureCssChunk) => prelimaryNameToChunkMap[pureCssChunk.fileName])
+          .map(
+            (pureCssChunk) => preliminaryNameToChunkMap[pureCssChunk.fileName],
+          )
           .filter(Boolean)
+        const pureCssChunkNameSet = new Set(pureCssChunkNames)
 
-        const replaceEmptyChunk = getEmptyChunkReplacer(
-          pureCssChunkNames,
-          opts.format,
-        )
-
+        let importMapReverseMapping: Record<string, string> | undefined
+        if (importMap) {
+          importMapReverseMapping = Object.fromEntries(
+            Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
+          )
+        }
         for (const file in bundle) {
           const chunk = bundle[file]
           if (chunk.type === 'chunk') {
-            let chunkImportsPureCssChunk = false
+            const importedPureCssChunkNames: string[] = []
             // remove pure css chunk from other chunk's imports,
             // and also register the emitted CSS files under the importer
             // chunks instead.
             chunk.imports = chunk.imports.filter((file) => {
-              if (pureCssChunkNames.includes(file)) {
+              if (pureCssChunkNameSet.has(file)) {
                 const { importedCss, importedAssets } = (
                   bundle[file] as OutputChunk
                 ).viteMetadata!
@@ -1036,20 +1276,43 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 importedAssets.forEach((file) =>
                   chunk.viteMetadata!.importedAssets.add(file),
                 )
-                chunkImportsPureCssChunk = true
+                importedPureCssChunkNames.push(
+                  importMapReverseMapping?.[file] ?? file,
+                )
                 return false
               }
               return true
             })
-            if (chunkImportsPureCssChunk) {
-              chunk.code = replaceEmptyChunk(chunk.code)
+            if (importedPureCssChunkNames.length) {
+              chunk.code = getEmptyChunkReplacer(
+                importedPureCssChunkNames,
+                opts.format,
+              )(chunk.code, chunk.fileName)
             }
           }
         }
 
         const removedPureCssFiles = removedPureCssFilesCache.get(config)!
         pureCssChunkNames.forEach((fileName) => {
-          removedPureCssFiles.set(fileName, bundle[fileName] as RenderedChunk)
+          const emptyJsPlaceholder = bundle[fileName] as OutputChunk
+          if (emptyJsPlaceholder.isEntry) {
+            const { importedAssets, importedCss } =
+              emptyJsPlaceholder.viteMetadata!
+            const cssReferenceId = cssEntriesMap
+              .get(this.environment)!
+              .get(emptyJsPlaceholder.preliminaryFileName)!.referenceId
+            const realCssEntryName = this.getFileName(cssReferenceId)
+            const realCssEntry = bundle[realCssEntryName]!
+            importedCss.delete(realCssEntryName)
+            if (importedAssets.size) {
+              realCssEntry.viteMetadata!.importedAssets = importedAssets
+            }
+            if (importedCss.size) {
+              realCssEntry.viteMetadata!.importedCss = importedCss
+            }
+          }
+
+          removedPureCssFiles.set(fileName, emptyJsPlaceholder)
           delete bundle[fileName]
           delete bundle[`${fileName}.map`]
         })
@@ -1068,20 +1331,56 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   }
 }
 
+export function injectInlinedCSS(
+  s: MagicString,
+  ctx: Pick<MinimalPluginContext, 'error'>,
+  code: string,
+  format: InternalModuleFormat,
+  injectCode: string,
+): void {
+  let injectionPoint: number
+  if (format === 'iife' || format === 'umd') {
+    const m = (format === 'iife' ? IIFE_BEGIN_RE : UMD_BEGIN_RE).exec(code)
+    if (!m) {
+      ctx.error('Injection point for inlined CSS not found')
+    }
+    injectionPoint = m.index + m[0].length
+  } else if (format === 'es') {
+    // legacy build
+    if (code.startsWith('#!')) {
+      const fileStartIndex = getFileStartIndex(code)
+      const hashbang = code.slice(0, fileStartIndex)
+      if (!lineTerminatorRE.test(hashbang)) {
+        // the shebang has no trailing newline, add one so it stays intact
+        s.append(`\n${injectCode}`)
+        return
+      }
+      injectionPoint = fileStartIndex
+    } else {
+      injectionPoint = 0
+    }
+  } else {
+    ctx.error('Non supported format')
+  }
+  s.appendRight(injectionPoint, injectCode)
+}
+
 export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
   return {
     name: 'vite:css-analysis',
 
-    transform: {
-      async handler(_, id) {
-        if (
-          !isCSSRequest(id) ||
-          commonjsProxyRE.test(id) ||
-          SPECIAL_QUERY_RE.test(id)
-        ) {
-          return
-        }
+    applyToEnvironment(environment) {
+      return !environment.config.isBundled
+    },
 
+    transform: {
+      filter: {
+        id: {
+          include: CSS_LANGS_RE,
+          exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
+        },
+      },
+      handler(_, id) {
         const { moduleGraph } = this.environment as DevEnvironment
         const thisModule = moduleGraph.getModuleById(id)
 
@@ -1101,20 +1400,7 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
             // main import to hot update
             const depModules = new Set<string | EnvironmentModuleNode>()
             for (const file of pluginImports) {
-              if (isCSSRequest(file)) {
-                depModules.add(moduleGraph.createFileOnlyEntry(file))
-              } else {
-                const url = await fileToDevUrl(
-                  this.environment,
-                  file,
-                  /* skipBase */ true,
-                )
-                if (url.startsWith('data:')) {
-                  depModules.add(moduleGraph.createFileOnlyEntry(file))
-                } else {
-                  depModules.add(await moduleGraph.ensureEntryFromUrl(url))
-                }
-              }
+              depModules.add(moduleGraph.createFileOnlyEntry(file))
             }
             moduleGraph.updateModuleInfo(
               thisModule,
@@ -1137,10 +1423,10 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
 
 function isCssScopeToRendered(
   cssScopeTo: Exclude<CustomPluginOptionsVite['cssScopeTo'], undefined>,
-  renderedModules: Record<string, RenderedModule | undefined>,
+  chunks: Record<string, RenderedChunk>,
 ) {
   const [importerId, exp] = cssScopeTo
-  const importer = renderedModules[importerId]
+  const importer = getRenderedModule(chunks, importerId)
   return (
     importer && (exp === undefined || importer.renderedExports.includes(exp))
   )
@@ -1148,29 +1434,38 @@ function isCssScopeToRendered(
 
 /**
  * Create a replacer function that takes code and replaces given pure CSS chunk imports
- * @param pureCssChunkNames The chunks that only contain pure CSS and should be replaced
+ * @param pureCssChunkNames The names of the chunks that only contain pure CSS and should be replaced. These are import map keys when chunk import maps are used
  * @param outputFormat The module output format to decide whether to replace `import` or `require`
+ * @returns A function that takes the code and the file name of the importing chunk
  */
 export function getEmptyChunkReplacer(
   pureCssChunkNames: string[],
-  outputFormat: ModuleFormat,
-): (code: string) => string {
-  const emptyChunkFiles = pureCssChunkNames
-    .map((file) => escapeRegex(path.basename(file)))
-    .join('|')
+  outputFormat: InternalModuleFormat,
+): (code: string, chunkFileName: string) => string {
+  return (code, chunkFileName) => {
+    // match the path of each pure css chunk relative to this chunk, so that
+    // another chunk whose path ends with the same file name is not matched
+    const chunkDir = path.posix.dirname(normalizePath(chunkFileName))
+    const emptyChunkFiles = pureCssChunkNames
+      .map((file) => {
+        const importPath = path.posix.relative(chunkDir, normalizePath(file))
+        return importPath.startsWith('../')
+          ? escapeRegex(importPath)
+          : `(?:\\./)?${escapeRegex(importPath)}`
+      })
+      .join('|')
 
-  // for cjs, require calls might be chained by minifier using the comma operator.
-  // in this case we have to keep one comma if a next require is chained
-  // or add a semicolon to terminate the chain.
-  const emptyChunkRE = new RegExp(
-    outputFormat === 'es'
-      ? `\\bimport\\s*["'][^"']*(?:${emptyChunkFiles})["'];`
-      : `(\\b|,\\s*)require\\(\\s*["'][^"']*(?:${emptyChunkFiles})["']\\)(;|,)`,
-    'g',
-  )
+    // for cjs, require calls might be chained by minifier using the comma operator.
+    // in this case we have to keep one comma if a next require is chained
+    // or add a semicolon to terminate the chain.
+    const emptyChunkRE = new RegExp(
+      outputFormat === 'es'
+        ? `\\bimport\\s*["'](?:${emptyChunkFiles})["'];`
+        : `(\\b|,\\s*)require\\(\\s*["'\`](?:${emptyChunkFiles})["'\`]\\)(;|,)`,
+      'g',
+    )
 
-  return (code: string) =>
-    code.replace(
+    return code.replace(
       emptyChunkRE,
       // remove css import while preserving source map location
       (m, p1, p2) => {
@@ -1185,17 +1480,20 @@ export function getEmptyChunkReplacer(
         return `${p1}/* empty css ${''.padEnd(m.length - 15 - p1.length)}*/`
       },
     )
+  }
 }
 
 const fileURLWithWindowsDriveRE = /^file:\/\/\/[a-zA-Z]:\//
 
-interface CSSAtImportResolvers {
+export interface CSSAtImportResolvers {
   css: ResolveIdFn
   sass: ResolveIdFn
   less: ResolveIdFn
 }
 
-function createCSSResolvers(config: ResolvedConfig): CSSAtImportResolvers {
+export function createCSSResolvers(
+  config: ResolvedConfig,
+): CSSAtImportResolvers {
   let cssResolve: ResolveIdFn | undefined
   let sassResolve: ResolveIdFn | undefined
   let lessResolve: ResolveIdFn | undefined
@@ -1207,6 +1505,9 @@ function createCSSResolvers(config: ResolvedConfig): CSSAtImportResolvers {
         conditions: ['style', DEV_PROD_CONDITION],
         tryIndex: false,
         preferRelative: true,
+        // Avoid automatic externalization when resolving CSS imports.
+        // A regexp preserves the default handling of Node.js built-ins.
+        noExternal: [/./],
       }))
     },
 
@@ -1219,6 +1520,8 @@ function createCSSResolvers(config: ResolvedConfig): CSSAtImportResolvers {
           tryIndex: true,
           tryPrefix: '_',
           preferRelative: true,
+          skipMainField: true,
+          noExternal: [/./],
         })
         sassResolve = async (...args) => {
           // the modern API calls `canonicalize` with resolved file URLs
@@ -1245,6 +1548,7 @@ function createCSSResolvers(config: ResolvedConfig): CSSAtImportResolvers {
         conditions: ['less', 'style', DEV_PROD_CONDITION],
         tryIndex: false,
         preferRelative: true,
+        noExternal: [/./],
       }))
     },
   }
@@ -1268,15 +1572,15 @@ async function compileCSSPreprocessors(
   deps?: Set<string>
 }> {
   const { config } = environment
-  const { preprocessorOptions, devSourcemap } = config.css
+  const { preprocessorOptions } = config.css
   const atImportResolvers = getAtImportResolvers(
     environment.getTopLevelConfig(),
   )
   const opts = {
-    ...((preprocessorOptions && preprocessorOptions[lang]) || {}),
+    ...(preprocessorOptions && preprocessorOptions[lang]),
     // important: set this for relative import resolving
     filename: cleanUrl(id),
-    enableSourcemap: devSourcemap ?? false,
+    enableSourcemap: config.dev.sourcemap.css,
   }
 
   const preProcessor = workerController[lang]
@@ -1380,17 +1684,28 @@ async function compileCSS(
         urlResolver,
       ))
 
+  const resolvedCode = (transformResult?.code ?? code).replace(
+    cssLocalFragmentRE,
+    (matched, _quote: string, fragment: string) =>
+      // Preserve generated positions in the existing sourcemap.
+      Buffer.from(fragment, 'hex')
+        .toString('utf-8')
+        .replace(/\\(?:\r\n|[\n\r\f])/g, '')
+        .padEnd(matched.length),
+  )
+
   if (!transformResult) {
     return {
-      code,
-      map: config.css.devSourcemap ? preprocessorMap : { mappings: '' },
+      code: resolvedCode,
+      map: config.dev.sourcemap.css ? preprocessorMap : { mappings: '' },
       deps,
     }
   }
 
   return {
     ...transformResult,
-    map: config.css.devSourcemap
+    code: resolvedCode,
+    map: config.dev.sourcemap.css
       ? combineSourcemapsIfExists(
           cleanUrl(id),
           typeof transformResult.map === 'string'
@@ -1420,7 +1735,7 @@ async function compilePostCSS(
   | undefined
 > {
   const { config } = environment
-  const { modules: modulesOptions, devSourcemap } = config.css
+  const { modules: modulesOptions } = config.css
   const isModule = modulesOptions !== false && cssModuleRE.test(id)
   // although at serve time it can work without processing, we do need to
   // crawl them in order to register watch dependencies.
@@ -1450,7 +1765,7 @@ async function compilePostCSS(
   if (needInlineImport) {
     postcssPlugins.unshift(
       (await importPostcssImport()).default({
-        async resolve(id, basedir) {
+        async resolve(id, basedir, _importOptions, atRule) {
           const publicFile = checkPublicFile(
             id,
             environment.getTopLevelConfig(),
@@ -1462,7 +1777,10 @@ async function compilePostCSS(
           const resolved = await atImportResolvers.css(
             environment,
             id,
-            path.join(basedir, '*'),
+            // The `source` is only absent for an `@import` injected by another plugin
+            // (a node with no source), in which case the resolver falls back to
+            // the project root.
+            atRule.source?.input.file,
           )
 
           if (resolved) {
@@ -1561,7 +1879,7 @@ async function compilePostCSS(
 
   const postcssOptions = postcssConfig?.options ?? {}
   const postcssParser =
-    lang === 'sss' ? loadSss(config.root) : postcssOptions.parser
+    lang === 'sss' ? await loadSss(config.root) : postcssOptions.parser
 
   if (!postcssPlugins.length && !postcssParser) {
     return
@@ -1574,7 +1892,7 @@ async function compilePostCSS(
     { ...postcssOptions, parser: postcssParser },
     deps,
     environment.logger,
-    devSourcemap,
+    config.dev.sourcemap.css,
   )
   return { ...result, modules }
 }
@@ -1585,16 +1903,16 @@ async function transformSugarSS(
   code: string,
 ) {
   const { config } = environment
-  const { devSourcemap } = config.css
 
+  const sssParser = await loadSss(config.root)
   const result = await runPostCSS(
     id,
     code,
     [],
-    { parser: loadSss(config.root) },
+    { parser: sssParser },
     undefined,
     environment.logger,
-    devSourcemap,
+    config.dev.sourcemap.css,
   )
   return result
 }
@@ -1768,8 +2086,9 @@ export async function formatPostcssSourceMap(
 ): Promise<ExistingRawSourceMap> {
   const inputFileDir = path.dirname(file)
 
-  const sources = rawMap.sources.map((source) => {
-    const cleanSource = cleanUrl(decodeURIComponent(source))
+  // Note: the real `Sourcemap#sources` maybe `null`, but rollup typing is not handle it.
+  const sources = rawMap.sources!.map((source) => {
+    const cleanSource = cleanUrl(decodeURIComponent(source!))
 
     // postcss virtual files
     if (cleanSource[0] === '<' && cleanSource.endsWith('>')) {
@@ -1811,18 +2130,15 @@ function combineSourcemapsIfExists(
 const viteHashUpdateMarker = '/*$vite$:1*/'
 const viteHashUpdateMarkerRE = /\/\*\$vite\$:\d+\*\//
 
-async function finalizeCss(
-  css: string,
-  minify: boolean,
-  config: ResolvedConfig,
-) {
+async function finalizeCss(css: string, config: ResolvedConfig) {
   // hoist external @imports and @charset to the top of the CSS chunk per spec (#1845 and #6333)
   if (css.includes('@import') || css.includes('@charset')) {
-    css = await hoistAtRules(css)
+    css = hoistAtRules(css)
   }
-  if (minify && config.build.cssMinify) {
+  if (config.build.cssMinify) {
     css = await minifyCSS(css, config, false)
   }
+  if (!css.trim()) return ''
   // inject an additional string to generate a different hash for https://github.com/vitejs/vite/issues/18038
   //
   // pre-5.4.3, we generated CSS link tags without crossorigin attribute and generated an hash without
@@ -1908,11 +2224,11 @@ type CssUrlReplacer = (
   rawUrl: string,
 ) => string | false | Promise<string | false>
 // https://drafts.csswg.org/css-syntax-3/#identifier-code-point
-export const cssUrlRE =
-  /(?<!@import\s+)(?<=^|[^\w\-\u0080-\uffff])url\((\s*('[^']+'|"[^"]+")\s*|[^'")]+)\)/
-export const cssDataUriRE =
+export const cssUrlRE: RegExp =
+  /(?<!@import\s+)(?<=^|[^\w\-\u0080-\uffff])url\((\s*('[^']+'|"[^"]+")\s*|(?:\\.|[^'")\\])+)\)/
+export const cssDataUriRE: RegExp =
   /(?<=^|[^\w\-\u0080-\uffff])data-uri\((\s*('[^']+'|"[^"]+")\s*|[^'")]+)\)/
-export const importCssRE =
+export const importCssRE: RegExp =
   /@import\s+(?:url\()?('[^']+\.css'|"[^"]+\.css"|[^'"\s)]+\.css)/
 // Assuming a function name won't be longer than 256 chars
 // eslint-disable-next-line regexp/no-unused-capturing-group -- doesn't detect asyncReplace usage
@@ -1929,7 +2245,7 @@ const UrlRewritePostcssPlugin: PostCSS.PluginCreator<{
 
   return {
     postcssPlugin: 'vite-url-rewrite',
-    Once(root) {
+    OnceExit(root) {
       const promises: Promise<void>[] = []
       root.walkDecls((declaration) => {
         const importer = declaration.source?.input.file
@@ -1946,8 +2262,7 @@ const UrlRewritePostcssPlugin: PostCSS.PluginCreator<{
         if (isCssUrl || isCssImageSet) {
           const replacerForDeclaration = async (rawUrl: string) => {
             const [newUrl, resolvedId] = await opts.resolver(rawUrl, importer)
-            // only register inlined assets to avoid frequent full refresh (#18979)
-            if (newUrl.startsWith('data:') && resolvedId) {
+            if (resolvedId) {
               opts.deps.add(resolvedId)
             }
             return newUrl
@@ -2040,10 +2355,35 @@ function skipUrlReplacer(unquotedUrl: string) {
   return (
     isExternalUrl(unquotedUrl) ||
     isDataUrl(unquotedUrl) ||
-    unquotedUrl[0] === '#' ||
-    functionCallRE.test(unquotedUrl)
+    functionCallRE.test(unquotedUrl) ||
+    // skip if it is already a placeholder
+    unquotedUrl.startsWith('__VITE_CSS_LOCAL_FRAGMENT__') ||
+    unquotedUrl.startsWith('__VITE_ASSET__') ||
+    unquotedUrl.startsWith('__VITE_PUBLIC_ASSET__')
   )
 }
+
+async function resolveCssUrl(
+  resolver: ResolveIdFn,
+  environment: PartialEnvironment,
+  url: string,
+  importer?: string,
+): Promise<string | undefined> {
+  try {
+    return await resolver(environment, url, importer)
+  } catch (e) {
+    // resolve.exports has no error code for an unmatched imports specifier.
+    if (
+      url[0] !== '#' ||
+      !(e instanceof Error) ||
+      !e.message.startsWith(`Missing "${url}" specifier in "`) ||
+      !e.message.endsWith('" package')
+    ) {
+      throw e
+    }
+  }
+}
+
 async function doUrlReplace(
   rawUrl: string,
   matched: string,
@@ -2060,14 +2400,17 @@ async function doUrlReplace(
   if (skipUrlReplacer(unquotedUrl)) {
     return matched
   }
+  //  Remove escape sequences to get the actual file name before resolving.
+  unquotedUrl = unquotedUrl.replace(/\\(\W)/g, '$1')
 
   let newUrl = await replacer(unquotedUrl, rawUrl)
   if (newUrl === false) {
     return matched
   }
 
-  // The new url might need wrapping even if the original did not have it, e.g. if a space was added during replacement
-  if (wrap === '' && newUrl !== encodeURI(newUrl)) {
+  // The new url might need wrapping even if the original did not have it, e.g.
+  // if a space was added during replacement or the URL contains ")"
+  if (wrap === '' && (newUrl !== encodeURI(newUrl) || newUrl.includes(')'))) {
     wrap = '"'
   }
   // If wrapping in single quotes and newUrl also contains single quotes, switch to double quotes.
@@ -2111,75 +2454,80 @@ async function minifyCSS(
   css: string,
   config: ResolvedConfig,
   inlined: boolean,
+  filename: string = defaultCssBundleName,
 ) {
   // We want inlined CSS to not end with a linebreak, while ensuring that
   // regular CSS assets do end with a linebreak.
   // See https://github.com/vitejs/vite/pull/13893#issuecomment-1678628198
 
-  if (config.build.cssMinify === 'lightningcss') {
+  if (config.build.cssMinify === 'esbuild') {
+    const { transform, formatMessages } = await importEsbuild()
     try {
-      const { code, warnings } = (await importLightningCSS()).transform({
-        ...config.css.lightningcss,
-        targets: convertTargets(config.build.cssTarget),
-        cssModules: undefined,
-        // TODO: Pass actual filename here, which can also be passed to esbuild's
-        // `sourcefile` option below to improve error messages
-        filename: defaultCssBundleName,
-        code: Buffer.from(css),
-        minify: true,
+      const { code, warnings } = await transform(css, {
+        loader: 'css',
+        target: config.build.cssTarget || undefined,
+        sourcefile: filename,
+        ...resolveMinifyCssEsbuildOptions(config.esbuild || {}),
       })
-
-      for (const warning of warnings) {
-        let msg = `[lightningcss minify] ${warning.message}`
-        msg += `\n${generateCodeFrame(css, {
-          line: warning.loc.line,
-          column: warning.loc.column - 1, // 1-based
-        })}`
-        config.logger.warn(styleText('yellow', msg))
+      if (warnings.length) {
+        const msgs = await formatMessages(warnings, { kind: 'warning' })
+        config.logger.warn(
+          styleText('yellow', `[esbuild css minify]\n${msgs.join('\n')}`),
+        )
       }
-
-      // NodeJS res.code = Buffer
-      // Deno res.code = Uint8Array
-      // For correct decode compiled css need to use TextDecoder
-      // LightningCSS output does not return a linebreak at the end
-      return decoder.decode(code) + (inlined ? '' : '\n')
+      // esbuild output does return a linebreak at the end
+      return inlined ? code.trimEnd() : code
     } catch (e) {
-      e.message = `[lightningcss minify] ${e.message}`
-      const friendlyMessage = getLightningCssErrorMessageForIeSyntaxes(css)
-      if (friendlyMessage) {
-        e.message += friendlyMessage
-      }
-
-      if (e.loc) {
-        e.loc = {
-          line: e.loc.line,
-          column: e.loc.column - 1, // 1-based
-        }
-        e.frame = generateCodeFrame(css, e.loc)
+      if (e.errors) {
+        e.message = '[esbuild css minify] ' + e.message
+        const msgs = await formatMessages(e.errors, { kind: 'error' })
+        e.frame = '\n' + msgs.join('\n')
+        e.loc = e.errors[0].location
       }
       throw e
     }
   }
+
   try {
-    const { code, warnings } = await transform(css, {
-      loader: 'css',
-      target: config.build.cssTarget || undefined,
-      ...resolveMinifyCssEsbuildOptions(config.esbuild || {}),
+    const { code, warnings } = (await importLightningCSS()).transform({
+      ...config.css.lightningcss,
+      targets: convertTargets(config.build.cssTarget),
+      filename,
+      code: Buffer.from(css),
+      minify: true,
+      // the transforms should run in `compileLightningCSS` step
+      cssModules: undefined,
+      visitor: undefined,
+      customAtRules: undefined,
     })
-    if (warnings.length) {
-      const msgs = await formatMessages(warnings, { kind: 'warning' })
-      config.logger.warn(
-        styleText('yellow', `[esbuild css minify]\n${msgs.join('\n')}`),
-      )
+
+    for (const warning of warnings) {
+      let msg = `[lightningcss minify] ${warning.message}`
+      msg += `\n${generateCodeFrame(css, {
+        line: warning.loc.line,
+        column: warning.loc.column - 1, // 1-based
+      })}`
+      config.logger.warn(styleText('yellow', msg))
     }
-    // esbuild output does return a linebreak at the end
-    return inlined ? code.trimEnd() : code
+
+    // NodeJS res.code = Buffer
+    // Deno res.code = Uint8Array
+    // For correct decode compiled css need to use TextDecoder
+    // LightningCSS output does not return a linebreak at the end
+    return decoder.decode(code) + (inlined ? '' : '\n')
   } catch (e) {
-    if (e.errors) {
-      e.message = '[esbuild css minify] ' + e.message
-      const msgs = await formatMessages(e.errors, { kind: 'error' })
-      e.frame = '\n' + msgs.join('\n')
-      e.loc = e.errors[0].location
+    e.message = `[lightningcss minify] ${e.message}`
+    const friendlyMessage = getLightningCssErrorMessageForIeSyntaxes(css)
+    if (friendlyMessage) {
+      e.message += friendlyMessage
+    }
+
+    if (e.loc) {
+      e.loc = {
+        line: e.loc.line,
+        column: e.loc.column - 1, // 1-based
+      }
+      e.frame = generateCodeFrame(css, e.loc)
     }
     throw e
   }
@@ -2187,9 +2535,9 @@ async function minifyCSS(
 
 function resolveMinifyCssEsbuildOptions(
   options: ESBuildOptions,
-): TransformOptions {
-  const base: TransformOptions = {
-    charset: options.charset ?? 'utf8',
+): EsbuildTransformOptions {
+  const base: EsbuildTransformOptions = {
+    charset: options.charset,
     logLevel: options.logLevel,
     logLimit: options.logLimit,
     logOverride: options.logOverride,
@@ -2217,7 +2565,7 @@ const atImportRE =
 const atCharsetRE =
   /@charset(?:\s*(?:"(?:[^"]|(?<=\\)")*"|'(?:[^']|(?<=\\)')*').*?|[^;]*);/g
 
-export async function hoistAtRules(css: string): Promise<string> {
+export function hoistAtRules(css: string): string {
   const s = new MagicString(css)
   const cleanCss = emptyCssComments(css)
   let match: RegExpExecArray | null
@@ -2298,7 +2646,7 @@ type StylePreprocessor<Options extends StylePreprocessorInternalOptions> = {
     options: Options,
     resolvers: CSSAtImportResolvers,
   ) => StylePreprocessorResults | Promise<StylePreprocessorResults>
-  close: () => void
+  close: () => void | Promise<void>
 }
 
 export interface StylePreprocessorResults {
@@ -2321,53 +2669,60 @@ function loadPreprocessorPath(
   if (cached) {
     return cached
   }
-  try {
-    const resolved = requireResolveFromRootWithFallback(root, lang)
-    return (loadedPreprocessorPath[lang] = resolved)
-  } catch (e) {
-    if (e.code === 'MODULE_NOT_FOUND') {
-      const installCommand = getPackageManagerCommand('install')
-      throw new Error(
-        `Preprocessor dependency "${lang}" not found. Did you install it? Try \`${installCommand} -D ${lang}\`.`,
-      )
-    } else {
-      const message = new Error(
-        `Preprocessor dependency "${lang}" failed to load:\n${e.message}`,
-      )
-      message.stack = e.stack + '\n' + message.stack
-      throw message
-    }
-  }
+
+  // Try resolve from project root first, then the current vite installation path
+  const resolved =
+    nodeResolveWithVite(lang, undefined, { root }) ??
+    nodeResolveWithVite(lang, _dirname, { root })
+  if (resolved) return (loadedPreprocessorPath[lang] = resolved)
+
+  // Error if we can't find the preprocessor
+  const installCommand = getPackageManagerCommand('install')
+  throw new Error(
+    `Preprocessor dependency "${lang}" not found. Did you install it? Try \`${installCommand} -D ${lang}\`.`,
+  )
 }
 
-function loadSassPackage(root: string): {
+function loadSassPackage(
+  root: string,
+  skipEmbedded = false,
+): {
   name: 'sass' | 'sass-embedded'
   path: string
 } {
-  // try sass-embedded before sass
-  try {
-    const path = loadPreprocessorPath('sass-embedded', root)
-    return { name: 'sass-embedded', path }
-  } catch (e1) {
+  // try sass-embedded before sass, unless skipEmbedded is true
+  if (!skipEmbedded) {
     try {
-      const path = loadPreprocessorPath(PreprocessLang.sass, root)
-      return { name: 'sass', path }
-    } catch {
-      throw e1
+      const path = loadPreprocessorPath('sass-embedded', root)
+      return { name: 'sass-embedded', path }
+    } catch (e1) {
+      try {
+        const path = loadPreprocessorPath(PreprocessLang.sass, root)
+        return { name: 'sass', path }
+      } catch {
+        throw e1
+      }
     }
   }
+
+  // skip sass-embedded and try sass directly
+  const path = loadPreprocessorPath(PreprocessLang.sass, root)
+  return { name: 'sass', path }
 }
 
-let cachedSss: PostCSS.Syntax
-function loadSss(root: string): PostCSS.Syntax {
-  if (cachedSss) return cachedSss
-
-  const sssPath = loadPreprocessorPath(PostCssDialectLang.sss, root)
-  cachedSss = createRequire(/** #__KEEP__ */ import.meta.url)(sssPath)
+let cachedSss: PostCSS.Syntax | Promise<PostCSS.Syntax>
+async function loadSss(root: string): Promise<PostCSS.Syntax> {
+  if (!cachedSss) {
+    cachedSss = (async () => {
+      const sssPath = loadPreprocessorPath(PostCssDialectLang.sss, root)
+      const resolved = (await import(pathToFileURL(sssPath).href)).default
+      return (cachedSss = resolved)
+    })()
+  }
   return cachedSss
 }
 
-declare const window: unknown | undefined
+declare const window: unknown
 declare const location: { href: string } | undefined
 
 // in unix, scss might append `location.href` in environments that shim `location`
@@ -2391,8 +2746,10 @@ function cleanScssBugUrl(url: string) {
 const makeScssWorker = (
   environment: PartialEnvironment,
   resolvers: CSSAtImportResolvers,
+  sassPath: string,
   _maxWorkers: number | undefined,
 ) => {
+  const importSass = createCachedImport<typeof Sass>(() => import(sassPath))
   let compilerPromise: Promise<Sass.AsyncCompiler> | undefined
 
   // we use the compiler api provided by sass
@@ -2400,7 +2757,6 @@ const makeScssWorker = (
   type WorkerType = InstanceType<
     typeof WorkerWithFallback<
       [
-        sassPath: string,
         data: string,
         // additionalData can a function that is not cloneable but it won't be used
         options: SassStylePreprocessorInternalOptions & {
@@ -2412,11 +2768,8 @@ const makeScssWorker = (
   >
 
   const worker: WorkerType = {
-    async run(sassPath, data, options) {
-      // need pathToFileURL for windows since import("D:...") fails
-      // https://github.com/nodejs/node/issues/31710
-      const sass: typeof Sass = (await import(pathToFileURL(sassPath).href))
-        .default
+    async run(data, options) {
+      const sass = await importSass()
       compilerPromise ??= sass.initAsyncCompiler()
       const compiler = await compilerPromise
 
@@ -2492,7 +2845,8 @@ const makeScssWorker = (
       } satisfies ScssWorkerResult
     },
     async stop() {
-      ;(await compilerPromise)?.dispose()
+      const compiler = await compilerPromise
+      await compiler?.dispose()
       compilerPromise = undefined
     },
   }
@@ -2510,14 +2864,33 @@ const scssProcessor = (
   maxWorkers: number | undefined,
 ): StylePreprocessor<SassStylePreprocessorInternalOptions> => {
   let worker: ReturnType<typeof makeScssWorker> | undefined
+  let failedSassEmbedded: boolean | undefined
+  const normalizedErrors = new WeakSet<Error>()
 
   return {
-    close() {
-      worker?.stop()
+    async close() {
+      await worker?.stop()
     },
     async process(environment, source, root, options, resolvers) {
-      const sassPackage = loadSassPackage(root)
-      worker ??= makeScssWorker(environment, resolvers, maxWorkers)
+      let sassPackage = loadSassPackage(root, failedSassEmbedded ?? false)
+      if (failedSassEmbedded === undefined) {
+        failedSassEmbedded = false
+        try {
+          await import(sassPackage.path)
+        } catch (e) {
+          if (/sass-embedded-[a-z0-9]+-[a-z0-9]+/i.test(e.message)) {
+            failedSassEmbedded = true
+            sassPackage = loadSassPackage(root, failedSassEmbedded)
+          }
+        }
+      }
+
+      worker ??= makeScssWorker(
+        environment,
+        resolvers,
+        pathToFileURL(sassPackage.path).href,
+        maxWorkers,
+      )
 
       const { content: data, map: additionalMap } = await getSource(
         source,
@@ -2531,19 +2904,18 @@ const scssProcessor = (
         additionalData: undefined,
       }
       try {
-        const result = await worker.run(
-          sassPackage.path,
-          data,
-          optionsWithoutAdditionalData,
-        )
+        const result = await worker.run(data, optionsWithoutAdditionalData)
         const deps = result.stats.includedFiles.map((f) => cleanScssBugUrl(f))
         const map: ExistingRawSourceMap | undefined = result.map
           ? JSON.parse(result.map.toString())
           : undefined
 
         if (map) {
-          map.sources = map.sources.map((url) =>
-            url.startsWith('file://') ? normalizePath(fileURLToPath(url)) : url,
+          // Note: the real `Sourcemap#sources` maybe `null`, but rollup typing is not handle it.
+          map.sources = map.sources!.map((url) =>
+            url!.startsWith('file://')
+              ? normalizePath(fileURLToPath(url!))
+              : url,
           )
         }
 
@@ -2554,19 +2926,24 @@ const scssProcessor = (
           deps,
         }
       } catch (e) {
-        // normalize SASS error
-        e.message = `[sass] ${e.message}`
-        e.id = e.file
-        e.frame = e.formatted
-        // modern api lacks `line` and `column` property. extract from `e.span`.
-        // NOTE: the values are 0-based so +1 is required.
-        if (e.span?.start) {
-          e.line = e.span.start.line + 1
-          e.column = e.span.start.column + 1
-          // it also lacks `e.formatted`, so we shim with the message here since
-          // sass error messages have the frame already in them and we don't want
-          // to re-generate a new frame (same as legacy api)
-          e.frame = e.message
+        if (!normalizedErrors.has(e)) {
+          // normalize SASS error
+          e.message = `[sass] ${e.message}`
+          e.id = e.file
+          e.frame = e.formatted
+          // modern api lacks `line` and `column` property. extract from `e.span`.
+          // NOTE: the values are 0-based so +1 is required.
+          if (e.span?.start) {
+            e.line = e.span.start.line + 1
+            e.column = e.span.start.column + 1
+            // it also lacks `e.formatted`, so we shim with the message here since
+            // sass error messages have the frame already in them and we don't want
+            // to re-generate a new frame (same as legacy api)
+            e.frame = e.message
+          }
+          // sass sometimes reuses the error instance
+          // avoid mutating the same instance multiple times
+          normalizedErrors.add(e)
         }
         return { code: '', error: e, deps: [] }
       }
@@ -2586,9 +2963,10 @@ async function rebaseUrls(
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
-  file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
-  const fileDir = path.dirname(file)
+  // rootFile is a module id (normalized to posix slashes), so normalize
+  // fileDir to posix slashes as well before comparing
+  const fileDir = normalizePath(path.dirname(file))
   const rootDir = path.dirname(rootFile)
   if (fileDir === rootDir) {
     return { file }
@@ -2610,9 +2988,17 @@ async function rebaseUrls(
   const rebaseFn = async (unquotedUrl: string, rawUrl: string) => {
     if (ignoreUrl?.(unquotedUrl, rawUrl)) return false
     if (unquotedUrl[0] === '/') return unquotedUrl
-    const absolute =
-      (await resolver(environment, unquotedUrl, file)) ||
-      path.resolve(fileDir, unquotedUrl)
+    const resolved = await resolveCssUrl(
+      resolver,
+      environment,
+      unquotedUrl,
+      file,
+    )
+    if (!resolved && unquotedUrl[0] === '#') {
+      // Keep the fragment's package scope through the final URL rewrite pass.
+      return `__VITE_CSS_LOCAL_FRAGMENT__${Buffer.from(rawUrl).toString('hex')}__`
+    }
+    const absolute = resolved || path.resolve(fileDir, unquotedUrl)
     const relative = path.relative(rootDir, absolute)
     return normalizePath(relative)
   }
@@ -2659,6 +3045,9 @@ const makeLessWorker = (
     const resolved = await resolvers.less(
       environment,
       filename,
+      // Less only exposes the importer's directory, not the file, so Vite can't
+      // pass a real importer like CSS/Sass do. `resolve.tsconfigPaths` therefore
+      // does not apply inside `.less` files. See the `resolve.tsconfigPaths` docs.
       path.join(dir, '*'),
     )
     if (!resolved) return undefined
@@ -2683,11 +3072,11 @@ const makeLessWorker = (
   }
 
   const worker = new WorkerWithFallback(
-    () => {
-      // eslint-disable-next-line no-restricted-globals -- this function runs inside a cjs worker
-      const fsp = require('node:fs/promises')
-      // eslint-disable-next-line no-restricted-globals
-      const path = require('node:path')
+    async () => {
+      const [fsp, path] = await Promise.all([
+        import('node:fs/promises'),
+        import('node:path'),
+      ])
 
       let ViteLessManager: any
       const createViteLessPlugin = (
@@ -2748,8 +3137,7 @@ const makeLessWorker = (
           additionalData: undefined
         },
       ) => {
-        // eslint-disable-next-line no-restricted-globals -- this function runs inside a cjs worker
-        const nodeLess: typeof Less = require(lessPath)
+        const nodeLess: typeof Less = (await import(lessPath)).default
         const viteResolverPlugin = createViteLessPlugin(
           nodeLess,
           options.filename,
@@ -2763,8 +3151,10 @@ const makeLessWorker = (
             ? {
                 sourceMap: {
                   outputSourceFiles: true,
+                  // does not exist in types, but exists
+                  disableSourcemapAnnotation: true,
                   sourceMapFileInline: false,
-                },
+                } as Less.SourceMapOption,
               }
             : {}),
         })
@@ -2811,7 +3201,7 @@ const lessProcessor = (
       }
       try {
         result = await worker.run(
-          lessPath,
+          pathToFileURL(lessPath).href,
           content,
           optionsWithoutAdditionalData,
         )
@@ -2860,10 +3250,9 @@ const makeStylWorker = (maxWorkers: number | undefined) => {
           additionalData: undefined
         },
       ) => {
-        // eslint-disable-next-line no-restricted-globals -- this function runs inside a cjs worker
-        const nodeStylus: typeof Stylus = require(stylusPath)
+        const stylus: typeof Stylus = (await import(stylusPath)).default
 
-        const ref = nodeStylus(content, {
+        const ref = stylus(content, {
           // support @import from node dependencies by default
           paths: ['node_modules'],
           ...options,
@@ -2892,10 +3281,14 @@ const makeStylWorker = (maxWorkers: number | undefined) => {
     {
       shouldUseFake(_stylusPath, _content, _root, options) {
         // define can include functions and those are not serializable
-        // in that case, fallback to running in main thread
+        // Evaluator is always a function
+        // in those cases, fallback to running in main thread
         return !!(
-          options.define &&
-          Object.values(options.define).some((d) => typeof d === 'function')
+          (options.define &&
+            Object.values(options.define).some(
+              (d) => typeof d === 'function',
+            )) ||
+          options.Evaluator
         )
       },
       max: maxWorkers,
@@ -2937,7 +3330,7 @@ const stylProcessor = (
       }
       try {
         const { code, map, deps } = await worker.run(
-          stylusPath,
+          pathToFileURL(stylusPath).href,
           content,
           root,
           optionsWithoutAdditionalData,
@@ -2966,12 +3359,14 @@ function formatStylusSourceMap(
   if (!mapBefore) return undefined
   const map = { ...mapBefore }
 
-  const resolveFromRoot = (p: string) => normalizePath(path.resolve(root, p))
+  const resolveFromRoot = (p: string | null | undefined) =>
+    normalizePath(path.resolve(root, p!))
 
   if (map.file) {
     map.file = resolveFromRoot(map.file)
   }
-  map.sources = map.sources.map(resolveFromRoot)
+  // Note: the real `Sourcemap#sources` maybe `null`, but rollup typing is not handle it.
+  map.sources = map.sources!.map(resolveFromRoot)
 
   return map
 }
@@ -3024,10 +3419,8 @@ const createPreprocessorWorkerController = (maxWorkers: number | undefined) => {
       return scss.process(environment, source, root, opts, resolvers)
     }
 
-  const close = () => {
-    less.close()
-    scss.close()
-    styl.close()
+  const close = async () => {
+    await Promise.all([less.close(), scss.close(), styl.close()])
   }
 
   return {
@@ -3062,6 +3455,10 @@ function isPreProcessor(lang: any): lang is PreprocessLang {
   return lang && preprocessorSet.has(lang)
 }
 
+const absoluteOrProtocolRelativeUrlRE = /^(?:[a-z]+:)?\/\//i
+
+const importEsbuild = createCachedImport(() => import('esbuild'))
+
 const importLightningCSS = createCachedImport(() => import('lightningcss'))
 async function compileLightningCSS(
   environment: PartialEnvironment,
@@ -3076,9 +3473,7 @@ async function compileLightningCSS(
   modules?: Record<string, string>
 }> {
   const { config } = environment
-  // replace null byte as lightningcss treats that as a string terminator
-  // https://github.com/parcel-bundler/lightningcss/issues/874
-  const filename = removeDirectQuery(id).replace('\0', NULL_BYTE_PLACEHOLDER)
+  const filename = removeDirectQuery(id)
 
   let res: LightningCssTransformAttributeResult | LightningCssTransformResult
   try {
@@ -3110,7 +3505,7 @@ async function compileLightningCSS(
               if (isPreProcessor(lang)) {
                 const result = await compileCSSPreprocessors(
                   environment,
-                  id,
+                  filePath,
                   lang,
                   code,
                   workerController,
@@ -3119,7 +3514,11 @@ async function compileLightningCSS(
                 // TODO: support source map
                 return result.code
               } else if (lang === 'sss') {
-                const sssResult = await transformSugarSS(environment, id, code)
+                const sssResult = await transformSugarSS(
+                  environment,
+                  filePath,
+                  code,
+                )
                 // TODO: support source map
                 return sssResult.code
               }
@@ -3132,6 +3531,11 @@ async function compileLightningCSS(
               )
               if (publicFile) {
                 return publicFile
+              }
+
+              // contrary to lightningcss, postcss-import does this internally
+              if (absoluteOrProtocolRelativeUrlRE.test(id)) {
+                return { external: id }
               }
 
               // NOTE: with `transformer: 'postcss'`, CSS modules `composes` tried to resolve with
@@ -3169,12 +3573,12 @@ async function compileLightningCSS(
               return id
             },
           },
-          minify: config.isProduction && !!config.build.cssMinify,
+          minify: false,
           sourceMap:
             config.command === 'build'
               ? !!config.build.sourcemap
-              : config.css.devSourcemap,
-          analyzeDependencies: true,
+              : config.dev.sourcemap.css,
+          analyzeDependencies: { preserveImports: true },
           cssModules: cssModuleRE.test(id)
             ? (config.css.lightningcss?.cssModules ?? true)
             : undefined,
@@ -3213,6 +3617,24 @@ async function compileLightningCSS(
   let css = decoder.decode(res.code)
   for (const dep of res.dependencies!) {
     switch (dep.type) {
+      case 'file': {
+        deps.add(dep.filePath)
+        break
+      }
+      case 'glob': {
+        for (const file of globSync(dep.glob)) {
+          deps.add(file)
+        }
+        const files = globSync(dep.glob, {
+          absolute: true,
+          expandDirectories: false,
+          ignore: ['**/node_modules/**'],
+        })
+        for (let i = 0; i < files.length; i++) {
+          deps.add(files[i])
+        }
+        break
+      }
       case 'url': {
         let replaceUrl: string
         if (skipUrlReplacer(dep.url)) {
@@ -3222,8 +3644,7 @@ async function compileLightningCSS(
             dep.url,
             dep.loc.filePath.replace(NULL_BYTE_PLACEHOLDER, '\0'),
           )
-          // only register inlined assets to avoid frequent full refresh (#18979)
-          if (newUrl.startsWith('data:') && resolvedId) {
+          if (resolvedId) {
             deps.add(resolvedId)
           }
           replaceUrl = newUrl
@@ -3240,8 +3661,16 @@ async function compileLightningCSS(
         )
         break
       }
+      case 'import': {
+        // use a function replacer so `$` sequences in the URL are inserted
+        // verbatim instead of being interpreted as replacement patterns
+        css = css.replace(dep.placeholder, () => dep.url)
+        break
+      }
       default:
-        throw new Error(`Unsupported dependency type: ${dep.type}`)
+        throw new Error(
+          `Unsupported dependency type: ${(dep satisfies never as any).type}`,
+        )
     }
   }
 
@@ -3314,26 +3743,60 @@ const map: Record<
 
 const esMap: Record<number, string[]> = {
   // https://caniuse.com/?search=es2015
-  2015: ['chrome49', 'edge13', 'safari10', 'firefox44', 'opera36'],
+  2015: ['chrome49', 'edge13', 'safari10', 'ios10', 'firefox44', 'opera36'],
   // https://caniuse.com/?search=es2016
-  2016: ['chrome50', 'edge13', 'safari10', 'firefox43', 'opera37'],
+  2016: ['chrome50', 'edge13', 'safari10', 'ios10', 'firefox43', 'opera37'],
   // https://caniuse.com/?search=es2017
-  2017: ['chrome58', 'edge15', 'safari11', 'firefox52', 'opera45'],
+  2017: ['chrome58', 'edge15', 'safari11', 'ios11', 'firefox52', 'opera45'],
   // https://caniuse.com/?search=es2018
-  2018: ['chrome63', 'edge79', 'safari12', 'firefox58', 'opera50'],
+  2018: ['chrome63', 'edge79', 'safari12', 'ios12', 'firefox58', 'opera50'],
   // https://caniuse.com/?search=es2019
-  2019: ['chrome73', 'edge79', 'safari12.1', 'firefox64', 'opera60'],
+  2019: ['chrome73', 'edge79', 'safari12.1', 'ios12.1', 'firefox64', 'opera60'],
   // https://caniuse.com/?search=es2020
-  2020: ['chrome80', 'edge80', 'safari14.1', 'firefox80', 'opera67'],
+  2020: ['chrome80', 'edge80', 'safari14.1', 'ios14.5', 'firefox80', 'opera67'],
   // https://caniuse.com/?search=es2021
-  2021: ['chrome85', 'edge85', 'safari14.1', 'firefox80', 'opera71'],
+  2021: ['chrome85', 'edge85', 'safari14.1', 'ios14.5', 'firefox80', 'opera71'],
   // https://caniuse.com/?search=es2022
-  2022: ['chrome94', 'edge94', 'safari16.4', 'firefox93', 'opera80'],
+  2022: ['chrome94', 'edge94', 'safari16.4', 'ios16.4', 'firefox93', 'opera80'],
   // https://caniuse.com/?search=es2023
-  2023: ['chrome110', 'edge110', 'safari16.4', 'opera96'],
+  2023: [
+    'chrome110',
+    'edge110',
+    'safari16.4',
+    'ios16.4',
+    'firefox146',
+    'opera96',
+  ],
+  // https://caniuse.com/sr-es15
+  2024: [
+    'chrome119',
+    'edge119',
+    'safari17.4',
+    'ios17.4',
+    'firefox145',
+    'opera105',
+  ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_set_union%2Cmdn-javascript_builtins_iterator_toarray%2Cmdn-javascript_statements_import_import_attributes_type_json%2Cmdn-javascript_regular_expressions_named_capturing_group_duplicate_named_capturing_groups%2Cmdn-javascript_regular_expressions_modifier%2Cmdn-javascript_builtins_promise_try%2Cmdn-javascript_builtins_float16array%2Cmdn-javascript_builtins_regexp_escape
+  2025: [
+    'chrome136',
+    'edge136',
+    'safari26.0',
+    'ios26.0',
+    'firefox138',
+    'opera121',
+  ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_map_getorinsert%2Cmdn-javascript_builtins_json_rawjson%2Cmdn-javascript_builtins_iterator_concat%2Cmdn-javascript_builtins_uint8array_tobase64%2Cmdn-javascript_builtins_math_sumprecise%2Cmdn-javascript_builtins_error_iserror%2Cmdn-javascript_builtins_array_fromasync
+  2026: [
+    'chrome147',
+    'edge147',
+    'safari26.4',
+    'ios26.4',
+    'firefox147',
+    'opera131',
+  ],
 }
 
-const esRE = /es(\d{4})/
+const esRE = /es(6|\d{4})/
 const versionRE = /\d/
 
 const convertTargetsCache = new Map<
@@ -3343,15 +3806,16 @@ const convertTargetsCache = new Map<
 export const convertTargets = (
   esbuildTarget: string | string[] | false,
 ): LightningCSSOptions['targets'] => {
-  if (!esbuildTarget) return {}
-  const cached = convertTargetsCache.get(esbuildTarget)
-  if (cached) return cached
+  if (!esbuildTarget) return undefined
+  if (convertTargetsCache.has(esbuildTarget)) {
+    return convertTargetsCache.get(esbuildTarget)
+  }
   const targets: LightningCSSOptions['targets'] = {}
 
   const entriesWithoutES = arraify(esbuildTarget).flatMap((e) => {
     const match = esRE.exec(e)
     if (!match) return e
-    const year = Number(match[1])
+    const year = match[1] === '6' ? 2015 : Number(match[1])
     if (!esMap[year]) throw new Error(`Unsupported target "${e}"`)
     return esMap[year]
   })
@@ -3379,8 +3843,10 @@ export const convertTargets = (
     throw new Error(`Unsupported target "${entry}"`)
   }
 
-  convertTargetsCache.set(esbuildTarget, targets)
-  return targets
+  // an empty object means "no browser supports anything" to lightningcss
+  const result = Object.keys(targets).length > 0 ? targets : undefined
+  convertTargetsCache.set(esbuildTarget, result)
+  return result
 }
 
 export function resolveLibCssFilename(

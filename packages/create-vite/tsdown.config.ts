@@ -1,26 +1,35 @@
 import path from 'node:path'
-import url from 'node:url'
 import { defineConfig } from 'tsdown'
 import licensePlugin from '../vite/rollupLicensePlugin.ts'
-
-const __dirname = path.dirname(url.fileURLToPath(import.meta.url))
 
 export default defineConfig(() => ({
   entry: ['src/index.ts'],
   target: 'node20',
   minify: true,
+  fixedExtension: false,
+  deps: {
+    onlyBundle: false as const,
+  },
   plugins: [
     licensePlugin(
-      path.resolve(__dirname, './LICENSE'),
+      path.resolve(import.meta.dirname, './LICENSE'),
       'create-vite license',
       'create-vite',
-      '# License of the files in the directories starting with "template-" in create-vite\n' +
-        'The files in the directories starting with "template-" in create-vite and files\n' +
-        'generated from those files are licensed under the CC0 1.0 Universal license:\n\n' +
-        cc0LicenseText +
-        '\n\n',
+      {
+        additionalSection:
+          '# License of the files in the directories starting with "template-" in create-vite\n' +
+          'The files in the directories starting with "template-" in create-vite and files\n' +
+          'generated from those files are licensed under the CC0 1.0 Universal license:\n\n' +
+          cc0LicenseText +
+          '\n\n',
+      },
     ),
   ],
+  inputOptions: {
+    resolve: {
+      mainFields: ['module', 'main'],
+    },
+  },
 }))
 
 const cc0LicenseText = `

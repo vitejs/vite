@@ -1,14 +1,30 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { promisify, styleText } from 'node:util'
 import { performance } from 'node:perf_hooks'
-import type { BuildContext, BuildOptions as EsbuildBuildOptions } from 'esbuild'
-import esbuild, { build } from 'esbuild'
-import { init, parse } from 'es-module-lexer'
+import { promisify, styleText } from 'node:util'
+import { ignoreInput, ignoreOutput } from '@voidzero-dev/vite-task-client'
+import {
+  type RolldownOptions,
+  type RolldownOutput,
+  type OutputOptions as RolldownOutputOptions,
+  rolldown,
+} from 'rolldown'
 import { isDynamicPattern } from 'tinyglobby'
+import type { DepsOptimizerEsbuildOptions } from '#types/internal/esbuildOptions'
+import { isWindows, withTrailingSlash } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import {
+  ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
+  METADATA_FILENAME,
+} from '../constants'
+import type { Environment } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
+import { transformWithOxc } from '../plugins/oxc'
+import { fileToModuleUrl } from '../server/moduleUrl'
+import {
+  arraify,
+  asyncFlatten,
   createDebugger,
   flattenId,
   getHash,
@@ -16,28 +32,19 @@ import {
   lookupFile,
   normalizeId,
   normalizePath,
-  removeLeadingSlash,
   tryStatSync,
   unique,
 } from '../utils'
-import {
-  defaultEsbuildSupported,
-  transformWithEsbuild,
-} from '../plugins/esbuild'
-import {
-  ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
-  METADATA_FILENAME,
-} from '../constants'
-import { isWindows } from '../../shared/utils'
-import type { Environment } from '../environment'
-import { esbuildCjsExternalPlugin, esbuildDepPlugin } from './esbuildDepPlugin'
-import { ScanEnvironment, scanImports } from './scan'
 import { createOptimizeDepsIncludeResolver, expandGlobIds } from './resolve'
+import {
+  rolldownCjsExternalPlugin,
+  rolldownDepPlugin,
+} from './rolldownDepPlugin'
+import { ScanEnvironment, scanImports } from './scan'
 
 const debug = createDebugger('vite:deps')
 
 const jsExtensionRE = /\.js$/i
-const jsMapExtensionRE = /\.js\.map$/i
 
 export type ExportsData = {
   hasModuleSyntax: boolean
@@ -49,6 +56,7 @@ export type ExportsData = {
 
 export interface DepsOptimizer {
   init: () => Promise<void>
+  initState: 'idle' | 'initializing' | 'initialized'
 
   metadata: DepOptimizationMetadata
   scanProcessing?: Promise<void>
@@ -66,8 +74,8 @@ export interface DepsOptimizer {
 
 export interface DepOptimizationConfig {
   /**
-   * Force optimize listed dependencies (must be resolvable import paths,
-   * cannot be globs).
+   * Force optimize listed dependencies (must be resolvable import paths).
+   * Supports experimental glob patterns for deep imports.
    */
   include?: string[]
   /**
@@ -91,23 +99,28 @@ export interface DepOptimizationConfig {
    * - `plugins` are merged with Vite's dep plugin
    *
    * https://esbuild.github.io/api
+   *
+   * @deprecated Use `rolldownOptions` instead.
    */
-  esbuildOptions?: Omit<
-    EsbuildBuildOptions,
-    | 'bundle'
-    | 'entryPoints'
-    | 'external'
-    | 'write'
-    | 'watch'
-    | 'outdir'
-    | 'outfile'
-    | 'outbase'
-    | 'outExtension'
-    | 'metafile'
-  >
+  esbuildOptions?: DepsOptimizerEsbuildOptions
   /**
-   * List of file extensions that can be optimized. A corresponding esbuild
-   * plugin must exist to handle the specific extension.
+   * Options to pass to rolldown during the dep scanning and optimization
+   *
+   * Certain options are omitted since changing them would not be compatible
+   * with Vite's dep optimization.
+   *
+   * - `plugins` are merged with Vite's dep plugin
+   */
+  rolldownOptions?: Omit<RolldownOptions, 'input' | 'logLevel' | 'output'> & {
+    output?: Omit<
+      RolldownOutputOptions,
+      'format' | 'sourcemap' | 'dir' | 'banner'
+    >
+  }
+  /**
+   * List of file extensions that can be optimized. A corresponding Rolldown
+   * plugin must exist in `rolldownOptions.plugins` to handle the specific
+   * extension.
    *
    * By default, Vite can optimize `.mjs`, `.js`, `.ts`, and `.mts` files. This option
    * allows specifying additional extensions.
@@ -143,12 +156,20 @@ export interface DepOptimizationConfig {
    * @experimental
    */
   holdUntilCrawlEnd?: boolean
+  /**
+   * When enabled, Vite will not throw an error when an outdated optimized
+   * dependency is requested. Enabling this option may cause a single module
+   * to have a multiple reference.
+   * @default false
+   * @experimental
+   */
+  ignoreOutdatedRequests?: boolean
 }
 
 export type DepOptimizationOptions = DepOptimizationConfig & {
   /**
    * By default, Vite will crawl your `index.html` to detect dependencies that
-   * need to be pre-bundled. If `build.rollupOptions.input` is specified, Vite
+   * need to be pre-bundled. If `build.rolldownOptions.input` is specified, Vite
    * will crawl those entry points instead.
    *
    * If neither of these fit your needs, you can specify custom entries using
@@ -202,6 +223,7 @@ export interface OptimizedDepInfo {
    * data used both to define if interop is needed and when pre-bundling
    */
   exportsData?: Promise<ExportsData>
+  isDynamicEntry?: boolean
 }
 
 export interface DepOptimizationMetadata {
@@ -253,7 +275,7 @@ export interface DepOptimizationMetadata {
 
 export async function optimizeDeps(
   config: ResolvedConfig,
-  force = config.optimizeDeps.force,
+  force: boolean | undefined = config.optimizeDeps.force,
   asCommand = false,
 ): Promise<DepOptimizationMetadata> {
   const log = asCommand ? config.logger.info : debug
@@ -353,7 +375,7 @@ let firstLoadCachedDepOptimizationMetadata = true
  */
 export async function loadCachedDepOptimizationMetadata(
   environment: Environment,
-  force = environment.config.optimizeDeps.force ?? false,
+  force: boolean = environment.config.optimizeDeps.force ?? false,
   asCommand = false,
 ): Promise<DepOptimizationMetadata | undefined> {
   const log = asCommand ? environment.logger.info : debug
@@ -364,10 +386,18 @@ export async function loadCachedDepOptimizationMetadata(
     setTimeout(
       () => cleanupDepsCacheStaleDirs(environment.getTopLevelConfig()),
       0,
-    )
+    ).unref()
   }
 
   const depsCacheDir = getDepsCacheDir(environment)
+
+  // When run inside Vite Task, the dep optimizer cache is both read and
+  // written under this directory (metadata + pre-bundled deps). Tell Vite
+  // Task to treat it as neither a build input nor a build output: the
+  // lockfile hash stored in the metadata already drives re-optimization,
+  // and the cache is process-local scratch space, not a build artifact.
+  ignoreInput(depsCacheDir)
+  ignoreOutput(depsCacheDir)
 
   if (!force) {
     let cachedMetadata: DepOptimizationMetadata | undefined
@@ -380,7 +410,9 @@ export async function loadCachedDepOptimizationMetadata(
     } catch {}
     // hash is consistent, no need to re-bundle
     if (cachedMetadata) {
-      if (cachedMetadata.lockfileHash !== getLockfileHash(environment)) {
+      if (
+        cachedMetadata.lockfileHash !== getLockfileHash(environment.config.root)
+      ) {
         environment.logger.info(
           'Re-optimizing dependencies because lockfile has changed',
           {
@@ -630,7 +662,13 @@ export function runOptimizeDeps(
 
   const start = performance.now()
 
-  const preparedRun = prepareEsbuildOptimizerRun(
+  const bundleTimer = setTimeout(() => {
+    environment.logger.info('[optimizer] bundling dependencies...', {
+      timestamp: true,
+    })
+  }, 1000)
+
+  const preparedRun = prepareRolldownOptimizerRun(
     environment,
     depsInfo,
     processingCacheDir,
@@ -638,64 +676,50 @@ export function runOptimizeDeps(
   )
 
   const runResult = preparedRun.then(({ context, idToExports }) => {
-    function disposeContext() {
-      return context?.dispose().catch((e) => {
-        environment.logger.error('Failed to dispose esbuild context', {
-          error: e,
-        })
-      })
-    }
     if (!context || optimizerContext.cancelled) {
-      disposeContext()
+      clearTimeout(bundleTimer)
       return cancelledResult
     }
 
     return context
-      .rebuild()
+      .build()
       .then((result) => {
-        const meta = result.metafile!
-
-        // the paths in `meta.outputs` are relative to `process.cwd()`
-        const processingCacheDirOutputPath = path.relative(
-          process.cwd(),
-          processingCacheDir,
-        )
-
-        for (const id in depsInfo) {
-          const output = esbuildOutputFromId(
-            meta.outputs,
-            id,
-            processingCacheDir,
-          )
-
-          const { exportsData, ...info } = depsInfo[id]
-          addOptimizedDepInfo(metadata, 'optimized', {
-            ...info,
-            // We only need to hash the output.imports in to check for stability, but adding the hash
-            // and file path gives us a unique hash that may be useful for other things in the future
-            fileHash: getHash(
-              metadata.hash +
-                depsInfo[id].file +
-                JSON.stringify(output.imports),
-            ),
-            browserHash: metadata.browserHash,
-            // After bundling we have more information and can warn the user about legacy packages
-            // that require manual configuration
-            needsInterop: needsInterop(
-              environment,
-              id,
-              idToExports[id],
-              output,
-            ),
-          })
+        const depForEntryFileName: Record<string, OptimizedDepInfo> = {}
+        for (const dep of Object.values(depsInfo)) {
+          const entryFileName = flattenId(dep.id) + '.js'
+          depForEntryFileName[entryFileName] = dep
         }
 
-        for (const o of Object.keys(meta.outputs)) {
-          if (!jsMapExtensionRE.test(o)) {
-            const id = path
-              .relative(processingCacheDirOutputPath, o)
-              .replace(jsExtensionRE, '')
-            const file = getOptimizedDepPath(environment, id)
+        for (const chunk of result.output) {
+          if (chunk.type !== 'chunk') continue
+
+          if (chunk.isEntry) {
+            const { exportsData, file, id, ...info } =
+              depForEntryFileName[chunk.fileName]
+            addOptimizedDepInfo(metadata, 'optimized', {
+              id,
+              file,
+              ...info,
+              // We only need to hash the chunk.imports in to check for stability, but adding the hash
+              // and file path gives us a unique hash that may be useful for other things in the future
+              fileHash: getHash(
+                metadata.hash + file + JSON.stringify(chunk.imports),
+              ),
+              browserHash: metadata.browserHash,
+              // After bundling we have more information and can warn the user about legacy packages
+              // that require manual configuration
+              needsInterop: needsInterop(
+                environment,
+                id,
+                idToExports[id],
+                chunk,
+              ),
+            })
+          } else {
+            const id = chunk.fileName.replace(jsExtensionRE, '')
+            const file = normalizePath(
+              path.resolve(getDepsCacheDir(environment), chunk.fileName),
+            )
             if (
               !findOptimizedDepInfoInRecord(
                 metadata.optimized,
@@ -707,29 +731,13 @@ export function runOptimizeDeps(
                 file,
                 needsInterop: false,
                 browserHash: metadata.browserHash,
+                isDynamicEntry: chunk.isDynamicEntry,
               })
-            }
-          } else {
-            // workaround Firefox warning by removing blank source map reference
-            // https://github.com/evanw/esbuild/issues/3945
-            const output = meta.outputs[o]
-            // filter by exact bytes of an empty source map
-            if (output.bytes === 93) {
-              const jsMapPath = path.resolve(o)
-              const jsPath = jsMapPath.slice(0, -4)
-              if (fs.existsSync(jsPath) && fs.existsSync(jsMapPath)) {
-                const map = JSON.parse(fs.readFileSync(jsMapPath, 'utf-8'))
-                if (map.sources.length === 0) {
-                  const js = fs.readFileSync(jsPath, 'utf-8')
-                  fs.writeFileSync(
-                    jsPath,
-                    js.slice(0, js.lastIndexOf('//# sourceMappingURL=')),
-                  )
-                }
-              }
             }
           }
         }
+
+        clearTimeout(bundleTimer)
 
         debug?.(
           `Dependencies bundled in ${(performance.now() - start).toFixed(2)}ms`,
@@ -739,15 +747,18 @@ export function runOptimizeDeps(
       })
 
       .catch((e) => {
+        clearTimeout(bundleTimer)
         if (e.errors && e.message.includes('The build was canceled')) {
-          // esbuild logs an error when cancelling, but this is expected so
+          // an error happens when cancelling, but this is expected so
           // return an empty result instead
           return cancelledResult
         }
+        const prependMessage = styleText(
+          'red',
+          'Error during dependency optimization:\n\n',
+        )
+        e.message = prependMessage + e.message
         throw e
-      })
-      .finally(() => {
-        return disposeContext()
       })
   })
 
@@ -759,20 +770,20 @@ export function runOptimizeDeps(
     async cancel() {
       optimizerContext.cancelled = true
       const { context } = await preparedRun
-      await context?.cancel()
+      context?.cancel()
       cleanUp()
     },
     result: runResult,
   }
 }
 
-async function prepareEsbuildOptimizerRun(
+async function prepareRolldownOptimizerRun(
   environment: Environment,
   depsInfo: Record<string, OptimizedDepInfo>,
   processingCacheDir: string,
   optimizerContext: { cancelled: boolean },
 ): Promise<{
-  context?: BuildContext
+  context?: { build: () => Promise<RolldownOutput>; cancel: () => void }
   idToExports: Record<string, ExportsData>
 }> {
   // esbuild generates nested directory output with lowest common ancestor base
@@ -786,24 +797,22 @@ async function prepareEsbuildOptimizerRun(
 
   const { optimizeDeps } = environment.config
 
-  const { plugins: pluginsFromConfig = [], ...esbuildOptions } =
-    optimizeDeps.esbuildOptions ?? {}
+  const { plugins: pluginsFromConfig = [], ...rolldownOptions } =
+    optimizeDeps.rolldownOptions ?? {}
 
+  let jsxLoader = false
   await Promise.all(
     Object.keys(depsInfo).map(async (id) => {
       const src = depsInfo[id].src!
       const exportsData = await (depsInfo[id].exportsData ??
         extractExportsData(environment, src))
-      if (exportsData.jsxLoader && !esbuildOptions.loader?.['.js']) {
+      if (exportsData.jsxLoader) {
         // Ensure that optimization won't fail by defaulting '.js' to the JSX parser.
         // This is useful for packages such as Gatsby.
-        esbuildOptions.loader = {
-          '.js': 'jsx',
-          ...esbuildOptions.loader,
-        }
+        jsxLoader = true
       }
       const flatId = flattenId(id)
-      flatIdDeps[flatId] = src
+      flatIdDeps[flatId] = isWindows ? src.replaceAll('/', '\\') : src
       idToExports[id] = exportsData
     }),
   )
@@ -816,10 +825,11 @@ async function prepareEsbuildOptimizerRun(
         // as esbuild will replace it automatically when `platform` is `'browser'`
         'process.env.NODE_ENV'
       : JSON.stringify(process.env.NODE_ENV || environment.config.mode),
+    ...rolldownOptions.transform?.define,
   }
 
   const platform =
-    optimizeDeps.esbuildOptions?.platform ??
+    optimizeDeps.rolldownOptions?.platform ??
     // We generally don't want to use platform 'neutral', as esbuild has custom handling
     // when the platform is 'node' or 'browser' that can't be emulated by using mainFields
     // and conditions
@@ -830,43 +840,62 @@ async function prepareEsbuildOptimizerRun(
 
   const external = [...(optimizeDeps.exclude ?? [])]
 
-  const plugins = [...pluginsFromConfig]
+  const plugins = await asyncFlatten(arraify(pluginsFromConfig))
   if (external.length) {
-    plugins.push(esbuildCjsExternalPlugin(external, platform))
+    plugins.push(rolldownCjsExternalPlugin(external, platform, environment))
   }
-  plugins.push(esbuildDepPlugin(environment, flatIdDeps, external))
+  plugins.push(...rolldownDepPlugin(environment, flatIdDeps, external))
 
-  const context = await esbuild.context({
-    absWorkingDir: process.cwd(),
-    entryPoints: Object.keys(flatIdDeps),
-    bundle: true,
-    platform,
-    define,
-    format: 'esm',
-    // See https://github.com/evanw/esbuild/issues/1921#issuecomment-1152991694
-    banner:
-      platform === 'node'
-        ? {
-            js: `import { createRequire } from 'module';const require = createRequire(import.meta.url);`,
-          }
-        : undefined,
-    target: ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
-    external,
-    logLevel: 'error',
-    splitting: true,
-    sourcemap: true,
-    outdir: processingCacheDir,
-    ignoreAnnotations: true,
-    metafile: true,
-    plugins,
-    charset: 'utf8',
-    ...esbuildOptions,
-    supported: {
-      ...defaultEsbuildSupported,
-      ...esbuildOptions.supported,
-    },
-  })
-  return { context, idToExports }
+  let canceled = false
+  async function build() {
+    const bundle = await rolldown({
+      ...rolldownOptions,
+      tsconfig: environment.config.tsconfig ?? rolldownOptions.tsconfig,
+      input: flatIdDeps,
+      logLevel: 'silent',
+      plugins,
+      platform,
+      transform: {
+        target: ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
+        ...rolldownOptions.transform,
+        define,
+      },
+      resolve: {
+        extensions: ['.tsx', '.ts', '.jsx', '.js', '.css', '.json'],
+        ...rolldownOptions.resolve,
+        ...(environment.config.tsconfig
+          ? { tsconfigFilename: undefined }
+          : undefined),
+      },
+      // TODO: remove this and enable rolldown's CSS support later
+      moduleTypes: {
+        '.css': 'js',
+        ...rolldownOptions.moduleTypes,
+        ...(jsxLoader ? { '.js': 'jsx' } : {}),
+      },
+    })
+    if (canceled) {
+      await bundle.close()
+      throw new Error('The build was canceled')
+    }
+    try {
+      return await bundle.write({
+        ...rolldownOptions.output,
+        format: 'esm',
+        sourcemap: 'hidden',
+        dir: processingCacheDir,
+        entryFileNames: '[name].js',
+      })
+    } finally {
+      await bundle.close()
+    }
+  }
+
+  function cancel() {
+    canceled = true
+  }
+
+  return { context: { build, cancel }, idToExports }
 }
 
 export async function addManuallyIncludedOptimizeDeps(
@@ -970,7 +999,7 @@ function getDepsCacheDirPrefix(environment: Environment): string {
 export function createIsOptimizedDepFile(
   environment: Environment,
 ): (id: string) => boolean {
-  const depsCacheDirPrefix = getDepsCacheDirPrefix(environment)
+  const depsCacheDirPrefix = withTrailingSlash(getDepsCacheDir(environment))
   return (id) => id.startsWith(depsCacheDirPrefix)
 }
 
@@ -978,18 +1007,10 @@ export function createIsOptimizedDepUrl(
   environment: Environment,
 ): (url: string) => boolean {
   const { root } = environment.config
-  const depsCacheDir = getDepsCacheDirPrefix(environment)
-
-  // determine the url prefix of files inside cache directory
-  const depsCacheDirRelative = normalizePath(path.relative(root, depsCacheDir))
-  const depsCacheDirPrefix = depsCacheDirRelative.startsWith('../')
-    ? // if the cache directory is outside root, the url prefix would be something
-      // like '/@fs/absolute/path/to/node_modules/.vite'
-      `/@fs/${removeLeadingSlash(normalizePath(depsCacheDir))}`
-    : // if the cache directory is inside root, the url prefix would be something
-      // like '/node_modules/.vite'
-      `/${depsCacheDirRelative}`
-
+  const depsCacheDir = getDepsCacheDir(environment)
+  const depsCacheDirPrefix = withTrailingSlash(
+    fileToModuleUrl(depsCacheDir, root),
+  )
   return function isOptimizedDepUrl(url: string): boolean {
     return url.startsWith(depsCacheDirPrefix)
   }
@@ -1063,19 +1084,23 @@ function stringifyDepsOptimizerMetadata(
       browserHash,
       optimized: Object.fromEntries(
         Object.values(optimized).map(
-          ({ id, src, file, fileHash, needsInterop }) => [
+          ({ id, src, file, fileHash, needsInterop, isDynamicEntry }) => [
             id,
             {
               src,
               file,
               fileHash,
               needsInterop,
+              isDynamicEntry,
             },
           ],
         ),
       ),
       chunks: Object.fromEntries(
-        Object.values(chunks).map(({ id, file }) => [id, { file }]),
+        Object.values(chunks).map(({ id, file, isDynamicEntry }) => [
+          id,
+          { file, isDynamicEntry },
+        ]),
       ),
     },
     (key: string, value: string) => {
@@ -1090,81 +1115,91 @@ function stringifyDepsOptimizerMetadata(
   )
 }
 
-function esbuildOutputFromId(
-  outputs: Record<string, any>,
-  id: string,
-  cacheDirOutputPath: string,
-): any {
-  const cwd = process.cwd()
-  const flatId = flattenId(id) + '.js'
-  const normalizedOutputPath = normalizePath(
-    path.relative(cwd, path.join(cacheDirOutputPath, flatId)),
-  )
-  const output = outputs[normalizedOutputPath]
-  if (output) {
-    return output
-  }
-  // If the root dir was symlinked, esbuild could return output keys as `../cwd/`
-  // Normalize keys to support this case too
-  for (const [key, value] of Object.entries(outputs)) {
-    if (normalizePath(path.relative(cwd, key)) === normalizedOutputPath) {
-      return value
-    }
-  }
-}
-
 export async function extractExportsData(
   environment: Environment,
   filePath: string,
 ): Promise<ExportsData> {
-  await init
+  await initEsModuleLexer()
 
   const { optimizeDeps } = environment.config
 
-  const esbuildOptions = optimizeDeps.esbuildOptions ?? {}
+  const rolldownOptions = optimizeDeps.rolldownOptions ?? {}
   if (optimizeDeps.extensions?.some((ext) => filePath.endsWith(ext))) {
     // For custom supported extensions, build the entry file to transform it into JS,
     // and then parse with es-module-lexer. Note that the `bundle` option is not `true`,
     // so only the entry file is being transformed.
-    const result = await build({
-      ...esbuildOptions,
-      entryPoints: [filePath],
-      write: false,
-      format: 'esm',
+    const { plugins: pluginsFromConfig = [], ...remainingRolldownOptions } =
+      rolldownOptions
+    const plugins = await asyncFlatten(arraify(pluginsFromConfig))
+    plugins.unshift({
+      name: 'externalize',
+      resolveId(id, importer) {
+        if (importer !== undefined) {
+          return { id, external: true }
+        }
+      },
     })
-    const [, exports, , hasModuleSyntax] = parse(result.outputFiles[0].text)
-    return {
-      hasModuleSyntax,
-      exports: exports.map((e) => e.n),
+    const build = await rolldown({
+      ...remainingRolldownOptions,
+      plugins,
+      input: [filePath],
+      // TODO: remove this and enable rolldown's CSS support later
+      moduleTypes: {
+        '.css': 'js',
+        ...remainingRolldownOptions.moduleTypes,
+      },
+    })
+    try {
+      const result = await build.generate({
+        ...rolldownOptions.output,
+        format: 'esm',
+        sourcemap: false,
+      })
+      const [, exports, , hasModuleSyntax] = parseWithEsModuleLexer(
+        result.output[0].code,
+      )
+      return {
+        hasModuleSyntax,
+        exports: exports.flatMap((e) =>
+          e.type === 'reexport-all' || e.typeOnly ? [] : [e.name],
+        ),
+      }
+    } finally {
+      await build.close()
     }
   }
 
-  let parseResult: ReturnType<typeof parse>
+  let parseResult: ReturnType<typeof parseWithEsModuleLexer>
   let usedJsxLoader = false
 
-  const entryContent = await fsp.readFile(filePath, 'utf-8')
+  const entryContent = fs.readFileSync(filePath, 'utf-8')
   try {
-    parseResult = parse(entryContent)
+    parseResult = parseWithEsModuleLexer(entryContent)
   } catch {
-    const loader = esbuildOptions.loader?.[path.extname(filePath)] || 'jsx'
+    const lang = rolldownOptions.moduleTypes?.[path.extname(filePath)] || 'jsx'
     debug?.(
-      `Unable to parse: ${filePath}.\n Trying again with a ${loader} transform.`,
+      `Unable to parse: ${filePath}.\n Trying again with a ${lang} transform.`,
     )
-    const transformed = await transformWithEsbuild(
+    if (lang !== 'jsx' && lang !== 'tsx' && lang !== 'ts') {
+      throw new Error(`Unable to parse: ${filePath}.`)
+    }
+    const transformed = await transformWithOxc(
       entryContent,
       filePath,
-      { loader },
+      { lang },
       undefined,
       environment.config,
     )
-    parseResult = parse(transformed.code)
+    parseResult = parseWithEsModuleLexer(transformed.code)
     usedJsxLoader = true
   }
 
   const [, exports, , hasModuleSyntax] = parseResult
   const exportsData: ExportsData = {
     hasModuleSyntax,
-    exports: exports.map((e) => e.n),
+    exports: exports.flatMap((e) =>
+      e.type === 'reexport-all' || e.typeOnly ? [] : [e.name],
+    ),
     jsxLoader: usedJsxLoader,
   }
   return exportsData
@@ -1207,6 +1242,12 @@ function isSingleDefaultExport(exports: readonly string[]) {
 
 const lockfileFormats = [
   {
+    path: 'node_modules/.pnpm/lock.yaml',
+    // Included in lockfile
+    checkPatchesDir: false,
+    manager: 'pnpm',
+  },
+  {
     path: 'node_modules/.package-lock.json',
     checkPatchesDir: 'patches',
     manager: 'npm',
@@ -1217,6 +1258,31 @@ const lockfileFormats = [
     checkPatchesDir: false,
     manager: 'yarn',
   },
+  {
+    path: 'bun.lock',
+    checkPatchesDir: 'patches',
+    manager: 'bun',
+  },
+  {
+    path: '.rush/temp/shrinkwrap-deps.json',
+    // Included in lockfile
+    checkPatchesDir: false,
+    manager: 'pnpm',
+  },
+  {
+    path: 'aube-lock.yaml',
+    checkPatchesDir: false,
+    manager: 'aube',
+  },
+  {
+    path: 'nub.lock',
+    // Included in lockfile (`patchedDependencies` has patch hashes)
+    checkPatchesDir: false,
+    manager: 'nub',
+  },
+
+  // discouraged package manager lockfiles
+  // or deprecated lockfiles
   {
     // Yarn v3+ PnP
     path: '.pnp.cjs',
@@ -1236,17 +1302,6 @@ const lockfileFormats = [
     manager: 'yarn',
   },
   {
-    path: 'node_modules/.pnpm/lock.yaml',
-    // Included in lockfile
-    checkPatchesDir: false,
-    manager: 'pnpm',
-  },
-  {
-    path: 'bun.lock',
-    checkPatchesDir: 'patches',
-    manager: 'bun',
-  },
-  {
     path: 'bun.lockb',
     checkPatchesDir: 'patches',
     manager: 'bun',
@@ -1255,6 +1310,19 @@ const lockfileFormats = [
   return process.env.npm_config_user_agent?.startsWith(manager) ? 1 : -1
 })
 const lockfilePaths = lockfileFormats.map((l) => l.path)
+
+// Only used when none of the formats above is found, so it never changes which
+// lockfile is hashed for projects that already have one of them.
+// e.g. Yarn with `nodeLinker: pnpm` writes neither `.yarn-state.yml` nor `.pnp.cjs`.
+const fallbackLockfileFormats = [
+  {
+    path: 'yarn.lock',
+    // Included in lockfile
+    checkPatchesDir: false,
+    manager: 'yarn',
+  },
+]
+const fallbackLockfilePaths = fallbackLockfileFormats.map((l) => l.path)
 
 function getConfigHash(environment: Environment): string {
   // Take config into account
@@ -1267,6 +1335,7 @@ function getConfigHash(environment: Environment): string {
         ? process.env.NODE_ENV || config.mode
         : null,
       root: config.root,
+      tsconfig: config.tsconfig,
       resolve: config.resolve,
       assetsInclude: config.assetsInclude,
       plugins: config.plugins.map((p) => p.name),
@@ -1277,11 +1346,19 @@ function getConfigHash(environment: Environment): string {
         exclude: optimizeDeps.exclude
           ? unique(optimizeDeps.exclude).sort()
           : undefined,
-        esbuildOptions: {
-          ...optimizeDeps.esbuildOptions,
-          plugins: optimizeDeps.esbuildOptions?.plugins?.map((p) => p.name),
+        rolldownOptions: {
+          ...optimizeDeps.rolldownOptions,
+          plugins: undefined, // included in optimizeDepsPluginNames
+          onLog: undefined,
+          onwarn: undefined,
+          checks: undefined,
+          output: {
+            ...optimizeDeps.rolldownOptions?.output,
+            plugins: undefined, // included in optimizeDepsPluginNames
+          },
         },
       },
+      optimizeDepsPluginNames: config.optimizeDepsPluginNames,
     },
     (_, value) => {
       if (typeof value === 'function' || value instanceof RegExp) {
@@ -1293,14 +1370,16 @@ function getConfigHash(environment: Environment): string {
   return getHash(content)
 }
 
-function getLockfileHash(environment: Environment): string {
-  const lockfilePath = lookupFile(environment.config.root, lockfilePaths)
+export function getLockfileHash(root: string): string {
+  const lockfilePath =
+    lookupFile(root, lockfilePaths) ?? lookupFile(root, fallbackLockfilePaths)
   let content = lockfilePath ? fs.readFileSync(lockfilePath, 'utf-8') : ''
   if (lockfilePath) {
     const normalizedLockfilePath = lockfilePath.replaceAll('\\', '/')
-    const lockfileFormat = lockfileFormats.find((f) =>
-      normalizedLockfilePath.endsWith(f.path),
-    )!
+    const lockfileFormat = [
+      ...lockfileFormats,
+      ...fallbackLockfileFormats,
+    ].find((f) => normalizedLockfilePath.endsWith(f.path))!
     if (lockfileFormat.checkPatchesDir) {
       // Default of https://github.com/ds300/patch-package
       const baseDir = lockfilePath.slice(0, -lockfileFormat.path.length)
@@ -1310,7 +1389,16 @@ function getLockfileHash(environment: Environment): string {
       )
       const stat = tryStatSync(fullPath)
       if (stat?.isDirectory()) {
-        content += stat.mtimeMs.toString()
+        // the patches directory's mtime only changes when entries are added
+        // or removed, so use each patch file's mtime to also detect in-place
+        // edits and overwrites of existing patch files
+        for (const name of fs.readdirSync(fullPath)) {
+          if (!name.endsWith('.patch')) continue
+          const fileStat = tryStatSync(path.join(fullPath, name))
+          if (fileStat?.isFile()) {
+            content += name + fileStat.mtimeMs.toString()
+          }
+        }
       }
     }
   }
@@ -1322,7 +1410,7 @@ function getDepHash(environment: Environment): {
   configHash: string
   hash: string
 } {
-  const lockfileHash = getLockfileHash(environment)
+  const lockfileHash = getLockfileHash(environment.config.root)
   const configHash = getConfigHash(environment)
   const hash = getHash(lockfileHash + configHash)
   return {
@@ -1419,7 +1507,7 @@ export async function cleanupDepsCacheStaleDirs(
 
 // The ISC License
 // Copyright (c) 2011-2022 Isaac Z. Schlueter, Ben Noordhuis, and Contributors
-// https://github.com/isaacs/node-graceful-fs/blob/main/LICENSE
+// https://github.com/isaacs/node-graceful-fs/blob/234379906b7d2f4c9cfeb412d2516f42b0fb4953/LICENSE
 
 // On Windows, A/V software can lock the directory, causing this
 // to fail with an EACCES or EPERM if the directory contains newly

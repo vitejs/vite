@@ -1,9 +1,10 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import {
   browserLogs,
   findAssetFile,
   getColor,
   isBuild,
+  isBundled,
   page,
   serverLogs,
 } from '~utils'
@@ -100,6 +101,12 @@ test('should load dynamic import with vars alias', async () => {
     .toMatch('hi')
 })
 
+test('should load dynamic import with vars subpath imports', async () => {
+  await expect
+    .poll(() => page.textContent('.dynamic-import-with-vars-subpath-imports'))
+    .toMatch('hi')
+})
+
 test('should load dynamic import with vars raw', async () => {
   await expect
     .poll(() => page.textContent('.dynamic-import-with-vars-raw'))
@@ -109,7 +116,7 @@ test('should load dynamic import with vars raw', async () => {
 test('should load dynamic import with vars url', async () => {
   await expect
     .poll(() => page.textContent('.dynamic-import-with-vars-url'))
-    .toMatch(isBuild ? 'data:text/javascript' : '/alias/url.js')
+    .toMatch(isBundled ? 'data:text/javascript' : '/alias/url.js')
 })
 
 test('should load dynamic import with vars worker', async () => {
@@ -135,6 +142,31 @@ test('should work with load ../ and contain itself directory', async () => {
     .toMatch('dynamic-import-nested-self-content')
 })
 
+test('dynamic import with await in the argument', async () => {
+  await expect
+    .poll(() => page.textContent('.dynamic-import-with-await-in-the-argument'))
+    .toMatch('hello')
+})
+
+// #22700: nested `import('a').then(() => import('b'))` where `a` has a CSS
+// side-effect dep — the outer import's CSS must still be loaded in build output
+test('should load css of nested dynamic import', async () => {
+  await expect
+    .poll(() => page.textContent('.then-css-outer'))
+    .toMatch('then-css-outer')
+  await expect.poll(() => getColor('.then-css-outer')).toBe('red')
+  await expect
+    .poll(() => page.textContent('.then-css-inner'))
+    .toMatch('then-css-inner')
+  await expect.poll(() => getColor('.then-css-inner')).toBe('green')
+})
+
+test('should handle object rest destructuring of a dynamic import', async () => {
+  await expect
+    .poll(() => page.textContent('.dynamic-import-rest'))
+    .toMatch('a rest-b rest-c')
+})
+
 test('should work a load path that contains parentheses.', async () => {
   await expect
     .poll(() =>
@@ -143,44 +175,33 @@ test('should work a load path that contains parentheses.', async () => {
     .toMatch('dynamic-import-with-vars-contains-parenthesis')
 })
 
-test.runIf(isBuild)(
-  'should rollup warn when static and dynamic import a module in same chunk',
-  async () => {
-    const log = serverLogs.join('\n')
-    expect(log).toContain(
-      'dynamic import will not move module into another chunk',
-    )
-    expect(log).toMatch(
-      /\(!\).*\/dynamic-import\/files\/mxd\.js is dynamically imported by/,
-    )
-    expect(log).toMatch(
-      /\(!\).*\/dynamic-import\/files\/mxd\.json is dynamically imported by/,
-    )
-    expect(log).not.toMatch(
-      /\(!\).*\/dynamic-import\/nested\/shared\.js is dynamically imported by/,
-    )
-  },
-)
-
 test('dynamic import treeshaken log', async () => {
-  const log = browserLogs.join('\n')
-  expect(log).toContain('treeshaken foo')
-  expect(log).toContain('treeshaken bar')
-  expect(log).toContain('treeshaken baz1')
-  expect(log).toContain('treeshaken baz2')
-  expect(log).toContain('treeshaken baz3')
-  expect(log).toContain('treeshaken baz4')
-  expect(log).toContain('treeshaken baz5')
-  expect(log).toContain('treeshaken baz6')
-  expect(log).toContain('treeshaken default')
-
-  expect(log).not.toContain('treeshaken removed')
+  const containLogs = [
+    'treeshaken foo',
+    'treeshaken bar',
+    'treeshaken baz1',
+    'treeshaken baz2',
+    'treeshaken baz3',
+    'treeshaken baz4',
+    'treeshaken baz5',
+    'treeshaken baz6',
+    'treeshaken default',
+  ]
+  for (const l of containLogs) {
+    expect(browserLogs).toContainEqual(expect.stringContaining(l))
+  }
+  expect(browserLogs).not.toContainEqual(
+    expect.stringContaining('treeshaken removed'),
+  )
 })
 
 test('dynamic import syntax parsing', async () => {
-  const log = browserLogs.join('\n')
-  expect(log).toContain('treeshaken syntax foo')
-  expect(log).toContain('treeshaken syntax default')
+  expect(browserLogs).toContainEqual(
+    expect.stringContaining('treeshaken syntax foo'),
+  )
+  expect(browserLogs).toContainEqual(
+    expect.stringContaining('treeshaken syntax default'),
+  )
 })
 
 test.runIf(isBuild)('dynamic import treeshaken file', async () => {
@@ -190,5 +211,51 @@ test.runIf(isBuild)('dynamic import treeshaken file', async () => {
 test.runIf(isBuild)('should not preload for non-analyzable urls', () => {
   const js = findAssetFile(/index-[-\w]{8}\.js$/)
   // should match e.g. await import(e.jss);o(".view",p===i)
-  expect(js).to.match(/\.jss\);/)
+  expect(js).toMatch(/\.jss\);/)
+})
+
+describe('dynamic import of a CommonJS dep', () => {
+  test('plain module.exports object', async () => {
+    await expect
+      .poll(() => page.textContent('.cjs-dynamic-plain-object'))
+      .toBe('ok')
+  })
+
+  test('webpack UMD', async () => {
+    await expect.poll(() => page.textContent('.cjs-dynamic-umd')).toBe('ok')
+  })
+
+  test('compiled from ESM, with the __esModule flag', async () => {
+    await expect
+      .poll(() => page.textContent('.cjs-dynamic-dep-cjs-compiled-from-esm'))
+      .toBe('ok')
+  })
+
+  test('compiled from CJS', async () => {
+    await expect
+      .poll(() => page.textContent('.cjs-dynamic-dep-cjs-compiled-from-cjs'))
+      .toBe('ok')
+  })
+
+  test('module.exports object with the __esModule flag', async () => {
+    await expect
+      .poll(() => page.textContent('.cjs-dynamic-dep-cjs-with-es-module-flag'))
+      .toBe('ok')
+  })
+
+  test('from an explicit CJS importer uses node interop', async () => {
+    await expect
+      .poll(() => page.textContent('.cjs-dynamic-importer-cjs'))
+      .toBe('ok')
+  })
+})
+
+test('dynamic import of a CommonJS dep from an ambiguous importer respects the __esModule flag', async () => {
+  await expect
+    .poll(() => page.textContent('.cjs-dynamic-importer-ambiguous'))
+    .toBe('ok')
+})
+
+test('dynamic named import from an ESM dep', async () => {
+  await expect.poll(() => page.textContent('.esm-dynamic-named')).toBe('ok')
 })

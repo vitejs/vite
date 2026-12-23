@@ -1,20 +1,18 @@
-import { cleanUrl, isWindows, slash, unwrapId } from '../shared/utils'
 import { SOURCEMAPPING_URL } from '../shared/constants'
-import { decodeBase64 } from './utils'
+import { cleanUrl, isWindows, slash, unwrapId } from '../shared/utils'
 import { DecodedMap } from './sourcemap/decoder'
 import type { ResolvedResult } from './types'
+import { decodeBase64 } from './utils'
 
-const MODULE_RUNNER_SOURCEMAPPING_REGEXP = new RegExp(
-  `//# ${SOURCEMAPPING_URL}=data:application/json;base64,(.+)`,
-)
+const MODULE_RUNNER_SOURCEMAPPING_PREFIX = `//# ${SOURCEMAPPING_URL}=data:application/json;base64,`
 
 export class EvaluatedModuleNode {
-  public importers = new Set<string>()
-  public imports = new Set<string>()
+  public importers: Set<string> = new Set()
+  public imports: Set<string> = new Set()
   public evaluated = false
   public meta: ResolvedResult | undefined
   public promise: Promise<any> | undefined
-  public exports: any | undefined
+  public exports: any
   public file: string
   public map: DecodedMap | undefined
 
@@ -27,9 +25,11 @@ export class EvaluatedModuleNode {
 }
 
 export class EvaluatedModules {
-  public readonly idToModuleMap = new Map<string, EvaluatedModuleNode>()
-  public readonly fileToModulesMap = new Map<string, Set<EvaluatedModuleNode>>()
-  public readonly urlToIdModuleMap = new Map<string, EvaluatedModuleNode>()
+  public readonly idToModuleMap: Map<string, EvaluatedModuleNode> = new Map()
+  public readonly fileToModulesMap: Map<string, Set<EvaluatedModuleNode>> =
+    new Map()
+  public readonly urlToIdModuleMap: Map<string, EvaluatedModuleNode> = new Map()
+  private readonly retainedSourceMaps = new Map<string, DecodedMap>()
 
   /**
    * Returns the module node by the resolved module ID. Usually, module ID is
@@ -75,6 +75,7 @@ export class EvaluatedModules {
       this.urlToIdModuleMap.set(url, moduleNode)
       return moduleNode
     }
+    this.retainedSourceMaps.delete(id)
     const moduleNode = new EvaluatedModuleNode(id, url)
     this.idToModuleMap.set(id, moduleNode)
     this.urlToIdModuleMap.set(url, moduleNode)
@@ -86,6 +87,7 @@ export class EvaluatedModules {
   }
 
   public invalidateModule(node: EvaluatedModuleNode): void {
+    this.retainedSourceMaps.delete(node.id)
     node.evaluated = false
     node.meta = undefined
     node.map = undefined
@@ -98,6 +100,29 @@ export class EvaluatedModules {
     node.imports.clear()
   }
 
+  public removeModule(
+    node: EvaluatedModuleNode,
+    options?: { retainSourceMap?: boolean },
+  ): void {
+    if (options?.retainSourceMap) {
+      const map = this.getModuleSourceMapById(node.id)
+      if (map) this.retainedSourceMaps.set(node.id, map)
+    } else {
+      this.retainedSourceMaps.delete(node.id)
+    }
+    this.fileToModulesMap.delete(node.file)
+    this.idToModuleMap.delete(node.id)
+    this.urlToIdModuleMap.delete(node.url)
+  }
+
+  /**
+   * Drops the source map that `removeModule` kept for `id`.
+   * @internal
+   */
+  public releaseSourceMap(id: string): void {
+    this.retainedSourceMaps.delete(id)
+  }
+
   /**
    * Extracts the inlined source map from the module code and returns the decoded
    * source map. If the source map is not inlined, it will return null.
@@ -105,12 +130,11 @@ export class EvaluatedModules {
    */
   getModuleSourceMapById(id: string): DecodedMap | null {
     const mod = this.getModuleById(id)
-    if (!mod) return null
+    if (!mod) return this.retainedSourceMaps.get(id) ?? null
     if (mod.map) return mod.map
     if (!mod.meta || !('code' in mod.meta)) return null
-    const mapString = MODULE_RUNNER_SOURCEMAPPING_REGEXP.exec(
-      mod.meta.code,
-    )?.[1]
+
+    const mapString = extractInlineSourceMap(mod.meta.code)
     if (!mapString) return null
     mod.map = new DecodedMap(JSON.parse(decodeBase64(mapString)), mod.file)
     return mod.map
@@ -120,7 +144,20 @@ export class EvaluatedModules {
     this.idToModuleMap.clear()
     this.fileToModulesMap.clear()
     this.urlToIdModuleMap.clear()
+    this.retainedSourceMaps.clear()
   }
+}
+
+// Plain string search rather than a regexp: it's about twice as fast, which
+// adds up on modules with large inline maps
+function extractInlineSourceMap(code: string): string | undefined {
+  const start = code.lastIndexOf(MODULE_RUNNER_SOURCEMAPPING_PREFIX)
+  if (start === -1) return
+  const dataStart = start + MODULE_RUNNER_SOURCEMAPPING_PREFIX.length
+  let dataEnd = code.indexOf('\n', dataStart)
+  if (dataEnd === -1) dataEnd = code.length
+  if (code.charCodeAt(dataEnd - 1) === 13 /* \r */) dataEnd--
+  return code.slice(dataStart, dataEnd)
 }
 
 // unique id that is not available as "$bare_import" like "test"
@@ -135,10 +172,9 @@ const prefixedBuiltins = new Set([
 // transform file url to id
 // virtual:custom -> virtual:custom
 // \0custom -> \0custom
-// /root/id -> /id
-// /root/id.js -> /id.js
-// C:/root/id.js -> /id.js
-// C:\root\id.js -> /id.js
+// node:fs -> fs
+// /@fs/C:/root/id.js => C:/root/id.js
+// file:///C:/root/id.js -> C:/root/id.js
 export function normalizeModuleId(file: string): string {
   if (prefixedBuiltins.has(file)) return file
 
@@ -149,5 +185,5 @@ export function normalizeModuleId(file: string): string {
     .replace(/^\/+/, '/')
 
   // if it's not in the root, keep it as a path, not a URL
-  return unixFile.replace(/^file:\//, '/')
+  return unixFile.replace(/^file:\/+/, isWindows ? '' : '/')
 }

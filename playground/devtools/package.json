@@ -1,0 +1,21 @@
+{
+  "name": "@vitejs/test-devtools",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "debug": "node --inspect-brk ../../packages/vite/bin/vite",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "vite": "workspace:*",
+    "@vitejs/devtools": "^0.9.2",
+    "@vitejs/devtools-vite": "^0.9.2",
+    "@vitejs/devtools-rolldown": "^0.9.2"
+  }
+}

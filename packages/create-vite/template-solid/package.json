@@ -9,10 +9,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "solid-js": "^1.9.7"
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
   },
   "devDependencies": {
-    "vite": "^7.0.0-beta.2",
-    "vite-plugin-solid": "^2.11.6"
+    "@solidjs/vite-plugin": "^3.0.1",
+    "vite": "^8.4.5"
   }
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import viteConfig from '../vite.config'
 import { page } from '~utils'
+import viteConfig from '../vite.config'
 
 const defines = viteConfig.define
 const envDefines = viteConfig.environments.client.define
@@ -108,4 +108,14 @@ test('replace constants on import.meta.env when it is a invalid json', async () 
       '.replace-undefined-constants-on-import-meta-env .import-meta-env-SOME_IDENTIFIER',
     ),
   ).toBe('true')
+})
+
+test('optional values are detected by pattern properly', async () => {
+  expect(await page.textContent('.optional-env')).toBe(
+    JSON.parse(defines['process.env.SOMEVAR']),
+  )
+})
+
+test('env import with query parameters works correctly', async () => {
+  expect(await page.textContent('.env-with-query')).toBe('success')
 })

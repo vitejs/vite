@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import path from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { port } from './serve'
 import { editFile, isServe, page } from '~utils'
+import { port, serverLogs } from './serve'
 
 const url = `http://localhost:${port}`
 
@@ -38,8 +39,34 @@ describe.runIf(isServe)('injected inline scripts', () => {
 
     // all proxied scripts return code
     for (const code of scriptContents) {
-      expect(code).toBeTruthy()
+      expect(code).not.toBe('')
     }
+  })
+})
+
+describe.runIf(isServe)('trailing slash html paths', () => {
+  test('pre-transforms relative module scripts from the trailing slash directory', async () => {
+    serverLogs.length = 0
+
+    const response = await fetch(`${url}/trailing-slash/dir/`)
+    expect(response.status).toBe(200)
+    await response.text()
+
+    await setTimeout(100) // wait for pre-transform to happen
+    expect(serverLogs).not.toContainEqual(
+      expect.stringContaining('Pre-transform error'),
+    )
+  })
+
+  test('loads relative module scripts from the trailing slash directory', async () => {
+    await page.goto(`${url}/trailing-slash/dir/`)
+
+    await expect
+      .poll(() => page.textContent('.relative-script'))
+      .toBe('relative module loaded')
+    await expect
+      .poll(() => page.textContent('.relative-parent-script'))
+      .toBe('relative parent module loaded')
   })
 })
 
@@ -73,7 +100,7 @@ describe.runIf(isServe)('stacktrace', () => {
         sourcemapsEnabled ? '' : ' not'
       } enabled in Node.js`, async () => {
         const testStacktraceFile = path.resolve(
-          __dirname,
+          import.meta.dirname,
           '../test-stacktrace.js',
         )
 
@@ -88,7 +115,7 @@ describe.runIf(isServe)('stacktrace', () => {
 
         const reg = new RegExp(
           path
-            .resolve(__dirname, '../src', `error-${ext}.${ext}`)
+            .resolve(import.meta.dirname, '../src', `error-${ext}.${ext}`)
             .replace(/\\/g, '\\\\') + ':2:9',
           'i',
         )

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import type { ResolvedConfig, UserConfig } from '../../config'
 import {
+  injectEsbuildHelpers,
   resolveEsbuildTranspileOptions,
   transformWithEsbuild,
 } from '../../plugins/esbuild'
@@ -21,8 +22,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: 'es2020',
       format: 'esm',
@@ -49,7 +49,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual(null)
+    expect(options).toBeNull()
   })
 
   test('resolve specific minify options', () => {
@@ -65,8 +65,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: undefined,
       format: 'esm',
@@ -96,8 +95,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: 'es2020',
       format: 'esm',
@@ -129,8 +127,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: undefined,
       format: 'esm',
@@ -162,8 +159,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'cjs',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: undefined,
       format: 'cjs',
@@ -194,8 +190,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'es',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: undefined,
       format: 'esm',
@@ -230,8 +225,7 @@ describe('resolveEsbuildTranspileOptions', () => {
       }),
       'cjs',
     )
-    expect(options).toEqual({
-      charset: 'utf8',
+    expect(options).toStrictEqual({
       loader: 'js',
       target: undefined,
       format: 'cjs',
@@ -254,8 +248,8 @@ describe('transformWithEsbuild', () => {
     const result = await transformWithEsbuild(`const foo = 'bar'`, '', {
       sourcemap: 'inline',
     })
-    expect(result?.code).toBeTruthy()
-    expect(result?.map).toBeTruthy()
+    expect(result?.code).toBeDefined()
+    expect(result?.map).toBeDefined()
   })
 
   test('correctly overrides TS configuration and applies automatic transform', async () => {
@@ -394,6 +388,42 @@ describe('transformWithEsbuild', () => {
       })
       expect(actual).toBe(defineForClassFieldsFalseTransformedCode)
     })
+  })
+})
+
+describe('injectEsbuildHelpers', () => {
+  test('injects helpers in IIFE format', () => {
+    const esbuildCode =
+      'var $=function(){};var MyLib=(function(){"use strict";return 42;})()'
+    const result = injectEsbuildHelpers(esbuildCode, 'iife')
+    expect(result).toBe(
+      'var MyLib=(function(){"use strict";var $=function(){};return 42;})()',
+    )
+  })
+
+  test('injects helpers in IIFE format (pre esbuild 0.25.9)', () => {
+    const esbuildCode =
+      'var $=function(){};var MyLib=function(){"use strict";return 42;}()'
+    const result = injectEsbuildHelpers(esbuildCode, 'iife')
+    expect(result).toBe(
+      'var MyLib=function(){"use strict";var $=function(){};return 42;}()',
+    )
+  })
+
+  test('injects helpers in UMD format', () => {
+    const esbuildCode =
+      'var $=function(){};(function(global){"use strict";return 42;})'
+    const result = injectEsbuildHelpers(esbuildCode, 'umd')
+    expect(result).toBe(
+      '(function(global){"use strict";var $=function(){};return 42;})',
+    )
+  })
+
+  test('handles helpers with special characters', () => {
+    const esbuildCode =
+      'var $$=function(){};var MyLib=(function(){"use strict";return 42;})()'
+    const result = injectEsbuildHelpers(esbuildCode, 'iife')
+    expect(result).toContain('"use strict";var $$=function(){};')
   })
 })
 

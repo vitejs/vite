@@ -4,6 +4,7 @@ export type HotPayload =
   | ConnectedPayload
   | PingPayload
   | UpdatePayload
+  | BundledDevUpdatePayload
   | FullReloadPayload
   | CustomPayload
   | ErrorPayload
@@ -22,9 +23,27 @@ export interface UpdatePayload {
   updates: Update[]
 }
 
+/**
+ * Full-bundle-mode update notification, the same for every client. The client
+ * computes the HMR boundaries itself from `changedIds` and requests the code it
+ * needs.
+ */
+export interface BundledDevUpdatePayload {
+  type: 'bundled-dev-update'
+  changedIds: string[]
+  /** Every module whose code changed in this update. The client drops its old factories. */
+  staleIds: string[]
+  /** The bundler generation of this update */
+  gen: number
+  /** Per-connection sequence number */
+  seq: number
+}
+
 export interface Update {
   type: 'js-update' | 'css-update'
+  /** Module URL of the HMR boundary */
   path: string
+  /** Module URL of the accepted module */
   acceptedPath: string
   timestamp: number
   /** @internal */
@@ -47,6 +66,12 @@ export interface FullReloadPayload {
   path?: string
   /** @internal */
   triggeredBy?: string
+  /**
+   * When set, only the bundling-fallback page acts on the reload;
+   * other pages ignore the message.
+   * @internal
+   */
+  ifFallback?: boolean
 }
 
 export interface CustomPayload {

@@ -3,8 +3,11 @@ import {
   findAssetFile,
   getColor,
   isBuild,
+  isBundled,
+  isBundledDev,
   listAssets,
   page,
+  readFile,
   readManifest,
 } from '~utils'
 
@@ -54,15 +57,34 @@ test('generates assets', async () => {
             'immutable-chunk-legacy: text/javascript',
             'polyfills-legacy: text/html',
           ].join('\n')
-        : [
-            'index: text/html',
-            'index-legacy: text/html',
-            'chunk-async: text/html',
-            'chunk-async-legacy: text/html',
-            'immutable-chunk: text/html',
-            'immutable-chunk-legacy: text/html',
-            'polyfills-legacy: text/html',
-          ].join('\n'),
+        : isBundledDev
+          ? [
+              // bundled dev serves the entry at /assets/index.js. That name
+              // has no hash, so the request finds it and gets JavaScript.
+              // Legacy chunks do not exist at all, because the legacy plugin
+              // only runs on build.
+              // Every other chunk name has a hash. A request for the plain
+              // name finds nothing and falls back to index.html.
+              // `immutable-chunk` gets a hash here too, because the dev bundle
+              // ignores `build.rolldownOptions.output` naming. Whether it
+              // should ignore it is still undecided (vitejs/vite#23028).
+              'index: text/javascript',
+              'index-legacy: text/html',
+              'chunk-async: text/html',
+              'chunk-async-legacy: text/html',
+              'immutable-chunk: text/html',
+              'immutable-chunk-legacy: text/html',
+              'polyfills-legacy: text/html',
+            ].join('\n')
+          : [
+              'index: text/html',
+              'index-legacy: text/html',
+              'chunk-async: text/html',
+              'chunk-async-legacy: text/html',
+              'immutable-chunk: text/html',
+              'immutable-chunk-legacy: text/html',
+              'polyfills-legacy: text/html',
+            ].join('\n'),
     )
 })
 
@@ -78,7 +100,7 @@ test('should load dynamic import with css', async () => {
 
 test('asset url', async () => {
   expect(await page.textContent('#asset-path')).toMatch(
-    isBuild ? /\/assets\/vite-[-\w]+\.svg/ : '/vite.svg',
+    isBundled ? /\/assets\/vite-[-\w]+\.svg/ : '/vite.svg',
   )
 })
 
@@ -106,11 +128,10 @@ describe.runIf(isBuild)('build', () => {
     )
   })
 
-  test('should minify legacy chunks with terser', async () => {
-    // This is a ghetto heuristic, but terser output seems to reliably start
-    // with one of the following, and non-terser output (including unminified or
-    // esbuild-minified) does not!
-    const terserPattern = /^(?:!function|System.register)/
+  test('should minify legacy chunks', async () => {
+    // This is a ghetto heuristic, but Oxc output seems to reliably include
+    // this code
+    const terserPattern = /,function\(e,/
 
     expect(findAssetFile(/chunk-async-legacy/)).toMatch(terserPattern)
     expect(findAssetFile(/chunk-async(?!-legacy)/)).not.toMatch(terserPattern)
@@ -123,34 +144,38 @@ describe.runIf(isBuild)('build', () => {
     expect(findAssetFile(/polyfills-legacy/)).toMatch(terserPattern)
   })
 
-  test('should emit css file', async () => {
-    expect(
-      listAssets().some((filename) => filename.endsWith('.css')),
-    ).toBeTruthy()
+  test('should not use newer syntax when minifying legacy chunks', () => {
+    // The playground targets IE 11, so babel lowers the legacy chunks to ES5.
+    // The minifier must not reintroduce syntax newer than its `es2015` compress
+    // target: `try {} catch (e) {}` must not be collapsed to `try {} catch {}`
+    // (ES2019) and optional chaining (ES2020) must not appear.
+    const mainLegacyChunk = findAssetFile(/chunk-main-legacy/)
+    expect(mainLegacyChunk).toMatch(/catch\s*\(/)
+    expect(mainLegacyChunk).not.toMatch(/catch\s*\{/)
+    expect(mainLegacyChunk).not.toMatch(/\w\?\.\w/)
+  })
+
+  test('minifies CSS for the IE 11 target', () => {
+    const { file } = readManifest()['style.css']
+    expect(readFile(`dist/${file}`)).toContain('-ms-user-select:none')
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {
-    expect(findAssetFile(/polyfills-legacy/)).toMatch('"structuredClone"')
-    expect(findAssetFile(/polyfills-[-\w]{8}\./)).toMatch('"structuredClone"')
+    expect(findAssetFile(/polyfills-legacy/)).toMatch('`structuredClone`')
+    expect(findAssetFile(/polyfills-[-\w]{8}\./)).toMatch('`structuredClone`')
   })
 
   test('should generate legacy sourcemap file', async () => {
-    expect(
-      listAssets().some((filename) =>
-        /index-legacy-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-legacy-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/chunk-main-legacy\.[-\w]{8}\.js\.map$/),
+    )
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-legacy-[-\w]{8}\.js\.map$/),
+    )
     // also for modern polyfills
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-[-\w]{8}\.js\.map$/),
+    )
   })
 
   test('should have only modern entry files guarded', async () => {
@@ -160,5 +185,15 @@ describe.runIf(isBuild)('build', () => {
 
     expect(findAssetFile(/chunk-async(?!-legacy)/)).not.toMatch(guard)
     expect(findAssetFile(/index-legacy/)).not.toMatch(guard)
+  })
+
+  test('should not include preload helper in legacy chunks', async () => {
+    expect(
+      listAssets().filter(
+        (filename) =>
+          filename.includes('-legacy') &&
+          readFile(`dist/assets/${filename}`).includes('Unable to preload'),
+      ),
+    ).toStrictEqual([])
   })
 })

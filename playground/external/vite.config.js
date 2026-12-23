@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { defineConfig } from 'vite'
 
 const npmDirectServeConfig = {
-  '/vue@3.4.38.js': 'vue34/dist/vue.runtime.esm-browser.js',
+  '/vue@3.5.42.js': 'vue35/dist/vue.runtime.esm-browser.js',
   '/slash@5.js': 'slash5/index.js',
 }
 /** @type {import('vite').Connect.NextHandleFunction} */
@@ -27,8 +28,13 @@ export default defineConfig({
   },
   build: {
     minify: false,
-    rollupOptions: {
+    rolldownOptions: {
       external: ['vue', 'slash3', 'slash5'],
+      transform: {
+        inject: {
+          require: path.resolve(import.meta.dirname, 'src/require-polyfill.js'),
+        },
+      },
     },
     commonjsOptions: {
       esmExternals: ['vue', 'slash5'],

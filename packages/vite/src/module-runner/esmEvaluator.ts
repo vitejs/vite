@@ -9,11 +9,14 @@ import {
   ssrImportKey,
   ssrImportMetaKey,
   ssrModuleExportsKey,
+  ssrRolldownRuntimeKey,
 } from './constants'
 import type { ModuleEvaluator, ModuleRunnerContext } from './types'
 
 export class ESModulesEvaluator implements ModuleEvaluator {
-  public readonly startOffset = getAsyncFunctionDeclarationPaddingLineCount()
+  public readonly startOffset: number =
+    // +1 for the `"use strict";` directive placed on its own line below
+    getAsyncFunctionDeclarationPaddingLineCount() + 1
 
   async runInlinedModule(
     context: ModuleRunnerContext,
@@ -27,8 +30,10 @@ export class ESModulesEvaluator implements ModuleEvaluator {
       ssrDynamicImportKey,
       ssrExportAllKey,
       ssrExportNameKey,
-      // source map should already be inlined by Vite
-      '"use strict";' + code,
+      ssrRolldownRuntimeKey,
+      // source map should already be inlined by Vite.
+      // Place "use strict" on its own line to avoid shifting the column numbers
+      '"use strict";\n' + code,
     )
 
     await initModule(
@@ -38,6 +43,7 @@ export class ESModulesEvaluator implements ModuleEvaluator {
       context[ssrDynamicImportKey],
       context[ssrExportAllKey],
       context[ssrExportNameKey],
+      context[ssrRolldownRuntimeKey],
     )
 
     Object.seal(context[ssrModuleExportsKey])

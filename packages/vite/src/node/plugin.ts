@@ -1,33 +1,44 @@
 import type {
   CustomPluginOptions,
+  ImportKind,
   LoadResult,
   MinimalPluginContext,
+  ModuleTypeFilter,
   ObjectHook,
   PluginContext,
   PluginContextMeta,
+  LoadExtraOptions,
   ResolveIdResult,
-  Plugin as RollupPlugin,
+  Plugin as RolldownPlugin,
+  RolldownMagicString,
+  ResolveIdExtraOptions,
   TransformPluginContext,
   TransformResult,
-} from 'rollup'
+} from 'rolldown'
+import type { ESTree } from 'rolldown/utils'
+import type { PartialEnvironment } from './baseEnvironment'
+import type { BuildAppHook } from './build'
 import type {
   ConfigEnv,
   EnvironmentOptions,
   ResolvedConfig,
   UserConfig,
 } from './config'
-import type { ServerHook } from './server'
-import type { BuildAppHook } from './build'
-import type { IndexHtmlTransform } from './plugins/html'
-import type { EnvironmentModuleNode } from './server/moduleGraph'
-import type { ModuleNode } from './server/mixedModuleGraph'
-import type { HmrContext, HotUpdateOptions } from './server/hmr'
-import type { DevEnvironment } from './server/environment'
 import type { Environment } from './environment'
-import type { PartialEnvironment } from './baseEnvironment'
-import type { PreviewServerHook } from './preview'
-import { arraify, asyncFlatten } from './utils'
+import type { IndexHtmlTransform } from './plugins/html'
 import type { StringFilter } from './plugins/pluginFilter'
+import type { ClosePreviewServerHook, PreviewServerHook } from './preview'
+import type { CloseServerHook, ServerHook } from './server'
+import type { DevEnvironment } from './server/environment'
+import type { HmrContext, HotUpdateOptions } from './server/hmr'
+import type { ModuleNode } from './server/mixedModuleGraph'
+import type { EnvironmentModuleNode } from './server/moduleGraph'
+import { arraify, asyncFlatten } from './utils'
+
+// TODO: use type from `rolldown`
+type TransformExtraOptions = Parameters<
+  Extract<RolldownPlugin['transform'], Function>
+>[2]
 
 /**
  * Vite plugins extends the Rollup plugin interface with a few extra
@@ -67,16 +78,20 @@ export interface PluginContextMetaExtension {
   viteVersion: string
 }
 
-export interface ConfigPluginContext
-  extends Omit<MinimalPluginContext, 'meta' | 'environment'> {
+export interface ConfigPluginContext extends Omit<
+  MinimalPluginContext,
+  'meta' | 'environment'
+> {
   meta: Omit<PluginContextMeta, 'watchMode'>
 }
 
-export interface MinimalPluginContextWithoutEnvironment
-  extends Omit<MinimalPluginContext, 'environment'> {}
+export interface MinimalPluginContextWithoutEnvironment extends Omit<
+  MinimalPluginContext,
+  'environment'
+> {}
 
-// Augment Rollup types to have the PluginContextExtension
-declare module 'rollup' {
+// Augment Rolldown types to have the PluginContextExtension
+declare module 'rolldown' {
   export interface MinimalPluginContext extends PluginContextExtension {}
   export interface PluginContextMeta extends PluginContextMetaExtension {}
 }
@@ -87,11 +102,11 @@ declare module 'rollup' {
  * once per each environment allowing users to have completely different plugins
  * for each of them. The constructor gets the resolved environment after the server
  * and builder has already been created simplifying config access and cache
- * management for for environment specific plugins.
+ * management for environment specific plugins.
  * Environment Plugins are closer to regular rollup plugins. They can't define
  * app level hooks (like config, configResolved, configureServer, etc).
  */
-export interface Plugin<A = any> extends RollupPlugin<A> {
+export interface Plugin<A = any> extends RolldownPlugin<A> {
   /**
    * Perform custom handling of HMR updates.
    * The handler receives an options containing changed filename, timestamp, a
@@ -125,15 +140,14 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
       this: PluginContext,
       source: string,
       importer: string | undefined,
-      options: {
-        attributes: Record<string, string>
-        custom?: CustomPluginOptions
-        ssr?: boolean
+      options: Omit<ResolveIdExtraOptions, 'kind'> & {
+        kind?: ImportKind
+        /** Vite-only option to indicate SSR mode */
+        ssr?: boolean | undefined
         /**
          * @internal
          */
-        scan?: boolean
-        isEntry: boolean
+        scan?: boolean | undefined
       },
     ) => Promise<ResolveIdResult> | ResolveIdResult,
     { filter?: { id?: StringFilter<RegExp> } }
@@ -142,12 +156,9 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
     (
       this: PluginContext,
       id: string,
-      options?: {
-        ssr?: boolean
-        /**
-         * @internal
-         */
-        html?: boolean
+      options: LoadExtraOptions & {
+        /** Vite-only option to indicate SSR mode */
+        ssr?: boolean | undefined
       },
     ) => Promise<LoadResult> | LoadResult,
     { filter?: { id?: StringFilter } }
@@ -157,11 +168,30 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
       this: TransformPluginContext,
       code: string,
       id: string,
-      options?: {
-        ssr?: boolean
+      options: TransformExtraOptions & {
+        /** Vite-only option to indicate SSR mode */
+        ssr?: boolean | undefined
+        /**
+         * A lazily-created MagicString instance for the module's code.
+         * Only available during build.
+         * @experimental
+         */
+        magicString?: RolldownMagicString | undefined
+        /**
+         * The lazily-parsed AST of the module's code.
+         * Only available during build.
+         * @experimental
+         */
+        ast?: ESTree.Program | undefined
       },
     ) => Promise<TransformResult> | TransformResult,
-    { filter?: { id?: StringFilter; code?: StringFilter } }
+    {
+      filter?: {
+        id?: StringFilter
+        code?: StringFilter
+        moduleType?: ModuleTypeFilter
+      }
+    }
   >
   /**
    * Opt-in this plugin into the shared plugins pipeline.
@@ -180,6 +210,14 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
    * @experimental
    */
   perEnvironmentStartEndDuringDev?: boolean
+  /**
+   * Opt-in this plugin into per-environment watchChange during dev.
+   * For backward-compatibility, the watchChange hook is called only once during
+   * dev, for the client environment. Plugins can opt-in to be called
+   * per-environment, aligning with the watchChange hook behavior.
+   * @experimental
+   */
+  perEnvironmentWatchChangeDuringDev?: boolean
   /**
    * Enforce plugin invocation tier similar to webpack loaders. Hooks ordering
    * is still subject to the `order` property in the hook object.
@@ -286,6 +324,20 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
    */
   configurePreviewServer?: ObjectHook<PreviewServerHook>
   /**
+   * Run logic when the server is restarted or closed. The hook receives a
+   * `reason` that is `'restart'` when the server is restarting and `'close'`
+   * when it is closing.
+   *
+   * The hooks are called after the server is torn down. Hooks can be async
+   * functions and will be called in parallel.
+   */
+  closeServer?: ObjectHook<CloseServerHook>
+  /**
+   * Same as `closeServer` but for the preview server. The preview server never
+   * restarts, so no `reason` is provided.
+   */
+  closePreviewServer?: ObjectHook<ClosePreviewServerHook>
+  /**
    * Transform index.html.
    * The hook receives the following arguments:
    *
@@ -333,6 +385,23 @@ export interface Plugin<A = any> extends RollupPlugin<A> {
       ctx: HmrContext,
     ) => Array<ModuleNode> | void | Promise<Array<ModuleNode> | void>
   >
+
+  /**
+   * This hook is not supported by Rolldown yet. But the type is declared for compatibility.
+   *
+   * @deprecated This hook is **not** deprecated. It is marked as deprecated just to make it clear that this hook is currently a no-op.
+   */
+  shouldTransformCachedModule?: ObjectHook<
+    (
+      this: PluginContext,
+      options: {
+        code: string
+        id: string
+        meta: CustomPluginOptions
+        moduleSideEffects: boolean | 'no-treeshake'
+      },
+    ) => boolean | null | void
+  >
 }
 
 export type HookHandler<T> = T extends ObjectHook<infer H> ? H : T
@@ -345,7 +414,19 @@ type Thenable<T> = T | Promise<T>
 
 export type FalsyPlugin = false | null | undefined
 
-export type PluginOption = Thenable<Plugin | FalsyPlugin | PluginOption[]>
+export type PluginOption = Thenable<
+  | Plugin
+  | { name: string } // for rollup plugin compatibility
+  | FalsyPlugin
+  | PluginOption[]
+>
+
+const ignoredEnvironmentPluginHooks = [
+  'config',
+  'configEnvironment',
+  'configureServer',
+  'configResolved',
+] as const
 
 export async function resolveEnvironmentPlugins(
   environment: PartialEnvironment,
@@ -358,11 +439,20 @@ export async function resolveEnvironmentPlugins(
         continue
       }
       if (applied !== true) {
-        environmentPlugins.push(
-          ...((await asyncFlatten(arraify(applied))).filter(
-            Boolean,
-          ) as Plugin[]),
-        )
+        const appliedPlugins = (await asyncFlatten(arraify(applied))).filter(
+          Boolean,
+        ) as Plugin[]
+        for (const appliedPlugin of appliedPlugins) {
+          const ignoredHooks = ignoredEnvironmentPluginHooks.filter(
+            (hook) => appliedPlugin[hook],
+          )
+          if (ignoredHooks.length > 0) {
+            environment.logger.warnOnce(
+              `Plugin "${appliedPlugin.name}" defines Vite-specific hooks (${ignoredHooks.join(', ')}) in a plugin returned from applyToEnvironment. These hooks will be ignored.`,
+            )
+          }
+        }
+        environmentPlugins.push(...appliedPlugins)
         continue
       }
     }

@@ -5,10 +5,10 @@ import type {
 } from 'node:http'
 import path from 'node:path'
 import convertSourceMap from 'convert-source-map'
-import getEtag from 'etag'
-import type { SourceMap } from 'rollup'
 import MagicString from 'magic-string'
+import type { SourceMap } from 'rolldown'
 import { createDebugger, removeTimestampQuery } from '../utils'
+import { getEtag } from './etag'
 import { getCodeWithSourcemap } from './sourcemap'
 
 const debug = createDebugger('vite:send', {
@@ -86,12 +86,16 @@ export function send(
           source: path.basename(urlWithoutTimestamp),
           hires: 'boundary',
           includeContent: true,
-        }),
+        }) as SourceMap,
       )
     }
   }
 
   res.statusCode = 200
-  res.end(content)
+  if (req.method === 'HEAD') {
+    res.end()
+  } else {
+    res.end(content)
+  }
   return
 }

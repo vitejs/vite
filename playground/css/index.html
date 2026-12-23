@@ -1,10 +1,16 @@
 <link rel="stylesheet" href="./linked.css" />
+<!-- The query supplies the language, as it does for Vue SFC style requests. -->
+<link
+  rel="stylesheet"
+  href="./linked-query.scss-source?vue&type=style&index=0&lang.scss"
+/>
 
 <div class="wrapper">
   <h1>CSS</h1>
 
   <p class="linked">&lt;link&gt;: This should be blue</p>
   <p class="linked-at-import">@import in &lt;link&gt;: This should be red</p>
+  <p class="linked-query">Stylesheet with bare query flags</p>
 
   <p class="imported">import from js: This should be green</p>
   <p class="imported-at-import">
@@ -24,6 +30,9 @@
     <span class="nesting">PostCSS nesting plugin: this should be pink</span>
   </p>
   <p class="inject-url">PostCSS plugin: this should have a background image</p>
+  <p class="inject-url-once-exit">
+    PostCSS plugin injecting at OnceExit: this should have a background image
+  </p>
 
   <p class="sass">SASS: This should be orange</p>
   <p class="sass-at-import">
@@ -35,6 +44,9 @@
   </p>
   <p class="sass-at-import-relative">
     @import from SASS relative: This should be olive and have bg image
+  </p>
+  <p class="sass-at-import-replacement-alias">
+    @import with replacement alias from SASS: This should be olive
   </p>
   <p class="sass-partial">@import from SASS _partial: This should be orchid</p>
   <p class="sass-url-starts-with-variable">url starts with variable</p>
@@ -155,6 +167,11 @@
     <span class="layers-green">green</span>
   </p>
 
+  <p>
+    External CSS:
+    <span class="icon--mdi-light icon--mdi-light--help-circle"></span>
+  </p>
+
   <p class="css-dep">
     @import dependency w/ style entrypoints: this should be purple
   </p>
@@ -167,6 +184,13 @@
   </p>
   <p class="css-dep-exports-sass">
     @import dependency w/ sass export mapping: this should be orange
+  </p>
+  <p class="css-dep-exports-deep-sass">
+    @import dependency w/ sass export mapping (deep): this should be orange
+  </p>
+  <p class="css-dep-exports-partial-sass">
+    @import dependency w/ sass export wildcard mapping to a `_partial.scss`:
+    this should be orange
   </p>
 
   <p class="css-proxy-dep">
@@ -212,6 +236,7 @@
   <pre class="inlined-code"></pre>
 
   <p class="url-imported-css">URL Support</p>
+  <p class="url-import-dependency">CSS imported by URL stylesheet</p>
 
   <p>Raw Support</p>
   <pre class="raw-imported-css"></pre>
@@ -229,6 +254,13 @@
 
   <p>Imports field</p>
   <p class="imports-field">import '#imports': this should be red</p>
+  <p class="imports-field-url">
+    url('#logo'): this should have a background image
+  </p>
+  <p class="imports-field-pattern-url">
+    url('#assets/ok.png'): this should have a background image
+  </p>
+  <p class="imports-field-fragment">Local SVG fragment reference</p>
 </div>
 <style>
   @import url(./imported.scss);

@@ -18,6 +18,18 @@
   <span class="result"></span>
 </div>
 
+<div class="hmr-wasm">
+  <h3>?init HMR, result should be 42, then 24 after the file is replaced</h3>
+  <span class="result"></span>
+</div>
+
+<div class="hmr-source-wasm">
+  <h3>
+    import source, result should be 42, then 24 after the file is replaced
+  </h3>
+  <span class="result"></span>
+</div>
+
 <div>
   <h3>Importing as URL</h3>
   <span class="url"></span>
@@ -28,15 +40,108 @@
   <span class="result"></span>
 </div>
 
+<div class="direct-wasm">
+  <h3>Direct wasm import, result should be 3</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-reserved-names">
+  <h3>Direct wasm import with reserved export names</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-with-imports">
+  <h3>Direct wasm import with wasm imports, result should be 42</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-global">
+  <h3>Direct wasm import of a global, result should be 42 (number)</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-global-import">
+  <h3>wasm importing a global from another wasm, result should be 43</h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-mutable-global-import">
+  <h3>
+    wasm reading a mutable global mutated by another wasm, result should be 9
+  </h3>
+  <span class="result"></span>
+</div>
+
+<div class="direct-wasm-string-builtins">
+  <h3>
+    wasm using js-string builtins and imported string constants, result should
+    be 5
+  </h3>
+  <span class="result"></span>
+</div>
+
+<div class="source-phase-wasm">
+  <h3>Source phase import, result should be 3</h3>
+  <span class="result"></span>
+</div>
+
+<div class="source-phase-wasm-dynamic">
+  <h3>Dynamic source phase import, result should be 7</h3>
+  <span class="result"></span>
+</div>
+
+<div class="source-phase-wasm-with-imports">
+  <h3>Source phase import instantiated with imports, result should be 42</h3>
+  <span class="result"></span>
+</div>
+
 <script type="module">
-  import light from './light.wasm?init'
+  import { add } from './add.wasm'
+  import source addModule from './add.wasm'
+  import { getAnswerPlusOne, readCounter } from './global-consumer.wasm'
+  import { answer } from './global.wasm'
+  import { bumpCounter } from './global.wasm'
   import heavy from './heavy.wasm?init'
+  import source hmrSourceModule from './hmr.wasm'
+  import { getResult } from './imports.js'
+  import { imported_func } from './imports.js'
+  import { exported_func } from './light-with-imports.wasm'
+  import source lightWithImportsModule from './light-with-imports.wasm'
+  import light from './light.wasm?init'
+  import {
+    arguments as argumentsValue,
+    await as awaitValue,
+    eval as evalValue,
+  } from './reserved-names.wasm'
+  import { helloLength } from './string-constants.wasm'
   import myWorker from './worker?worker'
 
   const w = new myWorker()
   w.addEventListener('message', (ev) => {
     text('.worker-wasm .result', ev.data.result)
   })
+
+  text('.direct-wasm .result', add(1, 2))
+  text(
+    '.direct-wasm-reserved-names .result',
+    `${argumentsValue()} ${awaitValue()} ${evalValue()}`,
+  )
+
+  exported_func()
+  text('.direct-wasm-with-imports .result', getResult())
+
+  text('.direct-wasm-global .result', `${answer} ${typeof answer}`)
+  text('.direct-wasm-global-import .result', getAnswerPlusOne())
+
+  // The mutable global is a single live cell shared between the two wasm
+  // modules: mutating it from one is observed by the other (7 + 2 = 9).
+  bumpCounter()
+  bumpCounter()
+  text('.direct-wasm-mutable-global-import .result', readCounter())
+
+  // 'hello'.length, where 'hello' is an engine-provided imported string constant
+  // and `length` is a js-string builtin.
+  text('.direct-wasm-string-builtins .result', helloLength())
 
   async function testWasm(init, resultElement) {
     const { exported_func } = await init({
@@ -77,6 +182,48 @@
       )
     })
 
+  import hmrInit from './hmr.wasm?init'
+  testWasm(hmrInit, document.querySelector('.hmr-wasm .result'))
+  import.meta.hot?.accept('./hmr.wasm?init', (m) => {
+    testWasm(m.default, document.querySelector('.hmr-wasm .result'))
+  })
+
+  async function testSourceWasm(module, resultElement) {
+    const instance = await WebAssembly.instantiate(module, {
+      imports: {
+        imported_func: (result) => (resultElement.textContent = result),
+      },
+    })
+    instance.exports.exported_func()
+  }
+
+  testSourceWasm(
+    hmrSourceModule,
+    document.querySelector('.hmr-source-wasm .result'),
+  )
+
   import lightUrl from './light.wasm?url'
   text('.url', lightUrl)
+
+  ;(async () => {
+    const addInstance = await WebAssembly.instantiate(addModule)
+    text('.source-phase-wasm .result', addInstance.exports.add(1, 2))
+  })()
+
+  ;(async () => {
+    const dynamicModule = await import.source('./add.wasm')
+    const dynamicInstance = await WebAssembly.instantiate(dynamicModule)
+    text(
+      '.source-phase-wasm-dynamic .result',
+      dynamicInstance.exports.add(3, 4),
+    )
+  })()
+
+  ;(async () => {
+    const lwiInstance = await WebAssembly.instantiate(lightWithImportsModule, {
+      './imports.js': { imported_func },
+    })
+    lwiInstance.exports.exported_func()
+    text('.source-phase-wasm-with-imports .result', getResult())
+  })()
 </script>

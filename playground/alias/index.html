@@ -5,6 +5,7 @@
 <p class="regex"></p>
 <p class="dep"></p>
 <p class="from-script-src"></p>
+<p class="url-conflict"></p>
 <p class="aliased-module"></p>
 <p class="custom-resolver"></p>
 
@@ -13,11 +14,12 @@
 <script type="module">
   // no node: protocol intentionally
   import { msg as fsMsg } from 'fs'
-  import { msg as fsDirMsg } from 'fs-dir/test'
-  import { msg as regexMsg } from 'regex/test'
-  import { msg as depMsg } from 'dep'
+  import { msg as urlConflictMsg } from '//url_conflict.js'
   import { msg as moduleMsg } from 'aliased-module/index.js'
   import { msg as customResolverMsg } from 'custom-resolver'
+  import { msg as depMsg } from 'dep'
+  import { msg as fsDirMsg } from 'fs-dir/test'
+  import { msg as regexMsg } from 'regex/test'
 
   function text(el, text) {
     document.querySelector(el).textContent = text
@@ -28,10 +30,11 @@
   text('.regex', regexMsg + ' via regex')
   text('.dep', depMsg)
   text('.aliased-module', moduleMsg)
+  text('.url-conflict', urlConflictMsg)
   text('.custom-resolver', customResolverMsg)
 
-  import { createApp } from 'vue'
   import { ref } from 'foo'
+  import { createApp } from 'vue'
   // vue is aliased to the full browser build AND optimized.
   // should resolve as expected
   createApp({

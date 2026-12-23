@@ -1,6 +1,6 @@
 import { styleText } from 'node:util'
-import type { Logger } from './logger'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from './config'
+import type { Logger } from './logger'
 import type { Plugin } from './plugin'
 
 const environmentColors = ['blue', 'magenta', 'green', 'gray'] as const
@@ -55,6 +55,7 @@ export class PartialEnvironment {
     )
     const environment = styleText('dim', `(${this.name})`)
     const colorIndex =
+      // oxlint-disable-next-line typescript/no-misused-spread - special chars doesn't matter when calculating color index
       [...this.name].reduce((acc, c) => acc + c.charCodeAt(0), 0) %
       environmentColors.length
     const infoColor = environmentColors[colorIndex || 0]

@@ -1,8 +1,8 @@
 // this is automatically detected by playground/vitestSetup.ts and will replace
 // the default e2e test serve behavior
 
-import path from 'node:path'
 import http from 'node:http'
+import path from 'node:path'
 import sirv from 'sirv'
 import {
   isBuild,
@@ -13,6 +13,8 @@ import {
   setViteUrl,
   viteTestUrl,
 } from '~utils'
+
+const dirname = import.meta.dirname
 
 export const port = ports.lib
 
@@ -54,58 +56,61 @@ export async function serve(): Promise<{ close(): Promise<void> }> {
     await build({
       root: rootDir,
       logLevel: 'silent',
-      configFile: path.resolve(__dirname, '../vite.config.js'),
+      configFile: path.resolve(dirname, '../vite.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.dyimport.config.js'),
+      configFile: path.resolve(dirname, '../vite.dyimport.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.multiple-output.config.js'),
+      configFile: path.resolve(rootDir, 'vite.multiple-output.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.nominify.config.js'),
+      configFile: path.resolve(dirname, '../vite.nominify.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(
-        __dirname,
-        '../vite.helpers-injection.config.js',
-      ),
+      configFile: path.resolve(dirname, '../vite.helpers-injection.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.named-exports.config.js'),
+      configFile: path.resolve(dirname, '../vite.named-exports.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.css-single-entry.config.js'),
+      configFile: path.resolve(dirname, '../vite.css-single-entry.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.css-multi-entry.config.js'),
+      configFile: path.resolve(dirname, '../vite.css-multi-entry.config.js'),
     })
 
     await build({
       root: rootDir,
       logLevel: 'warn', // output esbuild warns
-      configFile: path.resolve(__dirname, '../vite.css-code-split.config.js'),
+      configFile: path.resolve(dirname, '../vite.css-code-split.config.js'),
+    })
+
+    await build({
+      root: rootDir,
+      logLevel: 'warn', // output esbuild warns
+      configFile: path.resolve(dirname, '../vite.terser.config.js'),
     })
 
     // start static file server

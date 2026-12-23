@@ -1,6 +1,6 @@
+import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
-import tailwindcss from '@tailwindcss/vite'
 
 function delayIndexCssPlugin(): Plugin {
   let server
@@ -21,7 +21,7 @@ function delayIndexCssPlugin(): Plugin {
 export default defineConfig({
   resolve: {
     alias: {
-      '/@': __dirname,
+      '/@': import.meta.dirname,
     },
   },
   build: {

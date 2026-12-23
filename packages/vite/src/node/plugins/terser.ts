@@ -1,11 +1,13 @@
+import { pathToFileURL } from 'node:url'
+import { WorkerWithFallback } from 'artichokie'
 import type {
   TerserMinifyOptions,
   TerserMinifyOutput,
-} from 'types/internal/terserOptions'
-import { WorkerWithFallback } from 'artichokie'
-import type { Plugin } from '../plugin'
+} from '#types/internal/terserOptions'
 import type { ResolvedConfig } from '..'
-import { requireResolveFromRootWithFallback } from '../utils'
+import { nodeResolveWithVite } from '../nodeResolve'
+import type { Plugin } from '../plugin'
+import { _dirname, generateCodeFrame } from '../utils'
 
 export interface TerserOptions extends TerserMinifyOptions {
   /**
@@ -18,22 +20,19 @@ export interface TerserOptions extends TerserMinifyOptions {
 }
 
 let terserPath: string | undefined
-const loadTerserPath = (root: string) => {
+function loadTerserPath(root: string) {
   if (terserPath) return terserPath
-  try {
-    terserPath = requireResolveFromRootWithFallback(root, 'terser')
-  } catch (e) {
-    if (e.code === 'MODULE_NOT_FOUND') {
-      throw new Error(
-        'terser not found. Since Vite v3, terser has become an optional dependency. You need to install it.',
-      )
-    } else {
-      const message = new Error(`terser failed to load:\n${e.message}`)
-      message.stack = e.stack + '\n' + message.stack
-      throw message
-    }
-  }
-  return terserPath
+
+  // Try resolve from project root first, then the current vite installation path
+  const resolved =
+    nodeResolveWithVite('terser', undefined, { root }) ??
+    nodeResolveWithVite('terser', _dirname, { root })
+  if (resolved) return (terserPath = resolved)
+
+  // Error if we can't find the package
+  throw new Error(
+    'terser not found. Since Vite v3, terser has become an optional dependency. You need to install it.',
+  )
 }
 
 export function terserPlugin(config: ResolvedConfig): Plugin {
@@ -47,10 +46,14 @@ export function terserPlugin(config: ResolvedConfig): Plugin {
           code: string,
           options: TerserMinifyOptions,
         ) => {
-          // test fails when using `import`. maybe related: https://github.com/nodejs/node/issues/43205
-          // eslint-disable-next-line no-restricted-globals -- this function runs inside cjs
-          const terser = require(terserPath)
-          return terser.minify(code, options) as TerserMinifyOutput
+          const terser: typeof import('terser') = await import(terserPath)
+          try {
+            return (await terser.minify(code, options)) as TerserMinifyOutput
+          } catch (e) {
+            // convert to a plain object as additional properties of Error instances are not
+            // sent back to the main thread
+            throw { stack: e.stack /* stack is non-enumerable */, ...e }
+          }
         },
       {
         shouldUseFake(_terserPath, _code, options) {
@@ -60,7 +63,8 @@ export function terserPlugin(config: ResolvedConfig): Plugin {
                 (typeof options.mangle.properties === 'object' &&
                   options.mangle.properties.nth_identifier?.get))) ||
             typeof options.format?.comments === 'function' ||
-            typeof options.output?.comments === 'function'
+            typeof options.output?.comments === 'function' ||
+            options.nameCache
           )
         },
         max: maxWorkers,
@@ -73,43 +77,63 @@ export function terserPlugin(config: ResolvedConfig): Plugin {
     name: 'vite:terser',
 
     applyToEnvironment(environment) {
-      // We also need the plugin even if minify isn't 'terser' as we force
-      // terser in plugin-legacy
-      return !!environment.config.build.minify
+      const { minify } = environment.config.build
+      // We also need the plugin when minify isn't 'terser' for plugin-legacy
+      // configurations that still require Terser for legacy chunk minification.
+      return (
+        minify === 'terser' ||
+        (!!minify && !!environment.config.isOutputOptionsForLegacyChunks)
+      )
     },
 
-    async renderChunk(code, _chunk, outputOptions) {
-      // This plugin is included for any non-false value of config.build.minify,
-      // so that normal chunks can use the preferred minifier, and legacy chunks
-      // can use terser.
-      if (
-        config.build.minify !== 'terser' &&
-        // @ts-expect-error injected by @vitejs/plugin-legacy
-        !outputOptions.__vite_force_terser__
-      ) {
-        return null
-      }
-
-      // Do not minify ES lib output since that would remove pure annotations
-      // and break tree-shaking.
-      if (config.build.lib && outputOptions.format === 'es') {
+    async renderChunk(code, chunk, outputOptions) {
+      const minify = this.environment.config.build.minify
+      const usesOxcMinifier =
+        (minify === true || minify === 'oxc') && outputOptions.minify !== false
+      const minifyLegacyWithTerser =
+        this.environment.config.isOutputOptionsForLegacyChunks?.(
+          outputOptions,
+        ) && !usesOxcMinifier
+      if (minify !== 'terser' && !minifyLegacyWithTerser) {
         return null
       }
 
       // Lazy load worker.
       worker ||= makeWorker()
 
-      const terserPath = loadTerserPath(config.root)
-      const res = await worker.run(terserPath, code, {
-        safari10: true,
-        ...terserOptions,
-        sourceMap: !!outputOptions.sourcemap,
-        module: outputOptions.format.startsWith('es'),
-        toplevel: outputOptions.format === 'cjs',
-      })
-      return {
-        code: res.code!,
-        map: res.map as any,
+      const terserPath = pathToFileURL(loadTerserPath(config.root)).href
+      try {
+        const res = await worker.run(terserPath, code, {
+          safari10: true,
+          ...terserOptions,
+          format: {
+            ...terserOptions.format,
+            // For ES lib mode, preserve comments to keep pure annotations for tree-shaking
+            preserve_annotations:
+              config.build.lib && outputOptions.format === 'es'
+                ? true
+                : terserOptions.format?.preserve_annotations,
+          },
+          sourceMap: !!outputOptions.sourcemap,
+          module: outputOptions.format.startsWith('es'),
+          toplevel: outputOptions.format === 'cjs',
+        })
+        return {
+          code: res.code!,
+          map: res.map as any,
+        }
+      } catch (e) {
+        if (e.line !== undefined && e.col !== undefined) {
+          e.loc = {
+            file: chunk.fileName,
+            line: e.line,
+            column: e.col,
+          }
+        }
+        if (e.pos !== undefined) {
+          e.frame = generateCodeFrame(code, e.pos)
+        }
+        throw e
       }
     },
 

@@ -1,6 +1,6 @@
-import type { HotPayload, Update } from 'types/hmrPayload'
-import type { ModuleNamespace, ViteHotContext } from 'types/hot'
-import type { InferCustomEventPayload } from 'types/customEvent'
+import type { InferCustomEventPayload } from '#types/customEvent'
+import type { HotPayload, Update } from '#types/hmrPayload'
+import type { ModuleNamespace, ViteHotContext } from '#types/hot'
 import type { NormalizedModuleRunnerTransport } from './moduleRunnerTransport'
 
 type CustomListenersMap = Map<string, ((data: any) => void)[]>
@@ -14,6 +14,7 @@ interface HotCallback {
   // the dependencies must be fetchable paths
   deps: string[]
   fn: (modules: Array<ModuleNamespace | undefined>) => void
+  exports?: readonly string[]
 }
 
 export interface HMRLogger {
@@ -75,13 +76,15 @@ export class HMRContext implements ViteHotContext {
     }
   }
 
-  // export names (first arg) are irrelevant on the client side, they're
-  // extracted in the server for propagation
   acceptExports(
-    _: string | readonly string[],
+    exportNames: string | readonly string[],
     callback?: (data: any) => void,
   ): void {
-    this.acceptDeps([this.ownerPath], ([mod]) => callback?.(mod))
+    this.acceptDeps(
+      [this.ownerPath],
+      ([mod]) => callback?.(mod),
+      typeof exportNames === 'string' ? [exportNames] : exportNames,
+    )
   }
 
   dispose(cb: (data: any) => void): void {
@@ -154,6 +157,7 @@ export class HMRContext implements ViteHotContext {
   private acceptDeps(
     deps: string[],
     callback: HotCallback['fn'] = () => {},
+    exports?: readonly string[],
   ): void {
     const mod: HotModule = this.hmrClient.hotModulesMap.get(this.ownerPath) || {
       id: this.ownerPath,
@@ -162,18 +166,20 @@ export class HMRContext implements ViteHotContext {
     mod.callbacks.push({
       deps,
       fn: callback,
+      exports,
     })
     this.hmrClient.hotModulesMap.set(this.ownerPath, mod)
   }
 }
 
 export class HMRClient {
-  public hotModulesMap = new Map<string, HotModule>()
-  public disposeMap = new Map<string, (data: any) => void | Promise<void>>()
-  public pruneMap = new Map<string, (data: any) => void | Promise<void>>()
-  public dataMap = new Map<string, any>()
+  public hotModulesMap: Map<string, HotModule> = new Map()
+  public disposeMap: Map<string, (data: any) => void | Promise<void>> =
+    new Map()
+  public pruneMap: Map<string, (data: any) => void | Promise<void>> = new Map()
+  public dataMap: Map<string, any> = new Map()
   public customListenersMap: CustomListenersMap = new Map()
-  public ctxToListenersMap = new Map<string, CustomListenersMap>()
+  public ctxToListenersMap: Map<string, CustomListenersMap> = new Map()
   public currentFirstInvalidatedBy: string | undefined
 
   constructor(
@@ -213,18 +219,24 @@ export class HMRClient {
   // but they may have left behind side effects that need to be cleaned up
   // (e.g. style injections)
   public async prunePaths(paths: string[]): Promise<void> {
-    await Promise.all(
-      paths.map((path) => {
-        const disposer = this.disposeMap.get(path)
-        if (disposer) return disposer(this.dataMap.get(path))
-      }),
-    )
-    paths.forEach((path) => {
-      const fn = this.pruneMap.get(path)
-      if (fn) {
-        fn(this.dataMap.get(path))
-      }
-    })
+    try {
+      await Promise.all(
+        paths.map((path) => {
+          const disposer = this.disposeMap.get(path)
+          if (disposer) return disposer(this.dataMap.get(path))
+        }),
+      )
+      await Promise.all(
+        paths.map((path) => {
+          const fn = this.pruneMap.get(path)
+          if (fn) {
+            return fn(this.dataMap.get(path))
+          }
+        }),
+      )
+    } finally {
+      paths.forEach((path) => this.dataMap.delete(path))
+    }
   }
 
   protected warnFailedUpdate(err: Error, path: string | string[]): void {
