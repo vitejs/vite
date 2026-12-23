@@ -811,6 +811,7 @@ function propagateUpdate(
   traversedModules: Set<EnvironmentModuleNode>,
   boundaries: PropagationBoundary[],
   currentChain: EnvironmentModuleNode[] = [node],
+  currentChainSet: Set<EnvironmentModuleNode> = new Set(currentChain),
 ): HasDeadEnd {
   if (traversedModules.has(node)) {
     return false
@@ -835,7 +836,11 @@ function propagateUpdate(
     boundaries.push({
       boundary,
       acceptedVia: boundary,
-      isWithinCircularImport: isNodeWithinCircularImports(node, currentChain),
+      isWithinCircularImport: isNodeWithinCircularImports(
+        node,
+        currentChain,
+        currentChainSet,
+      ),
     })
     return false
   }
@@ -851,7 +856,11 @@ function propagateUpdate(
     boundaries.push({
       boundary,
       acceptedVia: boundary,
-      isWithinCircularImport: isNodeWithinCircularImports(node, currentChain),
+      isWithinCircularImport: isNodeWithinCircularImports(
+        node,
+        currentChain,
+        currentChainSet,
+      ),
     })
   } else {
     if (!node.importers.size) {
@@ -860,18 +869,26 @@ function propagateUpdate(
   }
 
   for (const importer of node.importers) {
-    const subChain = [...currentChain, importer]
+    const alreadyInChain = currentChainSet.has(importer)
 
     if (importer.acceptedHmrDeps.has(node)) {
       // acceptedHmrDeps has value only for js and css
       const boundary = importer as EnvironmentModuleNode & {
         type: 'js' | 'css'
       }
+      currentChain.push(importer)
+      if (!alreadyInChain) currentChainSet.add(importer)
       boundaries.push({
         boundary,
         acceptedVia: node,
-        isWithinCircularImport: isNodeWithinCircularImports(importer, subChain),
+        isWithinCircularImport: isNodeWithinCircularImports(
+          importer,
+          currentChain,
+          currentChainSet,
+        ),
       })
+      currentChain.pop()
+      if (!alreadyInChain) currentChainSet.delete(importer)
       continue
     }
 
@@ -885,11 +902,21 @@ function propagateUpdate(
       }
     }
 
-    if (
-      !currentChain.includes(importer) &&
-      propagateUpdate(importer, traversedModules, boundaries, subChain)
-    ) {
-      return true
+    if (!alreadyInChain) {
+      currentChain.push(importer)
+      currentChainSet.add(importer)
+      const hasDeadEnd = propagateUpdate(
+        importer,
+        traversedModules,
+        boundaries,
+        currentChain,
+        currentChainSet,
+      )
+      currentChain.pop()
+      currentChainSet.delete(importer)
+      if (hasDeadEnd) {
+        return true
+      }
     }
   }
   return false
@@ -902,13 +929,15 @@ function propagateUpdate(
  * @param node The node that accepts HMR and is a boundary
  * @param nodeChain The chain of nodes/imports that lead to the node.
  *   (The last node in the chain imports the `node` parameter)
- * @param currentChain The current chain tracked from the `node` parameter
+ * @param nodeChainSet Set containing the same nodes as `nodeChain` for O(1) lookup
+ * @param currentChain The current chain tracked from the `node` parameter (only allocated when debug logging is enabled)
  * @param traversedModules The set of modules that have traversed
  */
 function isNodeWithinCircularImports(
   node: EnvironmentModuleNode,
   nodeChain: EnvironmentModuleNode[],
-  currentChain: EnvironmentModuleNode[] = [node],
+  nodeChainSet: Set<EnvironmentModuleNode>,
+  currentChain?: EnvironmentModuleNode[],
   traversedModules = new Set<EnvironmentModuleNode>(),
 ): boolean {
   // To help visualize how each parameter works, imagine this import graph:
@@ -932,15 +961,19 @@ function isNodeWithinCircularImports(
   }
   traversedModules.add(node)
 
+  if (debugHmr && !currentChain) {
+    currentChain = [node]
+  }
+
   for (const importer of node.importers) {
     // Node may import itself which is safe
     if (importer === node) continue
 
     // Check circular imports
-    const importerIndex = nodeChain.indexOf(importer)
-    if (importerIndex > -1) {
+    if (nodeChainSet.has(importer)) {
       // Log extra debug information so users can fix and remove the circular imports
       if (debugHmr) {
+        const importerIndex = nodeChain.indexOf(importer)
         // Following explanation above:
         // `importer`                    : E
         // `currentChain` reversed       : [B, C, ACCEPTED]
@@ -948,7 +981,7 @@ function isNodeWithinCircularImports(
         // Combined                      : [E, B, C, ACCEPTED, D, E]
         const importChain = [
           importer,
-          ...currentChain.toReversed(),
+          ...currentChain!.toReversed(),
           ...nodeChain.slice(importerIndex, -1).reverse(),
         ]
         debugHmr(
@@ -960,14 +993,17 @@ function isNodeWithinCircularImports(
     }
 
     // Continue recursively
-    if (!currentChain.includes(importer)) {
+    if (!traversedModules.has(importer)) {
+      currentChain?.push(importer)
       const result = isNodeWithinCircularImports(
         importer,
         nodeChain,
-        [...currentChain, importer],
+        nodeChainSet,
+        currentChain,
         traversedModules,
       )
       if (result) return result
+      currentChain?.pop()
     }
   }
   return false
