@@ -218,7 +218,7 @@ Running `vite build` with this config uses a Rollup preset that is oriented towa
 
 The formats can be configured with the [`build.lib.formats`](/config/build-options.md#build-lib) option.
 
-```
+```bash
 $ vite build
 building for production...
 dist/my-lib.js      0.08 kB / gzip: 0.07 kB
