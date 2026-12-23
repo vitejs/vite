@@ -1133,6 +1133,27 @@ describe('mergeConfig', () => {
     expect(config.server.ws?.overlay).toBeUndefined()
   })
 
+  test('deprecated `server.hmr.overlay` is mapped to `server.errorOverlay`', async () => {
+    const disabled = await resolveConfig(
+      { server: { hmr: { overlay: false } } },
+      'serve',
+    )
+    expect(disabled.server.errorOverlay).toBe(false)
+
+    const enabled = await resolveConfig(
+      { server: { hmr: { overlay: true } } },
+      'serve',
+    )
+    expect(enabled.server.errorOverlay).toBe('transform')
+
+    // explicit `server.errorOverlay` takes precedence
+    const explicit = await resolveConfig(
+      { server: { hmr: { overlay: false }, errorOverlay: 'all' } },
+      'serve',
+    )
+    expect(explicit.server.errorOverlay).toBe('all')
+  })
+
   test('`mergeConfig` does not crash when `server.ws` is false and `server.hmr` is merged', () => {
     const baseConfig = defineConfig({
       server: {

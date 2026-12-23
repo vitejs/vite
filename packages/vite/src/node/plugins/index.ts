@@ -134,10 +134,7 @@ export async function resolvePlugins(
     config.server.forwardConsole.enabled &&
       forwardConsolePlugin({ environments: ['client'] }),
     // handle runtime error sourcemap resolution for the overlay
-    !isBuild &&
-      typeof config.server.ws === 'object' &&
-      config.server.ws.runtimeErrors === true &&
-      runtimeErrorsPlugin(),
+    !isBuild && config.server.errorOverlay === 'all' && runtimeErrorsPlugin(),
 
     ...normalPlugins,
 

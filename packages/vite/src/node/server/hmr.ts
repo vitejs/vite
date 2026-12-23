@@ -53,7 +53,6 @@ export interface WsOptions {
   path?: string
   timeout?: number
   server?: HttpServer
-  runtimeErrors?: boolean
 }
 
 export interface HmrOptions {
@@ -81,6 +80,9 @@ export interface HmrOptions {
    * @deprecated Use `server.ws.timeout` instead.
    */
   timeout?: number
+  /**
+   * @deprecated Use `server.errorOverlay` instead.
+   */
   overlay?: boolean
   /**
    * @deprecated Use `server.ws.server` instead.

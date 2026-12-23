@@ -240,7 +240,7 @@ const createTemplate = (runtimeErrors: boolean) =>
         ' key, or fix the code to dismiss.',
         h('br'),
         'You can also disable this overlay by setting ',
-        h('code', { part: 'config-option-name' }, 'server.hmr.overlay'),
+        h('code', { part: 'config-option-name' }, 'server.errorOverlay'),
         ' to ',
         h('code', { part: 'config-option-value' }, 'false'),
         ' in ',

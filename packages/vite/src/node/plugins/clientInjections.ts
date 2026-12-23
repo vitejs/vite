@@ -93,12 +93,11 @@ async function createClientConfigValueReplacer(
   const host = wsConfig?.host || null
   const protocol = wsConfig?.protocol || null
   const timeout = wsConfig?.timeout || 30000
-  const runtimeErrors = wsConfig?.runtimeErrors ?? false
   const isWsServerSpecified = !!wsConfig?.server
   const hmrConfigName = path.basename(config.configFile || 'vite.config.js')
 
-  const hmrConfig = isObject(config.server.hmr) ? config.server.hmr : undefined
-  const overlay = hmrConfig?.overlay !== false
+  const overlay = config.server.errorOverlay !== false
+  const runtimeErrors = config.server.errorOverlay === 'all'
 
   // ws.clientPort -> ws.port
   // -> (24678 if middleware mode and WS server is not specified) -> new URL(import.meta.url).port
