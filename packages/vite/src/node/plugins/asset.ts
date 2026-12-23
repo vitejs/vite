@@ -773,7 +773,7 @@ async function resolveUncachedBuiltAsset(
       source: content,
     })
 
-    if (environment.config.command === 'build' && noInlineRE.test(postfix)) {
+    if (noInlineRE.test(postfix)) {
       postfix = postfix.replace(noInlineRE, '').replace(/^&/, '?')
     }
 
@@ -784,7 +784,10 @@ async function resolveUncachedBuiltAsset(
       const outputFilename = pluginContext.getFileName(referenceId)
       result = {
         type: 'string',
-        value: toOutputFilePathInJSForBundledDev(environment, outputFilename),
+        value: toOutputFilePathInJSForBundledDev(
+          environment,
+          outputFilename + postfix,
+        ),
       }
     } else {
       result = { type: 'reference', referenceId, postfix }

@@ -901,18 +901,19 @@ async function buildEnvironment(
         },
       })
 
-      watcher.on('event', (event) => {
+      watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_START') {
           logger.info(colors.cyan(`\nbuild started...`))
           chunkMetadataMap.clearResetChunks()
         } else if (event.code === 'BUNDLE_END') {
-          event.result.close()
+          await event.result.close()
           logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
           const e = event.error
           enhanceRollupError(e)
           clearLine()
           logger.error(e.message, { error: e })
+          await event.result.close()
         }
       })
 
@@ -1309,6 +1310,14 @@ export function injectEnvironmentToHooks(
   plugin: Plugin,
 ): Plugin {
   const { resolveId, load, transform } = plugin
+  const ssr = environment.config.consumer === 'server'
+  const topLevelConfig = environment.getTopLevelConfig()
+  const warnSsrConfig = isFutureDeprecationEnabled(
+    topLevelConfig,
+    'removePluginHookSsrArgument',
+  )
+    ? topLevelConfig
+    : undefined
 
   // the plugin can be a class instance (e.g. native plugins)
   const clone: Plugin = Object.assign(
@@ -1323,16 +1332,26 @@ export function injectEnvironmentToHooks(
           environment,
           resolveId,
           plugin.name,
+          ssr,
+          warnSsrConfig,
         )
         break
       case 'load':
-        clone[hook] = wrapEnvironmentLoad(environment, load, plugin.name)
+        clone[hook] = wrapEnvironmentLoad(
+          environment,
+          load,
+          plugin.name,
+          ssr,
+          warnSsrConfig,
+        )
         break
       case 'transform':
         clone[hook] = wrapEnvironmentTransform(
           environment,
           transform,
           plugin.name,
+          ssr,
+          warnSsrConfig,
         )
         break
       default:
@@ -1401,6 +1420,8 @@ function wrapEnvironmentResolveId(
   environment: Environment,
   hook: Plugin['resolveId'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['resolveId'] {
   if (!hook) return
 
@@ -1410,7 +1431,7 @@ function wrapEnvironmentResolveId(
       injectEnvironmentInContext(this, environment),
       id,
       importer,
-      injectSsrFlag(options, environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1425,15 +1446,17 @@ function wrapEnvironmentLoad(
   environment: Environment,
   hook: Plugin['load'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['load'] {
   if (!hook) return
 
   const fn = getHookHandler(hook)
-  const handler: Plugin['load'] = function (id, ...args) {
+  const handler: Plugin['load'] = function (id, options) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       id,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1448,16 +1471,18 @@ function wrapEnvironmentTransform(
   environment: Environment,
   hook: Plugin['transform'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['transform'] {
   if (!hook) return
 
   const fn = getHookHandler(hook)
-  const handler: Plugin['transform'] = function (code, importer, ...args) {
+  const handler: Plugin['transform'] = function (code, importer, options) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       code,
       importer,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1539,65 +1564,99 @@ function injectEnvironmentInContext<Context extends MinimalPluginContext>(
   return context
 }
 
-function injectSsrFlag<T extends Record<string, any>>(
-  options: T | undefined,
-  environment: Environment,
+function defineDeprecatedSsr(
+  target: Record<string, any>,
+  initialSsr: boolean,
+  topLevelConfig: ResolvedConfig,
+  pluginName: string,
+) {
+  let ssr = initialSsr
+  Object.defineProperty(target, 'ssr', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      warnFutureDeprecation(
+        topLevelConfig,
+        'removePluginHookSsrArgument',
+        `Used in plugin "${pluginName}".`,
+      )
+      return ssr
+    },
+    set(v) {
+      ssr = v
+    },
+  })
+}
+
+function cloneOptionsWithSsr<T extends Record<string, any>>(
+  options: T,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
   pluginName: string,
 ): T & { ssr?: boolean } {
-  let ssr = environment.config.consumer === 'server'
+  const newOptions = {} as T & { ssr?: boolean }
   // spreading the options would drop non-enumerable properties (e.g. the lazy
   // `magicString` and `ast` getters rolldown attaches to the transform meta),
   // so copy the property descriptors instead. Plain data properties are
   // assigned directly because `Object.getOwnPropertyDescriptors` +
   // `Object.defineProperties` is several times slower on this hot path.
-  const newOptions = {} as T & { ssr?: boolean }
   let hasSsr = false
-  if (options) {
-    for (const key of Reflect.ownKeys(options)) {
-      if (key === 'ssr') {
-        newOptions.ssr = ssr
-        hasSsr = true
-        continue
-      }
-      const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
-      if (
-        descriptor.writable &&
-        descriptor.enumerable &&
-        descriptor.configurable &&
-        key !== '__proto__'
-      ) {
-        ;(newOptions as any)[key] = descriptor.value
-      } else {
-        Object.defineProperty(newOptions, key, descriptor)
-      }
+  for (const key of Reflect.ownKeys(options)) {
+    if (key === 'ssr') {
+      newOptions.ssr = ssr
+      hasSsr = true
+      continue
+    }
+    const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
+    if (
+      descriptor.writable &&
+      descriptor.enumerable &&
+      descriptor.configurable &&
+      key !== '__proto__'
+    ) {
+      ;(newOptions as any)[key] = descriptor.value
+    } else {
+      Object.defineProperty(newOptions, key, descriptor)
     }
   }
   if (!hasSsr) {
     newOptions.ssr = ssr
   }
+  if (warnSsrConfig) {
+    defineDeprecatedSsr(newOptions, ssr, warnSsrConfig, pluginName)
+  }
+  return newOptions
+}
 
-  if (
-    isFutureDeprecationEnabled(
-      environment?.getTopLevelConfig(),
-      'removePluginHookSsrArgument',
-    )
-  ) {
-    Object.defineProperty(newOptions, 'ssr', {
-      get() {
-        warnFutureDeprecation(
-          environment?.getTopLevelConfig(),
-          'removePluginHookSsrArgument',
-          `Used in plugin "${pluginName}".`,
-        )
-        return ssr
-      },
-      set(v) {
-        ssr = v
-      },
-    })
+function injectSsrFlag<T extends Record<string, any>>(
+  options: T | undefined,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
+  pluginName: string,
+): T & { ssr?: boolean } {
+  if (!options) {
+    if (!warnSsrConfig) return { ssr } as T & { ssr?: boolean }
+    const newOptions = {} as T & { ssr?: boolean }
+    defineDeprecatedSsr(newOptions, ssr, warnSsrConfig, pluginName)
+    return newOptions
   }
 
-  return newOptions
+  // Rolldown passes a fresh options object per hook call (with non-enumerable
+  // lazy getters on transform meta), so mutate in place when safe.
+  if (!('ssr' in options)) {
+    try {
+      if (warnSsrConfig) {
+        defineDeprecatedSsr(options, ssr, warnSsrConfig, pluginName)
+      } else {
+        ;(options as Record<string, any>).ssr = ssr
+      }
+      return options as T & { ssr?: boolean }
+    } catch {
+      // non-extensible options object
+    }
+  }
+
+  return cloneOptionsWithSsr(options, ssr, warnSsrConfig, pluginName)
 }
 
 /*

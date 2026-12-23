@@ -78,6 +78,11 @@ import type { DevEnvironment } from './environment'
 import type { HmrOptions, NormalizedHotChannel, WsOptions } from './hmr'
 import { handleHMRUpdate, updateModules } from './hmr'
 import { baseMiddleware } from './middlewares/base'
+import {
+  bundledDevHaveMiddleware,
+  bundledDevPatchMiddleware,
+  bundledDevPayloadMapMiddleware,
+} from './middlewares/bundledDevPayload'
 import { errorMiddleware } from './middlewares/error'
 import { hostValidationMiddleware } from './middlewares/hostCheck'
 import { htmlFallbackMiddleware } from './middlewares/htmlFallback'
@@ -99,7 +104,6 @@ import {
   cachedTransformMiddleware,
   transformMiddleware,
 } from './middlewares/transform'
-import { triggerLazyBundlingMiddleware } from './middlewares/triggerLazyBundling'
 import { ModuleGraph } from './mixedModuleGraph'
 import type { ModuleNode } from './mixedModuleGraph'
 import { openBrowser as _openBrowser } from './openBrowser'
@@ -180,7 +184,8 @@ export interface ServerOptions extends CommonServerOptions {
   preTransformRequests?: boolean
   /**
    * Whether or not to ignore-list source files in the dev server sourcemap, used to populate
-   * the [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension).
+   * the `ignoreList` source map field (formerly known as the
+   * [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension)).
    *
    * By default, it excludes all paths containing `node_modules`. You can pass `false` to
    * disable this behavior, or, for full control, a function that takes the source path and
@@ -1160,7 +1165,9 @@ async function applyMiddlewares(
   }
 
   if (config.experimental.bundledDev) {
-    middlewares.use(triggerLazyBundlingMiddleware(server))
+    middlewares.use(bundledDevHaveMiddleware(server))
+    middlewares.use(bundledDevPatchMiddleware(server))
+    middlewares.use(bundledDevPayloadMapMiddleware(server))
     middlewares.use(memoryFilesMiddleware(server))
   } else {
     // main transform middleware
