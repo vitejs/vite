@@ -35,6 +35,7 @@ import {
   getHash,
   injectQuery,
   isCSSRequest,
+  isJSRequest,
   normalizePath,
   rawRE,
   removeUrlQuery,
@@ -260,14 +261,20 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
 
         id = removeUrlQuery(id)
 
-        const file = checkPublicFile(id, config) || cleanUrl(id)
+        const publicFile = checkPublicFile(id, config)
+        const file = publicFile || cleanUrl(id)
         this.addWatchFile(file)
 
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
+          // Extensionless paths are otherwise treated as JS module requests.
+          const assetId =
+            !publicFile && !path.extname(file) && isJSRequest(id)
+              ? injectQuery(id, 'direct')
+              : id
           resolved = {
             type: 'string',
-            value: await fileToDevUrl(this.environment, id),
+            value: await fileToDevUrl(this.environment, assetId),
           }
         } else {
           resolved = await resolveBuiltAsset(this, id)
