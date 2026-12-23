@@ -107,7 +107,6 @@ export class BundledDev {
   private fallbackClients = new Set<NormalizedHotChannelClient>()
 
   private pendingReloads = new PendingReloads()
-  /** the generation of the latest push */
   private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
     const clients = this.pendingReloads.takeClients()
@@ -120,7 +119,7 @@ export class BundledDev {
     })
   })
 
-  /** the error of the last build or HMR update, while it is not fixed */
+  /** also set by a failed HMR update */
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
@@ -181,7 +180,6 @@ export class BundledDev {
         : rolldownOptions.output
     )!
 
-    // The hello asks for the state; the answer depends on this message alone.
     this.environment.hot.on('vite:client-connected', (payload, client) => {
       client.send(this.state())
       if (payload.fallback) {
@@ -301,8 +299,7 @@ export class BundledDev {
     if (reloadAll) {
       this.debouncedFullReload()
     } else {
-      // A build that fixes an error can send no update to a client, and a
-      // client can be behind this output
+      // a build that fixes an error can send no update
       this.environment.hot.send(this.state())
     }
     if (this.pendingReloads.hasClients) {
@@ -340,12 +337,6 @@ export class BundledDev {
     }
   }
 
-  /**
-   * What a client compares with its own state (`BundledDevHMRClient.handleState`).
-   * A client gets it after each build error and each output, and as the answer
-   * to its hello. It carries the build errors, so a client can tell
-   * them from other errors.
-   */
   private state(): BundledDevStatePayload {
     return {
       type: 'bundled-dev-state',
@@ -407,8 +398,7 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      // The pages run the output from before the error. When this build
-      // fails, they wait for the build that fixes it, which sends no update.
+      // if this build fails too, the build that fixes it sends no update
       this.pendingReloads.requestAll()
       return true
     }
@@ -621,8 +611,7 @@ export class BundledDev {
     debug?.(`handle hmr update for ${shortFile}`, update)
     this.lastBuildError = null
     this.lastPushGen = update.gen
-    // Generations are consecutive, so a client that misses a push sees a gap
-    // and pulls the catch-up.
+    // a client that misses a push sees a gap in `gen` and pulls the catch-up
     this.environment.hot.send({
       type: 'bundled-dev-update',
       changedIds: update.changedIds,
@@ -661,7 +650,6 @@ export class PendingReloads {
     this.clients.add(client)
   }
 
-  /** The client left: it needs no reload anymore. */
   dropClient(client: NormalizedHotChannelClient): void {
     this.clients.delete(client)
   }

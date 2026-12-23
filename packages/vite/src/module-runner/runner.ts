@@ -140,8 +140,7 @@ export class ModuleRunner {
       this.transport.connect?.()
     }
     if (runtime) {
-      // asks for the server state: a push or an error can come before this
-      // runner connected
+      // asks for the state: a push or an error can come before this connection
       this.transport.send({
         type: 'custom',
         event: 'vite:client-connected',

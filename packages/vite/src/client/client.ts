@@ -131,7 +131,6 @@ function cleanUrl(pathname: string): string {
 }
 
 let isFirstUpdate = true
-/** the overlay shows a build error from a bundled dev server state */
 let buildErrorShown = false
 const outdatedLinkTags = new WeakSet<HTMLLinkElement>()
 
@@ -223,9 +222,7 @@ async function handleMessage(payload: HotPayload) {
         await handleMessage({ type: 'error', err: payload.err })
         buildErrorShown = true
       } else if (buildErrorShown) {
-        // The build that fixed the error can send no update to this page.
-        // Unlike the first update, this does not reload the page: in bundled
-        // dev a page always runs a whole output.
+        // the build that fixed the error can send no update to this page
         buildErrorShown = false
         if (hasDocument && enableOverlay) clearErrorOverlay()
       }

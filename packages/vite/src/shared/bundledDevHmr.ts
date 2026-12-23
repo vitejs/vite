@@ -107,9 +107,8 @@ export class BundledDevHMRClient extends HMRClient {
   private lastStateError: string | undefined
 
   /**
-   * Whether `err` of a state differs from the error of the state before. On
-   * the in-process channel every runner gets the answer to every runner's
-   * hello, so the same build error comes again.
+   * On the in-process channel every runner gets the answer to every runner's
+   * hello, so the same error can come again.
    */
   isNewStateError(
     err: { message: string; stack: string } | undefined,
@@ -349,11 +348,7 @@ export class BundledDevHMRClient extends HMRClient {
       })
   }
 
-  /**
-   * The server sends its state when this client says hello, when a build
-   * fails, and after an output that reloads no page. A client behind its
-   * generation missed a push, and pulls the catch-up, as after a gap.
-   */
+  /** A client behind the server's generation missed a push: it pulls the catch-up. */
   handleState({ gen, outputGen }: BundledDevStatePayload): void {
     this.receivedGen = Math.max(this.receivedGen, gen)
     // in order with the pushes that came before the state
@@ -361,7 +356,7 @@ export class BundledDevHMRClient extends HMRClient {
       // without `g`, the server uses the generation of the stored output
       const known =
         this.runtime.knownGen >= 0 ? this.runtime.knownGen : (outputGen ?? gen)
-      // as a push does: `knownGen` stays, so the next pull brings the catch-up
+      // `knownGen` stays, so the next pull brings the catch-up
       if (gen > known && gen > this.runtime.pushedGen) {
         this.runtime.pushedGen = gen
       }
@@ -559,9 +554,8 @@ export class BundledDevHMRClient extends HMRClient {
       }
       // A pull that left before the push of this update can bring the push's
       // own changes again. That adds nothing to the walk, so it is not counted.
-      // A catch-up that adds changes at a newer generation than the last one
-      // brings edits made during the pull, so only one at the same generation
-      // reloads.
+      // A newer generation brings edits made during the pull, so only a repeat
+      // at the same generation reloads.
       const walked = new Set([...changedIds, ...caughtUpIds])
       const added = result.changedIds.filter((id) => !walked.has(id))
       if (added.length > 0) {

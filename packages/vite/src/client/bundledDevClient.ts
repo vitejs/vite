@@ -51,8 +51,7 @@ if (typeof DevRuntime !== 'undefined') {
   // set in `generateFallbackHtml`
   const isFallbackPage = !!(globalThis as any).__vite_is_fallback_page__
 
-  // asks for the server state: a push or an error can come before this page
-  // connected
+  // asks for the state: a push or an error can come before this page connected
   transport.send({
     type: 'custom',
     event: 'vite:client-connected',

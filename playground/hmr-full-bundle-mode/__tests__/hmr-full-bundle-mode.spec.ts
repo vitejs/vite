@@ -198,8 +198,7 @@ if (isBuild) {
         "text('.app', 'hello-fixed')",
       ),
     )
-    // The page load still finds the update error: it gets the fallback page,
-    // and a full build starts. Only the fallback page reloads after it.
+    // gets the fallback page, the only page that reloads after the full build
     await page.reload()
     await expect.poll(() => page.textContent('.app')).toBe('hello-fixed')
     // give a second reload time to happen before counting
@@ -394,10 +393,8 @@ if (isBuild) {
   })
 
   /**
-   * Makes the page late: `hello` keeps back its hello and every message after
-   * it, in order, on an open socket. `connection` opens no socket to the
-   * server, so nothing the server sends reaches the page. `release()` lets
-   * the page go on.
+   * `hello` holds the page's messages from its hello on, on an open socket.
+   * `connection` opens no socket to the server until `release()`.
    */
   async function holdPage(late: 'hello' | 'connection') {
     let held: (string | Buffer)[] | undefined = []
@@ -478,7 +475,6 @@ if (isBuild) {
     await expect
       .poll(() => errorPage.isVisible('vite-error-overlay'))
       .toBe(true)
-    // the client of the error page says hello, and gets the server state
     await expect.poll(() => hellos).toBe(1)
     await setTimeout(300)
     expect(await errorPage.isVisible('vite-error-overlay')).toBe(true)

@@ -171,7 +171,6 @@ describe('the shared client on real updates', () => {
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
       await bundled.settle(late)
-      // the answer to its hello names the newer generation
       expect(log).toStrictEqual(['dep 2'])
       expect(bundled.runtime(late).knownGen).toBe(missed.gen)
 
@@ -203,8 +202,7 @@ describe('the shared client on real updates', () => {
       await bundled.edit('a.js', selfAccepting('a 2'))
       await firstPull.reached
 
-      // each edit comes while a pull waits, and its push is late, so only the
-      // catch-up in the answer tells the client
+      // the pushes are late, so only the catch-up in a pull's answer has the edits
       const pushes = bundled.holdPushes()
       const secondPull = bundled.holdPull(() => true, 'render-later')
       await bundled.edit('b.js', selfAccepting('b 2'))

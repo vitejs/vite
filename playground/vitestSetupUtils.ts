@@ -331,8 +331,7 @@ export async function startDefaultServe(): Promise<void> {
             { timeout: 15_000 },
           )
           .catch(() => {})
-        // A page that connects after an edit gets the server state when it
-        // says hello, and catches up, so the harness waits only for the load.
+        // no wait for the HMR connection: a late page catches up
         await page.waitForFunction(() => document.readyState === 'complete')
       }
     }

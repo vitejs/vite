@@ -290,7 +290,6 @@ describe('BundledDevHMRClient', () => {
   describe('the server state', () => {
     test('pulls the updates it missed when the server is at a newer generation', async () => {
       const t = setup()
-      // the pushes of gen 1 and gen 2 went out before this client connected
       t.setRespond(() => {
         const scope = t.payload(2)
         scope.catchUp([

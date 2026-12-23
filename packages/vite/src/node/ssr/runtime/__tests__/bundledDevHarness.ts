@@ -85,10 +85,7 @@ export interface BundledDevControl {
    * no queued update and no pull of dropped factories left
    */
   settle: (runner?: ModuleRunner) => Promise<void>
-  /**
-   * Starts another runner. Its client says hello now: it gets the server
-   * state, and the pushes from now on.
-   */
+  /** Starts another runner, which connects now */
   openRunner: () => ModuleRunner
 }
 

@@ -38,11 +38,7 @@ export interface BundledDevUpdatePayload {
   gen: number
 }
 
-/**
- * Full-bundle-mode server state. A client gets it as the answer to its hello, when a
- * build fails, and after a build output that reloads no page. It compares the
- * state with its own, so a client that missed a push or an error catches up.
- */
+/** Full-bundle-mode server state. A client that missed a push or an error catches up from it. */
 export interface BundledDevStatePayload {
   type: 'bundled-dev-state'
   /** The newest bundler generation: of the last push or the last output */
