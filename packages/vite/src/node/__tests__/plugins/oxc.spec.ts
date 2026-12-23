@@ -31,6 +31,28 @@ describe('oxcPlugin', () => {
       "
     `)
   })
+
+  test('imports dev helpers for files without import or export', async () => {
+    const config = await resolveConfig(
+      { configFile: false, oxc: { target: 'es2021' } },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = {
+      mode: 'dev',
+      config: config.environments.client,
+    }
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      'class Counter { #value = 1 }',
+      '/project/counter.ts',
+    )
+
+    expect(result.code).toMatch(
+      /^import .* from "@oxc-project\/runtime\/helpers\//m,
+    )
+  })
 })
 
 describe('resolveNativeTransformPluginOptions', () => {

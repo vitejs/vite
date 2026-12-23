@@ -78,9 +78,8 @@ function setup() {
 
   const settle = () =>
     (client as unknown as { applyQueue: Promise<void> }).applyQueue
-  let seq = 0
-  const push = (update: Omit<BundledDevUpdatePayload, 'type' | 'seq'>) => {
-    client.handlePush({ type: 'bundled-dev-update', seq: ++seq, ...update })
+  const push = (update: Omit<BundledDevUpdatePayload, 'type'>) => {
+    client.handlePush({ type: 'bundled-dev-update', ...update })
     return settle()
   }
 
@@ -157,24 +156,6 @@ describe('BundledDevHMRClient', () => {
     expect(t.runtime.isExecuted('dep')).toBe(true)
     expect(t.reloadReasons()).toStrictEqual([
       'no factory for dep after 2 requests',
-    ])
-  })
-
-  test('requests a full reload on a sequence gap', async () => {
-    const t = setup()
-    // only a lost push gives a gap
-    t.client.handlePush({
-      type: 'bundled-dev-update',
-      changedIds: ['dep'],
-      staleIds: ['dep'],
-      gen: 1,
-      seq: 2,
-    })
-    await t.settle()
-
-    expect(t.requests).toHaveLength(0)
-    expect(t.reloadReasons()).toStrictEqual([
-      'hmr update sequence gap (expected 1, got 2)',
     ])
   })
 
@@ -257,7 +238,6 @@ describe('BundledDevHMRClient', () => {
           changedIds: ['dep'],
           staleIds: ['dep'],
           gen: 2,
-          seq: 2,
         })
         t.client.recordError()
         t.shipDep(1, 1)
@@ -278,7 +258,6 @@ describe('BundledDevHMRClient', () => {
       changedIds: ['dep'],
       staleIds: ['dep'],
       gen: 3,
-      seq: 3,
     })
     await t.settle()
     expect(t.accepted).toStrictEqual([{ value: 1 }, { value: 2 }, { value: 3 }])
@@ -302,7 +281,6 @@ describe('BundledDevHMRClient', () => {
       changedIds: ['lazy'],
       staleIds: ['lazy'],
       gen: 2,
-      seq: 2,
     })
     t.client.recordError()
     await t.settle()
@@ -312,7 +290,6 @@ describe('BundledDevHMRClient', () => {
   describe('the server state', () => {
     test('pulls the updates it missed when the server is at a newer generation', async () => {
       const t = setup()
-      // the pushes of gen 1 and gen 2 went out before this client registered
       t.setRespond(() => {
         const scope = t.payload(2)
         scope.catchUp([

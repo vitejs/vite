@@ -2,8 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
 import { describe, expect, vi } from 'vitest'
-import type { ModuleRunner } from '../../../../module-runner'
-import { BundledDevHMRContext } from '../../../../shared/bundledDevHmr'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
 import {
@@ -159,7 +157,7 @@ describe('the shared client on real updates', () => {
       expect(bundled.reloadNeeded()).toStrictEqual([])
     })
 
-    it('catches up with a push that went out before it registered', async ({
+    it('catches up with a push that went out before it connected', async ({
       runner,
       bundled,
     }) => {
@@ -168,7 +166,7 @@ describe('the shared client on real updates', () => {
       await bundled.settle()
       await runner.close()
 
-      // this runner registers after the push of `dep.js`, and its entry is
+      // this runner connects after the push of `dep.js`, and its entry is
       // still the output from before that edit
       const late = bundled.openRunner()
       const { log } = await late.import('/main.js')
@@ -182,31 +180,6 @@ describe('the shared client on real updates', () => {
       expect(bundled.runtime(late).knownGen).toBe(push.gen)
       expect(bundled.runtime(late).appliedGen).toBe(push.gen)
       expect(bundled.reloadNeeded()).toStrictEqual([])
-    })
-
-    it('gets a build error, also when it registers after the error', async ({
-      runner,
-      bundled,
-      root,
-    }) => {
-      await runner.import('/main.js')
-      const errorsOf = (of: ModuleRunner) => {
-        const messages: string[] = []
-        new BundledDevHMRContext(of._bundledDevHmrClient!, '/test').on(
-          'vite:error',
-          (payload) => messages.push(payload.err.message),
-        )
-        return messages
-      }
-      const errors = errorsOf(runner)
-
-      fs.writeFileSync(path.join(root, 'dep.js'), `export const value = 'dep\n`)
-      await vi.waitFor(() => expect(errors).toHaveLength(1))
-      await runner.close()
-
-      const late = bundled.openRunner()
-      const lateErrors = errorsOf(late)
-      await vi.waitFor(() => expect(lateErrors).toStrictEqual(errors))
     })
   })
 
@@ -229,8 +202,7 @@ describe('the shared client on real updates', () => {
       await bundled.edit('a.js', selfAccepting('a 2'))
       await firstPull.reached
 
-      // each edit comes while a pull waits, and its push is late, so only the
-      // catch-up in the answer tells the client
+      // the pushes are late, so only the catch-up in a pull's answer has the edits
       const pushes = bundled.holdPushes()
       const secondPull = bundled.holdPull(() => true, 'render-later')
       await bundled.edit('b.js', selfAccepting('b 2'))
@@ -491,6 +463,49 @@ describe('the shared client on real updates', () => {
   })
 })
 
+describe('the channel that in-process runners share', () => {
+  it.override('files', {
+    'main.js': `export { value } from './dep.js'\nimport.meta.hot.accept()\n`,
+    'dep.js': `export const value = 'dep 1'\n`,
+  })
+
+  it('brings each push once to each of two runners', async ({
+    runner,
+    bundled,
+  }) => {
+    const second = bundled.openRunner()
+    await runner.import('/main.js')
+    await second.import('/main.js')
+
+    await bundled.edit('dep.js', `export const value = 'dep 2'\n`)
+    for (const each of [runner, second]) {
+      await bundled.settle(each)
+      expect(each._bundledDevHmrClient!.handlePush).toHaveBeenCalledOnce()
+      expect((await each.import('/main.js')).value).toBe('dep 2')
+    }
+    expect(bundled.reloadNeeded()).toStrictEqual([])
+  })
+
+  it('brings a build error to the runner, and then the fix', async ({
+    root,
+    runner,
+    bundled,
+  }) => {
+    await runner.import('/main.js')
+    const logged = promiseWithResolvers<unknown>()
+    vi.spyOn(runner.hmrClient!.logger, 'error').mockImplementation(
+      logged.resolve,
+    )
+
+    fs.writeFileSync(path.join(root, 'dep.js'), 'export const value =\n')
+    expect(await logged.promise).toContain('Build failed')
+
+    await bundled.edit('dep.js', `export const value = 'dep 2'\n`)
+    await bundled.settle()
+    expect((await runner.import('/main.js')).value).toBe('dep 2')
+  })
+})
+
 describe('payloads of a lazy import', () => {
   it.override('files', {
     'main.js': `export const load = () => import('./lazy.js')\n`,
@@ -591,10 +606,7 @@ describe('payloads of a lazy import', () => {
       const newEntry = await runner.import('/main.js')
       const newRuntime = bundled.runtime()
       expect(newRuntime).not.toBe(oldRuntime)
-      expect(resetClient).toHaveBeenCalledExactlyOnceWith(
-        oldRuntime.clientId,
-        newRuntime.clientId,
-      )
+      expect(resetClient).toHaveBeenCalledExactlyOnceWith()
       expect(newEntry).not.toBe(oldEntry)
       expect((await newEntry.load()).value).toBe('lazy')
       expect(newRuntime.reloadReason).toBeUndefined()

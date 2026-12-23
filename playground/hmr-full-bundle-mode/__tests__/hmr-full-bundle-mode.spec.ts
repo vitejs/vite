@@ -198,8 +198,7 @@ if (isBuild) {
         "text('.app', 'hello-fixed')",
       ),
     )
-    // The page load still finds the update error: it gets the fallback page,
-    // and a full build starts. Only the fallback page reloads after it.
+    // gets the fallback page, the only page that reloads after the full build
     await page.reload()
     await expect.poll(() => page.textContent('.app')).toBe('hello-fixed')
     // give a second reload time to happen before counting
@@ -394,70 +393,80 @@ if (isBuild) {
   })
 
   /**
-   * Holds the page's registration, and every message after it, in order.
-   * The page registers when `release()` sends them.
+   * `hello` holds the page's messages from its hello on, on an open socket.
+   * `connection` opens no socket to the server until `release()`.
    */
-  async function holdRegistration() {
-    let holding = true
-    const held: (string | Buffer)[] = []
-    let server!: { send: (message: string | Buffer) => void }
+  async function holdPage(late: 'hello' | 'connection') {
+    let held: (string | Buffer)[] | undefined = []
+    let flush = (_messages: (string | Buffer)[]) => {}
     await page.routeWebSocket(/.*/, (ws) => {
-      server = ws.connectToServer()
+      let server = late === 'hello' || !held ? ws.connectToServer() : undefined
       ws.onMessage((message) => {
         if (
-          holding &&
-          (held.length > 0 || String(message).includes('vite:client-connected'))
+          held &&
+          (!server ||
+            held.length > 0 ||
+            String(message).includes('vite:client-connected'))
         ) {
           held.push(message)
         } else {
-          server.send(message)
+          server!.send(message)
         }
       })
+      flush = (messages) => {
+        server ??= ws.connectToServer()
+        for (const message of messages) server.send(message)
+      }
     })
     onTestFinished(() => page.unrouteAll({ behavior: 'ignoreErrors' }))
     return {
       release() {
-        holding = false
-        for (const message of held.splice(0)) server.send(message)
+        const messages = held!
+        held = undefined
+        flush(messages)
       },
     }
   }
 
-  test('a page that registers after an update still gets it', async () => {
-    await expect.poll(() => page.textContent('.hmr')).toBe('hello')
-
-    const registration = await holdRegistration()
-    onTestFinished(async () => {
-      editFile('hmr.js', (code) =>
-        code.replace("const foo = 'hello-late'", "const foo = 'hello'"),
-      )
+  for (const late of ['hello', 'connection'] as const) {
+    test(`a page whose ${late} comes after an update still gets it`, async () => {
       await expect.poll(() => page.textContent('.hmr')).toBe('hello')
-    })
 
-    await page.reload()
-    await page.waitForFunction(() => document.readyState === 'complete')
-    const serverLogIndex = serverLogs.length
-    editFile('hmr.js', (code) =>
-      code.replace("const foo = 'hello'", "const foo = 'hello-late'"),
-    )
-    // the push goes out before the page registers
-    await expect
-      .poll(() =>
-        serverLogs
-          .slice(serverLogIndex)
-          .some((l) => l.includes('hmr update') && l.includes('hmr.js')),
+      const latePage = await holdPage(late)
+      onTestFinished(async () => {
+        editFile('hmr.js', (code) =>
+          code.replace("const foo = 'hello-late'", "const foo = 'hello'"),
+        )
+        await expect.poll(() => page.textContent('.hmr')).toBe('hello')
+      })
+
+      await page.reload()
+      await page.waitForFunction(() => document.readyState === 'complete')
+      const serverLogIndex = serverLogs.length
+      editFile('hmr.js', (code) =>
+        code.replace("const foo = 'hello'", "const foo = 'hello-late'"),
       )
-      .toBe(true)
-    registration.release()
+      // the push goes out while the page is held
+      await expect
+        .poll(() =>
+          serverLogs
+            .slice(serverLogIndex)
+            .some((l) => l.includes('hmr update') && l.includes('hmr.js')),
+        )
+        .toBe(true)
+      latePage.release()
 
-    await expect.poll(() => page.textContent('.hmr')).toBe('hello-late')
-  })
+      await expect.poll(() => page.textContent('.hmr')).toBe('hello-late')
+    })
+  }
 
   test('the error page of a failed request keeps its overlay', async () => {
-    const bundledDev = viteServer.environments.client.bundledDev!
-    const registered = bundledDev['clients'].getAll().length
+    let hellos = 0
+    const onHello = () => hellos++
+    viteServer.ws.on('vite:client-connected', onHello)
     const errorPage = await browser.newPage()
     onTestFinished(async () => {
+      viteServer.ws.off('vite:client-connected', onHello)
       await errorPage.close()
       // the open page got the error of the request too
       await page.reload()
@@ -466,19 +475,16 @@ if (isBuild) {
     await expect
       .poll(() => errorPage.isVisible('vite-error-overlay'))
       .toBe(true)
-    // the client of the error page registers, and gets the server state
-    await expect
-      .poll(() => bundledDev['clients'].getAll().length)
-      .toBe(registered + 1)
+    await expect.poll(() => hellos).toBe(1)
     await setTimeout(300)
     expect(await errorPage.isVisible('vite-error-overlay')).toBe(true)
   })
 
-  test('a page that registers after a build error shows it, and its fix clears it', async () => {
+  test('a page that connects after a build error shows it, and its fix clears it', async () => {
     await expect.poll(() => page.textContent('.hmr')).toBe('hello')
 
     const original = readFile('hmr.js')
-    const registration = await holdRegistration()
+    const latePage = await holdPage('connection')
     onTestFinished(async () => {
       editFile('hmr.js', () => original)
       await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(false)
@@ -491,11 +497,11 @@ if (isBuild) {
     editFile('hmr.js', (code) =>
       code.replace("const foo = 'hello'", "const foo = 'hello"),
     )
-    // the error goes out before the page registers
+    // the error goes out while the page is held
     await expect
       .poll(() => serverLogs.slice(serverLogIndex))
       .toContainEqual(expect.stringContaining('Build error'))
-    registration.release()
+    latePage.release()
     await expect.poll(() => page.isVisible('vite-error-overlay')).toBe(true)
 
     editFile('hmr.js', (code) =>

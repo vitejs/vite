@@ -36,15 +36,9 @@ export interface BundledDevUpdatePayload {
   staleIds: string[]
   /** The bundler generation of this update */
   gen: number
-  /** Per-connection sequence number */
-  seq: number
 }
 
-/**
- * Full-bundle-mode server state. A client gets it when it registers, when a
- * build fails, and after a build output that reloads no page. It compares the
- * state with its own, so a client that missed a push or an error catches up.
- */
+/** Full-bundle-mode server state. A client that missed a push or an error catches up from it. */
 export interface BundledDevStatePayload {
   type: 'bundled-dev-state'
   /** The newest bundler generation: of the last push or the last output */

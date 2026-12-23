@@ -28,6 +28,7 @@ import {
   ChunkMetadataMap,
   build,
   createBuilder,
+  injectEnvironmentToHooks,
   onRollupLog,
   resolveBuildOutputs,
   resolveLibFilename,
@@ -454,6 +455,46 @@ describe('build', () => {
         'dep',
         'dep.css',
       ])
+    })
+  }
+
+  for (const entryFirst of [false, true]) {
+    test(`a small ?url entry emits the asset in either load order (entry first: ${entryFirst})`, async () => {
+      const root = resolve(dirname, 'packages/build-project')
+      const assetId = normalizePath(resolve(root, 'asset.txt'))
+      const input = `${assetId}?url`
+      let importedCode: string | null | undefined
+
+      const result = (await build({
+        root,
+        logLevel: 'silent',
+        input,
+        build: { write: false },
+        plugins: [
+          {
+            name: 'asset-entry-load-order',
+            enforce: 'pre',
+            async load(id) {
+              if (id === input && !entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+            async transform(_, id) {
+              if (id === input && entryFirst) {
+                importedCode = (await this.load({ id: assetId })).code
+              }
+            },
+          },
+        ],
+      })) as RolldownOutput
+
+      expect(importedCode).toContain('data:text/plain;base64,')
+      expect(result.output).toContainEqual(
+        expect.objectContaining({
+          type: 'asset',
+          originalFileNames: ['asset.txt'],
+        }),
+      )
     })
   }
 
@@ -2432,18 +2473,18 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
   const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
   const entry = resolve(root, 'entry.js')
   const original = await fsp.readFile(entry, 'utf-8')
+  const failing = original + '\n// fail\n'
+  const passing = original + '\n// pass\n'
 
-  let builds = 0
-  const closedBundles: number[] = []
-  const waitForBuilds = (count: number) =>
+  // A single write can trigger multiple rebuilds because truncating the file
+  // and writing to it are separate changes. Identify builds by the entry
+  // content they used instead of by how many builds have run.
+  let content: string
+  let failed: boolean
+  const closedBuilds: { content: string; failed: boolean }[] = []
+  const waitForClosedBuild = (build: { content: string; failed: boolean }) =>
     vi.waitFor(() => {
-      expect(builds).toBe(count)
-    }, 10_000)
-  const waitForClosedBundles = (count: number) =>
-    vi.waitFor(() => {
-      expect(closedBundles).toStrictEqual(
-        Array.from({ length: count }, (_, i) => i + 1),
-      )
+      expect(closedBuilds).toContainEqual(build)
     }, 10_000)
 
   const watcher = await build({
@@ -2459,13 +2500,19 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
       {
         name: 'test-closeBundle-on-watch-error',
         buildStart() {
-          builds++
+          failed = false
+        },
+        transform(code, id) {
+          if (id === normalizePath(entry)) content = code
         },
         generateBundle() {
-          if (builds === 2) throw new Error('generateBundle failed')
+          if (content === failing) {
+            failed = true
+            throw new Error('generateBundle failed')
+          }
         },
         closeBundle() {
-          closedBundles.push(builds)
+          closedBuilds.push({ content, failed })
         },
       },
     ],
@@ -2476,21 +2523,16 @@ test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
     await fsp.writeFile(entry, original)
   })
 
-  // build 1 passes
-  await waitForBuilds(1)
-  await waitForClosedBundles(1)
+  // the initial build passes
+  await waitForClosedBuild({ content: original, failed: false })
 
-  // build 2 fails in `generateBundle` — `closeBundle` must still run
-  await fsp.writeFile(entry, original + '\n// rebuild 2\n')
-  await waitForBuilds(2)
-  await waitForClosedBundles(2)
+  // the rebuild fails in `generateBundle` — `closeBundle` must still run
+  await fsp.writeFile(entry, failing)
+  await waitForClosedBuild({ content: failing, failed: true })
 
-  // build 3 passes
-  await fsp.writeFile(entry, original + '\n// rebuild 3\n')
-  await waitForBuilds(3)
-  await waitForClosedBundles(3)
-
-  expect(closedBundles).toStrictEqual([1, 2, 3])
+  // a later rebuild passes
+  await fsp.writeFile(entry, passing)
+  await waitForClosedBuild({ content: passing, failed: false })
 })
 
 for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
@@ -2655,6 +2697,172 @@ test('copies public directory after building same environment with write false f
   await expect(
     fsp.readFile(resolve(root, 'dist/favicon.svg'), 'utf-8'),
   ).resolves.toBe('<svg></svg>')
+})
+
+describe('injectEnvironmentToHooks', () => {
+  test('injects ssr in place for eligible options and clones otherwise', async () => {
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        environments: { ssr: {} },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const ssrEnv = new BuildEnvironment('ssr', config)
+    const chunkMetadataMap = new ChunkMetadataMap()
+
+    const received: Record<string, any>[] = []
+    const plugin = {
+      name: 'ssr-test',
+      resolveId(_id: string, _importer: string | undefined, options: any) {
+        received.push(options)
+        return null
+      },
+      load(_id: string, options: any) {
+        received.push(options)
+        return null
+      },
+      transform(_code: string, _id: string, options: any) {
+        received.push(options)
+        return null
+      },
+    }
+
+    const clientWrapped = injectEnvironmentToHooks(
+      clientEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ssrWrapped = injectEnvironmentToHooks(
+      ssrEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ctx = { meta: {} } as any
+
+    ;(clientWrapped.load as any).call(ctx, 'a.js', undefined)
+    expect(received.at(-1)).toStrictEqual({ ssr: false })
+
+    const resolveOpts = { isEntry: true, custom: { foo: 1 } }
+    ;(clientWrapped.resolveId as any).call(ctx, 'a.js', undefined, resolveOpts)
+    expect(received.at(-1)).toBe(resolveOpts)
+    expect({ ...received.at(-1), skipSelf: true }).toStrictEqual({
+      isEntry: true,
+      custom: { foo: 1 },
+      ssr: false,
+      skipSelf: true,
+    })
+
+    let lazyGetterCalls = 0
+    const meta: Record<string, any> = { moduleType: 'js' }
+    Object.defineProperty(meta, 'magicString', {
+      get() {
+        lazyGetterCalls++
+        return 'lazy-ms'
+      },
+    })
+    ;(ssrWrapped.transform as any).call(ctx, '', 'a.js', meta)
+    expect(received.at(-1)).toBe(meta)
+    expect(lazyGetterCalls).toBe(0)
+    expect({ ...received.at(-1) }).toStrictEqual({
+      moduleType: 'js',
+      ssr: true,
+    })
+    expect(received.at(-1)!.magicString).toBe('lazy-ms')
+    expect(lazyGetterCalls).toBe(1)
+
+    const frozen = Object.freeze({ isEntry: false })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, frozen)
+    expect(received.at(-1)).not.toBe(frozen)
+    expect(received.at(-1)).toStrictEqual({ isEntry: false, ssr: true })
+    expect('ssr' in frozen).toBe(false)
+
+    let callerSsrGetterCalls = 0
+    const forwarded: Record<string, any> = { isEntry: true }
+    Object.defineProperty(forwarded, 'ssr', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        callerSsrGetterCalls++
+        return false
+      },
+    })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, forwarded)
+    expect(callerSsrGetterCalls).toBe(0)
+    expect(Object.is(received.at(-1), forwarded)).toBe(false)
+    expect(received.at(-1)!.ssr).toBe(true)
+    expect(forwarded.ssr).toBe(false)
+    expect(callerSsrGetterCalls).toBe(1)
+  })
+
+  test('warns on options.ssr access when future.removePluginHookSsrArgument is enabled', async () => {
+    const warnings: string[] = []
+    const customLogger = createLogger('warn')
+    customLogger.warnOnce = (msg) => {
+      warnings.push(stripVTControlCharacters(msg))
+    }
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        customLogger,
+        future: { removePluginHookSsrArgument: 'warn' },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const received: Record<string, any>[] = []
+    const wrapped = injectEnvironmentToHooks(
+      clientEnv,
+      new ChunkMetadataMap(),
+      {
+        name: 'warn-ssr-plugin',
+        load(_id, options) {
+          received.push(options)
+          return null
+        },
+      },
+    )
+    const ctx = { meta: {} } as any
+
+    const opts = { rawId: 'a.js' }
+    ;(wrapped.load as any).call(ctx, 'a.js', opts)
+    const inPlace = received.at(-1)!
+    expect(Object.is(inPlace, opts)).toBe(true)
+    const descriptor = Object.getOwnPropertyDescriptor(inPlace, 'ssr')
+    expect(descriptor?.enumerable).toBe(true)
+    expect(descriptor?.configurable).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(Object.keys({ ...inPlace })).toContain('ssr')
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+    inPlace.ssr = true
+    expect(inPlace.ssr).toBe(true)
+
+    warnings.length = 0
+    ;(wrapped.load as any).call(ctx, 'b.js', undefined)
+    const undefOpts = received.at(-1)!
+    expect(Object.getOwnPropertyDescriptor(undefOpts, 'ssr')?.enumerable).toBe(
+      true,
+    )
+    expect(warnings).toHaveLength(0)
+    expect(undefOpts.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+
+    warnings.length = 0
+    const frozen = Object.freeze({ rawId: 'c.js' })
+    ;(wrapped.load as any).call(ctx, 'c.js', frozen)
+    const frozenClone = received.at(-1)!
+    expect(Object.is(frozenClone, frozen)).toBe(false)
+    expect(frozenClone.rawId).toBe('c.js')
+    expect(
+      Object.getOwnPropertyDescriptor(frozenClone, 'ssr')?.enumerable,
+    ).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(frozenClone.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+  })
 })
 
 async function buildProjectWithRenderBuiltUrl(

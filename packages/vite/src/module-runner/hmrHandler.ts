@@ -72,7 +72,9 @@ export function createHMRHandlerForRunner(
         break
       case 'bundled-dev-state':
         runner._bundledDevHmrClient?.handleState(payload)
-        if (payload.err) await handleError({ type: 'error', err: payload.err })
+        if (runner._bundledDevHmrClient?.isNewStateError(payload.err)) {
+          await handleError({ type: 'error', err: payload.err! })
+        }
         break
       default: {
         const check: never = payload

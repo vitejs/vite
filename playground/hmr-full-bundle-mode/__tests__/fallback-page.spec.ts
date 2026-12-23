@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createServer, type InlineConfig } from 'vite'
 import {
@@ -10,7 +8,14 @@ import {
   test,
   vi,
 } from 'vitest'
-import { browser, isServe, promiseWithResolvers } from '~utils'
+import {
+  browser,
+  editFile,
+  isServe,
+  promiseWithResolvers,
+  readFile,
+  testDir,
+} from '~utils'
 
 async function createTestServer(config: InlineConfig) {
   const server = await createServer(config)
@@ -176,21 +181,10 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
   }
 
   test('reloads a fallback page that connects after an HMR update', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-late-fallback-'))
-    fs.writeFileSync(
-      path.join(root, 'index.html'),
-      `<h1>App</h1><div class="app"></div><script type="module" src="./main.js"></script>\n`,
-    )
-    const writeMain = (value: string) =>
-      fs.writeFileSync(
-        path.join(root, 'main.js'),
-        `document.querySelector('.app').textContent = '${value}'\nimport.meta.hot?.accept()\n`,
-      )
-    writeMain('first')
     const buildGate = promiseWithResolvers<void>()
     let buildCount = 0
     const server = await createTestServer({
-      root,
+      root: path.join(testDir, 'late-fallback'),
       configFile: false,
       logLevel: 'silent',
       experimental: { bundledDev: true },
@@ -207,10 +201,7 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
         },
       ],
     })
-    onTestFinished(() => {
-      buildGate.resolve()
-      fs.rmSync(root, { recursive: true, force: true })
-    })
+    onTestFinished(() => buildGate.resolve())
     await server.listen()
     const url = server.resolvedUrls!.local[0]
     const page = await browser.newPage()
@@ -224,7 +215,10 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
     await expect.poll(() => bundledDev['initialBuildCompleted']).toBe(true)
 
     // an HMR update leaves the output stale
-    writeMain('second')
+    const mainFile = 'late-fallback/main.js'
+    const original = readFile(mainFile)
+    editFile(mainFile, (code) => code.replace("'first'", "'second'"))
+    onTestFinished(() => editFile(mainFile, () => original))
     await expect
       .poll(
         async () =>
