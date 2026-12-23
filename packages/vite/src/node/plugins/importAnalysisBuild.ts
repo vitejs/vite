@@ -516,6 +516,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   js: fileName,
                   imports: chunks[fileName].imports,
                 },
+              undefined,
             ),
           ),
         )
