@@ -1,5 +1,6 @@
 import type { ErrorPayload, HotPayload } from '#types/hmrPayload'
 import type { ViteHotContext } from '#types/hot'
+import type { BundledDevHMRClient } from '../shared/bundledDevHmr'
 import { setupForwardConsoleHandler } from '../shared/forwardConsole'
 import { HMRClient, HMRContext } from '../shared/hmr'
 import { createHMRHandler } from '../shared/hmrHandler'
@@ -8,7 +9,6 @@ import {
   normalizeModuleRunnerTransport,
 } from '../shared/moduleRunnerTransport'
 import { moduleUrlToBrowserUrl } from '../shared/utils'
-import type { BundledDevHMRClient } from './bundledDevHmrClient'
 import { ErrorOverlay, cspNonce, overlayId } from './overlay'
 // @ts-expect-error internal virtual module
 import '@vite/env'
@@ -117,10 +117,17 @@ if (typeof window !== 'undefined') {
   })
 }
 
+const directQueryRE = /(^\?|&)(?:direct(?:=[^&]*)?(?:&|$))+/g
+const trailingSeparatorRE = /^\?$|&$/
+
+function removeDirectQuery(search: string): string {
+  // Keep bare query flags such as lang.scss intact.
+  return search.replace(directQueryRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 function cleanUrl(pathname: string): string {
   const url = new URL(pathname, 'http://vite.dev')
-  url.searchParams.delete('direct')
-  return url.pathname + url.search
+  return url.pathname + removeDirectQuery(url.search)
 }
 
 let isFirstUpdate = true
@@ -276,11 +283,10 @@ async function handleMessage(payload: HotPayload) {
       break
     }
     case 'full-reload':
-      // `ifFallback` reloads are addressed only to the bundling-fallback page,
-      // which marks itself with this global (see `generateFallbackHtml`)
       if (
         payload.ifFallback &&
-        !(globalThis as any).__vite_is_fallback_page__
+        bundledDevClient &&
+        !bundledDevClient.isFallbackPage()
       ) {
         break
       }
@@ -309,6 +315,7 @@ async function handleMessage(payload: HotPayload) {
       await activeHmrClient.prunePaths(payload.paths)
       break
     case 'error': {
+      bundledDevClient?.recordError()
       await activeHmrClient.notifyListeners('vite:error', payload)
       if (hasDocument) {
         const err = payload.err
@@ -352,7 +359,7 @@ function hasErrorOverlay() {
 }
 
 function waitForSuccessfulPing(socketUrl: string) {
-  if (typeof SharedWorker === 'undefined') {
+  const useMainThreadFallback = () => {
     const visibilityManager: VisibilityManager = {
       currentState: document.visibilityState,
       listeners: new Set(),
@@ -365,6 +372,10 @@ function waitForSuccessfulPing(socketUrl: string) {
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
     return waitForSuccessfulPingInternal(socketUrl, visibilityManager)
+  }
+
+  if (typeof SharedWorker === 'undefined') {
+    return useMainThreadFallback()
   }
 
   // needs to be inlined to
@@ -380,7 +391,18 @@ function waitForSuccessfulPing(socketUrl: string) {
     { type: 'application/javascript' },
   )
   const objURL = URL.createObjectURL(blob)
-  const sharedWorker = new SharedWorker(objURL)
+
+  let sharedWorker: SharedWorker
+  try {
+    sharedWorker = new SharedWorker(objURL)
+  } catch (error) {
+    URL.revokeObjectURL(objURL)
+    // Trusted Types enforcement rejects string worker URLs.
+    if (error instanceof TypeError) {
+      return useMainThreadFallback()
+    }
+    throw error
+  }
   return new Promise<void>((resolve, reject) => {
     const onVisibilityChange = () => {
       sharedWorker.port.postMessage({ visibility: document.visibilityState })

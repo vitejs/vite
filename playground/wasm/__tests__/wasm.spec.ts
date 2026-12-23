@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { isBundled, page } from '~utils'
+import { editFile, isBuild, isBundled, page, readFile } from '~utils'
 
 test('should work when inlined', async () => {
   // `.url` is populated last in the script tag, so it signals initialization is complete.
@@ -31,12 +31,34 @@ test('?url', async () => {
   )
 })
 
+test('?init and import source refresh when the wasm file changes', async () => {
+  await expect.poll(() => page.textContent('.hmr-wasm .result')).toMatch('42')
+  await expect
+    .poll(() => page.textContent('.hmr-source-wasm .result'))
+    .toMatch('42')
+  if (isBuild) return
+
+  // heavy.wasm has the same imports and exports, and passes 24 instead of 42
+  const newContent = readFile('heavy.wasm', null)
+  editFile('hmr.wasm', null, () => newContent)
+  await expect.poll(() => page.textContent('.hmr-wasm .result')).toMatch('24')
+  await expect
+    .poll(() => page.textContent('.hmr-source-wasm .result'))
+    .toMatch('24')
+})
+
 test('should work when wasm in worker', async () => {
   await expect.poll(() => page.textContent('.worker-wasm .result')).toMatch('3')
 })
 
 test('direct wasm import', async () => {
   await expect.poll(() => page.textContent('.direct-wasm .result')).toMatch('3')
+})
+
+test('direct wasm import with reserved export names', async () => {
+  await expect
+    .poll(() => page.textContent('.direct-wasm-reserved-names .result'))
+    .toBe('42 42 42')
 })
 
 test('direct wasm import with wasm imports', async () => {
@@ -67,4 +89,22 @@ test('wasm using js-string builtins and imported string constants', async () => 
   await expect
     .poll(() => page.textContent('.direct-wasm-string-builtins .result'))
     .toMatch('5')
+})
+
+test('source phase import yields a WebAssembly.Module', async () => {
+  await expect
+    .poll(() => page.textContent('.source-phase-wasm .result'))
+    .toMatch('3')
+})
+
+test('dynamic source phase import yields a WebAssembly.Module', async () => {
+  await expect
+    .poll(() => page.textContent('.source-phase-wasm-dynamic .result'))
+    .toMatch('7')
+})
+
+test('source phase import instantiated with imports', async () => {
+  await expect
+    .poll(() => page.textContent('.source-phase-wasm-with-imports .result'))
+    .toMatch('42')
 })

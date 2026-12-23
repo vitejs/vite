@@ -1,11 +1,28 @@
 import regexp from 'eslint-plugin-regexp'
-import { defineConfig } from 'oxlint'
+import { defineConfig, type DummyRuleMap } from 'oxlint'
+
+type NoRestrictedPropertiesOption = Exclude<
+  Extract<DummyRuleMap['no-restricted-properties'], Array<unknown>>[2],
+  undefined
+>
+
+const noRestrictedPropertiesOptions: NoRestrictedPropertiesOption[] = [
+  'test',
+  'it',
+  'describe',
+].flatMap((object) =>
+  ['for', 'each'].map((property) => ({
+    object,
+    property,
+    message: 'Use a for...of loop to register parameterized tests.',
+  })),
+)
 
 export default defineConfig({
   options: {
     typeAware: true,
   },
-  plugins: ['typescript', 'node', 'import', 'unicorn'],
+  plugins: ['typescript', 'node', 'import', 'unicorn', 'vitest'],
   jsPlugins: ['eslint-plugin-n', 'eslint-plugin-regexp', '@e18e/eslint-plugin'],
   categories: {
     correctness: 'error',
@@ -94,8 +111,32 @@ export default defineConfig({
     // https://github.com/oxc-project/oxc/issues/14895
     'typescript/consistent-generic-constructors': 'off',
 
+    // These type-aware rules are disabled for compatibility with the codebase.
+    'vitest/no-conditional-expect': 'off',
+    'vitest/no-conditional-tests': 'off',
+
     'import/no-duplicates': 'error',
     'import/default': 'off',
+
+    'vitest/valid-expect': ['error', { maxArgs: 2 }],
+    'vitest/valid-title': 'off',
+    'vitest/no-disabled-tests': 'off',
+    'vitest/expect-expect': 'off',
+    // https://github.com/oxc-project/oxc/issues/29167
+    'vitest/no-standalone-expect': 'off',
+    // https://github.com/oxc-project/oxc/issues/29165
+    'vitest/require-mock-type-parameters': 'off',
+
+    'vitest/prefer-comparison-matcher': 'error',
+    'vitest/prefer-equality-matcher': 'error',
+    'vitest/prefer-expect-type-of': 'error',
+    'vitest/prefer-spy-on': 'error',
+    'vitest/prefer-strict-boolean-matchers': 'error',
+    'vitest/prefer-strict-equal': 'error',
+    'vitest/prefer-to-be': 'error',
+    'vitest/prefer-to-contain': 'error',
+    'vitest/prefer-to-have-been-called-times': 'error',
+    'vitest/prefer-to-have-length': 'error',
 
     'node/no-exports-assign': 'error',
     'n/no-unpublished-bin': 'error',
@@ -167,6 +208,12 @@ export default defineConfig({
           'error',
           { allowExperimental: true },
         ],
+      },
+    },
+    {
+      files: ['**/__tests__/**/*.{,c,m}[jt]s{,x}', '**/*.spec.[tj]s'],
+      rules: {
+        'no-restricted-properties': ['error', ...noRestrictedPropertiesOptions],
       },
     },
     // configs

@@ -34,11 +34,13 @@ import {
   encodeURIPath,
   getHash,
   injectQuery,
+  isCSSRequest,
   normalizePath,
   rawRE,
   removeUrlQuery,
   urlRE,
 } from '../utils'
+import { isDirectRequest } from './css'
 import { getImportMapFilename } from './html'
 
 // referenceId is a 22-character base64url string but replaces - with $
@@ -257,6 +259,10 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
         }
 
         id = removeUrlQuery(id)
+
+        const file = checkPublicFile(id, config) || cleanUrl(id)
+        this.addWatchFile(file)
+
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
           resolved = {
@@ -481,6 +487,23 @@ export async function fileToDevUrl(
     return pathToFileURL(cleanedId).href
   }
 
+  if (
+    !publicFile &&
+    environment.mode === 'dev' &&
+    // `fileToUrl` may be called for modules that are not checked by the `server.fs` check for `server.fs.strict: true`
+    // for example, `/@fs/<absolute-path>?worker&import`
+    config.server.fs.strict === 'extended'
+  ) {
+    // Asset URLs are fetched by the browser even when emitted by SSR.
+    const { safeModulePaths } = config.environments.client
+    const requestId = id.split('#', 1)[0]
+    safeModulePaths.addId(requestId)
+    if (isCSSRequest(requestId) && !isDirectRequest(requestId)) {
+      // The transform middleware adds this query to stylesheet requests.
+      safeModulePaths.addId(injectQuery(requestId, 'direct'))
+    }
+  }
+
   const moduleUrl = publicFile ? id : fileToModuleUrl(id, config.root)
   const base = joinUrlSegments(config.server.origin ?? '', config.decodedBase)
   return moduleUrlToBrowserUrl(moduleUrl, base)
@@ -675,7 +698,7 @@ async function resolveBuiltAsset(
       source: content,
     })
 
-    if (environment.config.command === 'build' && noInlineRE.test(postfix)) {
+    if (noInlineRE.test(postfix)) {
       postfix = postfix.replace(noInlineRE, '').replace(/^&/, '?')
     }
 
@@ -686,7 +709,10 @@ async function resolveBuiltAsset(
       const outputFilename = pluginContext.getFileName(referenceId)
       result = {
         type: 'string',
-        value: toOutputFilePathInJSForBundledDev(environment, outputFilename),
+        value: toOutputFilePathInJSForBundledDev(
+          environment,
+          outputFilename + postfix,
+        ),
       }
     } else {
       result = { type: 'reference', referenceId, postfix }

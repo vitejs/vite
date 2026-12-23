@@ -7,6 +7,7 @@ import type { DefaultTreeAdapterMap, Token } from 'parse5'
 import type { SourceMapInput } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
 import type { PreviewServer, ResolvedConfig, ViteDevServer } from '../..'
+import { BUNDLED_DEV_GENERATION_META_NAME } from '../../../shared/constants'
 import { cleanUrl, moduleUrlToBrowserUrl } from '../../../shared/utils'
 import { getNodeAssetAttributes } from '../../assetSource'
 import { CLIENT_PUBLIC_PATH, FS_PREFIX } from '../../constants'
@@ -21,6 +22,7 @@ import {
   htmlEnvHook,
   htmlProxyResult,
   injectCspNonceMetaTagHook,
+  injectToHead,
   injectNonceAttributeTagHook,
   nodeIsElement,
   overwriteAttrValue,
@@ -32,6 +34,7 @@ import {
 } from '../../plugins/html'
 import { checkPublicFile } from '../../publicDir'
 import {
+  decodeURIIfPossible,
   ensureWatchedFile,
   getHash,
   injectQuery,
@@ -43,6 +46,11 @@ import {
   processSrcSetSync,
   tryStatSync,
 } from '../../utils'
+import {
+  addHtmlRequestToSafeModulePaths,
+  getHtmlAssetFetchDest,
+  htmlUrlToRequestUrl,
+} from '../htmlSafeModulePaths'
 import { browserUrlToModuleUrl, moduleUrlToFilePath } from '../moduleUrl'
 import {
   BasicMinimalPluginContext,
@@ -124,83 +132,8 @@ function isBareRelative(url: string) {
   return wordCharRE.test(url[0]) && !url.includes(':')
 }
 
-function getHtmlDirnameForRelativeUrl(htmlPath: string): string {
-  return htmlPath.endsWith('/') ? htmlPath : path.posix.dirname(htmlPath)
-}
-
 const multipleLeadingSlashesRE = /^\/{2,}/g
 
-const processNodeUrl = (
-  url: string,
-  useSrcSetReplacer: boolean,
-  config: ResolvedConfig,
-  htmlPath: string,
-  originalUrl?: string,
-  server?: ViteDevServer,
-  isClassicScriptLink?: boolean,
-): string => {
-  // prefix with base (dev only, base is never relative)
-  const replacer = (url: string) => {
-    if (
-      (url[0] === '/' && url[1] !== '/') ||
-      // #3230 if some request url (localhost:3000/a/b) return to fallback html, the relative assets
-      // path will add `/a/` prefix, it will caused 404.
-      //
-      // skip if url contains `:` as it implies a url protocol or Windows path that we don't want to replace.
-      //
-      // rewrite `./index.js` -> `localhost:5173/a/index.js`.
-      // rewrite `../index.js` -> `localhost:5173/index.js`.
-      // rewrite `relative/index.js` -> `localhost:5173/a/relative/index.js`.
-      ((url[0] === '.' || isBareRelative(url)) &&
-        originalUrl &&
-        originalUrl !== '/' &&
-        htmlPath === '/index.html')
-    ) {
-      url = path.posix.join(config.base, url)
-    }
-
-    let preTransformUrl: string | undefined
-
-    if (!isClassicScriptLink && shouldPreTransform(url, config)) {
-      if (url[0] === '/' && url[1] !== '/') {
-        preTransformUrl = url
-      } else if (url[0] === '.' || isBareRelative(url)) {
-        preTransformUrl = path.posix.join(
-          config.base,
-          getHtmlDirnameForRelativeUrl(htmlPath),
-          url,
-        )
-      }
-    }
-
-    if (server) {
-      let decodedUrl: string
-      try {
-        decodedUrl = decodeURI(preTransformUrl || url)
-      } catch {
-        // Malformed uri. Skip pre-transform.
-        return url
-      }
-      const moduleUrl = browserUrlToModuleUrl(decodedUrl, config.decodedBase)
-      const mod =
-        server.environments.client.moduleGraph.urlToModuleMap.get(moduleUrl)
-      if (mod && mod.lastHMRTimestamp > 0) {
-        url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
-      }
-
-      if (preTransformUrl) {
-        preTransformRequest(server, moduleUrl)
-      }
-    }
-
-    return url
-  }
-
-  const processedUrl = useSrcSetReplacer
-    ? processSrcSetSync(url, ({ url }) => replacer(url))
-    : replacer(url)
-  return processedUrl
-}
 const devHtmlHook: IndexHtmlTransformHook = async (
   html,
   { path: htmlPath, filename, server, originalUrl },
@@ -247,6 +180,58 @@ const devHtmlHook: IndexHtmlTransformHook = async (
   const styleUrl: AssetNode[] = []
   const inlineStyles: InlineStyleAttribute[] = []
   const inlineModuleUrls: string[] = []
+  const safeModulePathRegistrations: Promise<void>[] = []
+  const processNodeUrl = (
+    url: string,
+    useSrcSetReplacer: boolean,
+    fetchDest?: string,
+    scriptType?: 'module' | 'classic',
+  ): string => {
+    const replacer = (url: string) => {
+      // Prefix absolute URLs with base, and relative URLs when serving the SPA
+      // fallback so they resolve from the root HTML document.
+      if (
+        (url[0] === '/' && url[1] !== '/') ||
+        ((url[0] === '.' || isBareRelative(url)) &&
+          originalUrl &&
+          originalUrl !== '/' &&
+          htmlPath === '/index.html')
+      ) {
+        url = path.posix.join(config.base, url)
+      }
+
+      const requestUrl = htmlUrlToRequestUrl(url, base, {
+        path: htmlPath,
+        originalUrl,
+      })
+      if (!requestUrl) return url
+
+      if (scriptType) {
+        const decodedUrl = decodeURIIfPossible(requestUrl)
+        if (decodedUrl === undefined) return url
+        const moduleUrl = browserUrlToModuleUrl(decodedUrl, '')
+        const mod =
+          server!.environments.client.moduleGraph.urlToModuleMap.get(moduleUrl)
+        if (mod && mod.lastHMRTimestamp > 0) {
+          url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
+        }
+        if (scriptType === 'module' && shouldPreTransform(decodedUrl, config)) {
+          preTransformRequest(server!, moduleUrl)
+        }
+      }
+
+      if (scriptType !== 'classic') {
+        safeModulePathRegistrations.push(
+          addHtmlRequestToSafeModulePaths(requestUrl, server!, fetchDest),
+        )
+      }
+      return url
+    }
+
+    return useSrcSetReplacer
+      ? processSrcSetSync(url, ({ url }) => replacer(url))
+      : replacer(url)
+  }
 
   const addInlineModule = (
     node: DefaultTreeAdapterMap['element'],
@@ -277,6 +262,11 @@ const devHtmlHook: IndexHtmlTransformHook = async (
     const moduleUrl = `${proxyModuleUrl}?html-proxy&index=${inlineModuleIndex}.${ext}`
     inlineModuleUrls.push(moduleUrl)
     const browserUrl = moduleUrlToBrowserUrl(moduleUrl, decodedBase)
+    if (config.server.fs.strict === 'extended') {
+      safeModulePathRegistrations.push(
+        addHtmlRequestToSafeModulePaths(moduleUrl, server!, 'script'),
+      )
+    }
 
     s.update(
       node.sourceCodeLocation!.startOffset,
@@ -302,11 +292,8 @@ const devHtmlHook: IndexHtmlTransformHook = async (
         const processedUrl = processNodeUrl(
           src.value,
           /* useSrcSetReplacer */ false,
-          config,
-          htmlPath,
-          originalUrl,
-          server,
-          !isModule,
+          'script',
+          isModule ? 'module' : 'classic',
         )
         if (processedUrl !== src.value) {
           overwriteAttrValue(s, srcSourceCodeLocation!, processedUrl)
@@ -322,13 +309,7 @@ const devHtmlHook: IndexHtmlTransformHook = async (
           start,
           end,
         } of extractImportExpressionFromClassicScript(scriptNode)) {
-          const processedUrl = processNodeUrl(
-            url,
-            false,
-            config,
-            htmlPath,
-            originalUrl,
-          )
+          const processedUrl = processNodeUrl(url, false, 'script')
           if (processedUrl !== url) {
             s.update(start, end, processedUrl)
           }
@@ -367,9 +348,7 @@ const devHtmlHook: IndexHtmlTransformHook = async (
         const processedUrl = processNodeUrl(
           attr.value,
           attr.type === 'srcset',
-          config,
-          htmlPath,
-          originalUrl,
+          getHtmlAssetFetchDest(node.nodeName, attr.key, attr.attributes),
         )
         if (processedUrl !== attr.value) {
           overwriteAttrValue(s, attr.location, processedUrl)
@@ -377,6 +356,8 @@ const devHtmlHook: IndexHtmlTransformHook = async (
       }
     }
   })
+
+  await Promise.all(safeModulePathRegistrations)
 
   // invalidate the module so the newly cached contents will be served
   const clientModuleGraph = server?.environments.client.moduleGraph
@@ -480,6 +461,7 @@ export function indexHtmlMiddleware(
         const filePath = pathname.slice(1) // remove first /
 
         let file = fullBundle.memoryFiles.get(filePath)
+        let isOutputFile = true
         if (!file && fullBundle.hasBuildOutput) {
           return next()
         }
@@ -492,12 +474,22 @@ export function indexHtmlMiddleware(
           '',
           undefined,
         ].includes(secFetchDest)
-        if (
-          isDocumentRequest &&
-          ((await fullBundle.triggerBundleRegenerationIfStale()) ||
-            file === undefined)
-        ) {
-          file = { source: await generateFallbackHtml(server as ViteDevServer) }
+        if (isDocumentRequest) {
+          if (await fullBundle.prepareOutputForPageLoad()) {
+            file = undefined
+          } else {
+            // the output may have been rebuilt meanwhile
+            file = fullBundle.memoryFiles.get(filePath)
+            if (!file && fullBundle.hasBuildOutput) {
+              return next()
+            }
+          }
+          if (!file) {
+            file = {
+              source: await generateFallbackHtml(server),
+            }
+            isOutputFile = false
+          }
         }
         if (!file) {
           return next()
@@ -506,9 +498,30 @@ export function indexHtmlMiddleware(
         const html =
           typeof file.source === 'string'
             ? file.source
-            : Buffer.from(file.source)
+            : Buffer.from(file.source).toString('utf-8')
         const headers = server.config.server.headers
-        return send(req, res, html, 'html', { headers, etag: file.etag })
+        const generation = fullBundle.outputGeneration
+        if (generation === undefined || !isOutputFile) {
+          return send(req, res, html, 'html', { headers, etag: file.etag })
+        }
+        // The page starts at the generation of the output it loads. It goes
+        // in the HTML, so that the output code stays the same when only the
+        // generation moved. The etag is then calculated from this HTML.
+        const htmlWithGeneration = injectToHead(
+          html,
+          [
+            {
+              tag: 'meta',
+              attrs: {
+                name: BUNDLED_DEV_GENERATION_META_NAME,
+                content: String(generation),
+              },
+              injectTo: 'head-prepend',
+            },
+          ],
+          true,
+        )
+        return send(req, res, htmlWithGeneration, 'html', { headers })
       }
 
       let filePath: string
@@ -521,7 +534,10 @@ export function indexHtmlMiddleware(
       }
 
       if (isDev) {
-        const servingAccessResult = checkLoadingAccess(server.config, filePath)
+        const servingAccessResult = checkLoadingAccess(
+          server.environments.client,
+          filePath,
+        )
         if (servingAccessResult === 'denied') {
           return respondWithAccessDenied(filePath, server, res)
         }
@@ -561,7 +577,7 @@ export function indexHtmlMiddleware(
 function preTransformRequest(server: ViteDevServer, url: string) {
   if (!server.config.server.preTransformRequests) return
 
-  server.warmupRequest(url)
+  server.environments.client.warmupRequest(url)
 }
 
 async function generateFallbackHtml(server: ViteDevServer) {
