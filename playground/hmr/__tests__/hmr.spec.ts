@@ -1085,14 +1085,6 @@ if (!isBuild) {
       .toBe('count is 2')
 
     // update import, hmr works
-    // Apply the edits one at a time. If the import is updated first, the edit of
-    // `display.js` reaches the unused `re-export.js` and reloads the page.
-    editFile('intermediate-file-delete/display.js', (code) =>
-      code.replace('count is ${count}', 'count is ${count}!'),
-    )
-    await expect
-      .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe('count is 2!')
     await untilBrowserLogAfter(
       () =>
         editFile('intermediate-file-delete/index.js', (code) =>
@@ -1100,6 +1092,18 @@ if (!isBuild) {
         ),
       hotUpdatedLog('intermediate-file-delete/index.js'),
     )
+    editFile('intermediate-file-delete/display.js', (code) =>
+      code.replace('count is ${count}', 'count is ${count}!'),
+    )
+    // Even though re-export.js is no longer imported, unbundled dev reloads the page
+    // https://github.com/vitejs/vite/issues/17806
+    await expect
+      .poll(() => page.textContent('.intermediate-file-delete-display'))
+      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+
+    if (!isBundledDev) {
+      await page.click('.intermediate-file-delete-increment')
+    }
 
     // remove unused file. Plain dev reloads the page, because the file is now
     // an entry point in its module graph. Bundled dev keeps the page as is: the
