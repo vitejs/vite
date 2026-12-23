@@ -5,21 +5,6 @@ import type { Plugin, PluginContext } from 'rollup'
 import license from 'rollup-plugin-license'
 import type { Dependency } from 'rollup-plugin-license'
 
-type ColorName = Extract<Parameters<typeof util.styleText>[0], string>
-type ColorFunc = (text: string | number | null | undefined) => string
-
-function createColors(): Record<ColorName, ColorFunc> {
-  return new Proxy({} as Record<ColorName, ColorFunc>, {
-    get(_, prop: ColorName) {
-      return (text: string | number | null | undefined): string =>
-        // eslint-disable-next-line n/no-unsupported-features/node-builtins -- our supported nodejs range supports `styleText` but in experimental state, which is fine
-        util.styleText(prop, String(text))
-    },
-  })
-}
-
-const colors = createColors()
-
 interface LicenseOptions {
   additionalSection?: string
   /** Resolved module URLs for separately shipped dependencies. */
@@ -131,7 +116,9 @@ export default function licensePlugin(
       if (existingLicenseText !== licenseText) {
         fs.writeFileSync(licenseFilePath, licenseText)
         console.warn(
-          colors.yellow(
+          // eslint-disable-next-line n/no-unsupported-features/node-builtins -- our supported nodejs range supports `styleText` but in experimental state, which is fine
+          util.styleText(
+            'yellow',
             '\nLICENSE.md updated. You should commit the updated file.\n',
           ),
         )
