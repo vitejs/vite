@@ -645,11 +645,13 @@ test('?url import updates when the file changes', async () => {
   )
   if (isBuild) return
 
+  const loadPromise = page.waitForEvent('load')
   // image decoders ignore bytes after the end of a PNG
   editFile('nested/query-hmr-url.png', null, (content) =>
     Buffer.concat([content, Buffer.from('updated')]),
   )
   const newSize = readFile('nested/query-hmr-url.png', null).byteLength
+  await loadPromise // expect reload
   if (isBundledDev) {
     // the file name holds a hash of the content
     await expect.poll(getUrl).not.toBe(before)
@@ -695,8 +697,6 @@ test('new URL(..., import.meta.url)', async () => {
 
   expect(await page.textContent('.import-meta-url')).toMatch(imgMatch)
   if (isServe) {
-    // an earlier test reloads the page, and `loadPromise` must not catch that `load`
-    await page.waitForLoadState('load')
     const loadPromise = page.waitForEvent('load')
     const newContent = readFile('import-meta-url/img-update.png', null)
     let oldContent: Buffer
