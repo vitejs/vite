@@ -173,11 +173,11 @@ export class DevEnvironment extends BaseEnvironment {
             : { type: 'RegExp', source: builtin.source, flags: builtin.flags },
         )
       },
-      resetBundledDevClient: async (oldClientId, newClientId) => {
+      resetBundledDevClient: async () => {
         if (!this.bundledDev) {
           throw new Error('bundled dev is not enabled in this environment')
         }
-        await this.bundledDev.resetClient(oldClientId, newClientId)
+        await this.bundledDev.resetClient()
       },
     })
 
