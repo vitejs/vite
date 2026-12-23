@@ -1,7 +1,7 @@
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
+import { basename, join } from 'node:path'
 import type { LoadResult, RolldownOutput } from 'rolldown'
 import {
   type TestContext,
@@ -13,9 +13,40 @@ import {
 } from 'vitest'
 import { isWindows } from '../../../shared/utils'
 import { build } from '../../build'
-import { browserExternalId, optionalPeerDepId } from '../../plugins/resolve'
+import type { InternalResolveOptions } from '../../plugins/resolve'
+import {
+  browserExternalId,
+  optionalPeerDepId,
+  tryNodeResolve,
+} from '../../plugins/resolve'
 import { createServer } from '../../server'
 import { normalizePath } from '../../utils'
+
+test('externalizes a package entry mapped to false in the browser field', () => {
+  const root = join(import.meta.dirname, '../fixtures/resolve-browser-false')
+  const name = 'resolve-browser-false'
+  const options: InternalResolveOptions = {
+    root,
+    isBuild: false,
+    isProduction: false,
+    mainFields: ['browser'],
+    conditions: [],
+    externalConditions: [],
+    extensions: ['.js'],
+    dedupe: [],
+    noExternal: [],
+    external: [],
+    builtins: [],
+    preserveSymlinks: true,
+    tsconfigPaths: false,
+    packageCache: new Map(),
+  }
+
+  expect(tryNodeResolve(name, undefined, options)?.id).toBe(browserExternalId)
+  expect(
+    tryNodeResolve(name, undefined, { ...options, mainFields: [] })?.id,
+  ).toBe(normalizePath(join(root, 'node_modules', name, 'index.js')))
+})
 
 describe('externalized module error stubs escape module names', () => {
   // If this payload is interpolated into the generated code without escaping,
@@ -103,7 +134,7 @@ describe.runIf(isWindows)('link target with an 8.3 short name', () => {
   function createRoot(skip: TestContext['skip']) {
     // os.tmpdir() can itself be a short path, e.g. RUNNER~1 on GitHub Actions
     const root = fs.realpathSync.native(
-      fs.mkdtempSync(path.join(os.tmpdir(), 'vite-resolve-')),
+      fs.mkdtempSync(join(os.tmpdir(), 'vite-resolve-')),
     )
     onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -112,23 +143,20 @@ describe.runIf(isWindows)('link target with an 8.3 short name', () => {
       cwd: root,
       encoding: 'utf-8',
     }).trim()
-    skip(shortName === path.basename(root), 'the drive has no short names')
+    skip(shortName === basename(root), 'the drive has no short names')
 
-    fs.mkdirSync(path.join(root, 'lib'))
+    fs.mkdirSync(join(root, 'lib'))
+    fs.writeFileSync(join(root, 'lib/state.js'), 'export const state = {}\n')
     fs.writeFileSync(
-      path.join(root, 'lib/state.js'),
-      'export const state = {}\n',
-    )
-    fs.writeFileSync(
-      path.join(root, 'main.js'),
+      join(root, 'main.js'),
       `import { state } from './lib/state.js'
 import { state as linkedState } from './linked/state.js'
 console.log(state === linkedState)
 `,
     )
     fs.symlinkSync(
-      path.join(root, '..', shortName, 'lib'),
-      path.join(root, 'linked'),
+      join(root, '..', shortName, 'lib'),
+      join(root, 'linked'),
       'junction',
     )
     return root
@@ -146,9 +174,9 @@ console.log(state === linkedState)
 
     const resolved = await server.environments.client.pluginContainer.resolveId(
       './linked/state.js',
-      path.join(root, 'main.js'),
+      join(root, 'main.js'),
     )
-    expect(resolved?.id).toBe(normalizePath(path.join(root, 'lib/state.js')))
+    expect(resolved?.id).toBe(normalizePath(join(root, 'lib/state.js')))
   })
 
   test('is bundled once in build', async ({ skip }) => {
@@ -157,15 +185,15 @@ console.log(state === linkedState)
       configFile: false,
       root,
       logLevel: 'error',
-      input: path.join(root, 'main.js'),
+      input: join(root, 'main.js'),
       build: { write: false },
     })) as RolldownOutput
 
     const moduleIds = result.output.flatMap((item) =>
       item.type === 'chunk' ? item.moduleIds : [],
     )
-    expect(
-      moduleIds.filter((id) => path.basename(id) === 'state.js'),
-    ).toStrictEqual([normalizePath(path.join(root, 'lib/state.js'))])
+    expect(moduleIds.filter((id) => basename(id) === 'state.js')).toStrictEqual(
+      [normalizePath(join(root, 'lib/state.js'))],
+    )
   })
 })

@@ -55,6 +55,12 @@ test('direct wasm import', async () => {
   await expect.poll(() => page.textContent('.direct-wasm .result')).toMatch('3')
 })
 
+test('direct wasm import with reserved export names', async () => {
+  await expect
+    .poll(() => page.textContent('.direct-wasm-reserved-names .result'))
+    .toBe('42 42 42')
+})
+
 test('direct wasm import with wasm imports', async () => {
   await expect
     .poll(() => page.textContent('.direct-wasm-with-imports .result'))
