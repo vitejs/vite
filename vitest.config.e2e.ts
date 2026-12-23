@@ -6,7 +6,7 @@ import { defaultExclude, defineConfig } from 'vitest/config'
 // support (vitejs/vite#23028). A file where only a few cases fail is not
 // listed here; those cases use `bundledDevTodo()` / `bundledDevUnsupported()`
 // from `playground/test-utils.ts` instead.
-const bundledDevExclude = ['./playground/hmr-ssr/__tests__/hmr-ssr.spec.ts']
+const bundledDevExclude: string[] = []
 
 const timeout = process.env.PWDEBUG ? Infinity : process.env.CI ? 50000 : 30000
 

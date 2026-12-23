@@ -1,6 +1,6 @@
 import EventEmitter from 'node:events'
 import fs from 'node:fs'
-import { posix, resolve } from 'node:path'
+import { posix, relative, resolve } from 'node:path'
 import type {
   InlineConfig,
   Plugin,
@@ -20,6 +20,7 @@ import {
 } from 'vitest'
 import {
   addFile,
+  bundledDevTodo,
   createInMemoryLogger,
   editFile,
   isBuild,
@@ -44,11 +45,16 @@ afterAll(async () => {
 
 const hmr = (key: string) => (globalThis.__HMR__[key] as string) || ''
 
+// Under bundled dev, the runner logs module ids relative to the cwd, like the
+// client in `playground/hmr/__tests__/hmr.spec.ts`.
+const logPath = (file: string) =>
+  isBundledDev ? slash(relative(process.cwd(), testDir)) + file : file
+
 const updated = (file: string, via?: string) => {
   if (via) {
-    return `[vite] hot updated: ${file} via ${via}`
+    return `[vite] hot updated: ${logPath(file)} via ${logPath(via)}`
   }
-  return `[vite] hot updated: ${file}`
+  return `[vite] hot updated: ${logPath(file)}`
 }
 
 describe.skipIf(isBuild)('hmr works correctly', () => {
@@ -243,8 +249,8 @@ describe.skipIf(isBuild)('hmr works correctly', () => {
         ),
       [
         '>>> vite:beforeUpdate -- update',
-        `>>> vite:invalidate -- /invalidation/child.js`,
-        '[vite] invalidate /invalidation/child.js',
+        `>>> vite:invalidate -- ${logPath('/invalidation/child.js')}`,
+        `[vite] invalidate ${logPath('/invalidation/child.js')}`,
         updated('/invalidation/child.js'),
         '>>> vite:afterUpdate -- update',
         '>>> vite:beforeUpdate -- update',
@@ -347,7 +353,7 @@ describe('self accept with different entry point formats', () => {
           'foo was: 1',
           '(self-accepting 1) foo is now: 2',
           '(self-accepting 2) foo is now: 2',
-          updated(entrypoint),
+          updated(isBundledDev ? '/unresolved.ts' : entrypoint),
         ],
         true,
       )
@@ -362,7 +368,7 @@ describe('self accept with different entry point formats', () => {
           'foo was: 2',
           '(self-accepting 1) foo is now: 3',
           '(self-accepting 2) foo is now: 3',
-          updated(entrypoint),
+          updated(isBundledDev ? '/unresolved.ts' : entrypoint),
         ],
         true,
       )
@@ -412,10 +418,7 @@ describe('acceptExports', () => {
         },
         HOT_UPDATED,
         (logs) => {
-          expect(logs).toStrictEqual([
-            'reloaded >>> Y',
-            `[vite] hot updated: ${callbackUrl}`,
-          ])
+          expect(logs).toStrictEqual(['reloaded >>> Y', updated(callbackUrl)])
         },
       )
 
@@ -427,7 +430,7 @@ describe('acceptExports', () => {
         (logs) => {
           expect(logs).toStrictEqual([
             'reloaded (2) >>> Z',
-            `[vite] hot updated: ${callbackUrl}`,
+            updated(callbackUrl),
           ])
         },
       )
@@ -446,10 +449,7 @@ describe('acceptExports', () => {
         },
         HOT_UPDATED,
         (logs) => {
-          expect(logs).toStrictEqual([
-            `<<<<<< A0 B0 D0 ; ${dep}`,
-            `[vite] hot updated: ${url}`,
-          ])
+          expect(logs).toStrictEqual([`<<<<<< A0 B0 D0 ; ${dep}`, updated(url)])
         },
       )
     })
@@ -461,10 +461,7 @@ describe('acceptExports', () => {
         },
         HOT_UPDATED,
         (logs) => {
-          expect(logs).toStrictEqual([
-            `<<<<<< A1 B1 D1 ; ${dep}`,
-            `[vite] hot updated: ${url}`,
-          ])
+          expect(logs).toStrictEqual([`<<<<<< A1 B1 D1 ; ${dep}`, updated(url)])
         },
       )
     })
@@ -485,10 +482,7 @@ describe('acceptExports', () => {
         },
         HOT_UPDATED,
         (logs) => {
-          expect(logs).toStrictEqual([
-            `<<<<<< A2 B2 D2 ; ${dep}`,
-            `[vite] hot updated: ${url}`,
-          ])
+          expect(logs).toStrictEqual([`<<<<<< A2 B2 D2 ; ${dep}`, updated(url)])
         },
       )
     })
@@ -796,7 +790,11 @@ test('handle virtual module updates', async () => {
   await expect.poll(el).toBe('[wow]0')
 })
 
-test('invalidate virtual module', async () => {
+const reloadModuleTodo = bundledDevTodo(
+  '`environment.reloadModule()` has no effect under bundled dev: the SSR module graph is empty, so a plugin cannot find the module to pass, `reloadModule` only has the unbundled update path, and Rolldown has no API to rebuild one module without a file change',
+)
+
+test('invalidate virtual module', reloadModuleTodo, async () => {
   await setupModuleRunner('/hmr.ts')
   const el = () => hmr('.virtual')
   expect(el()).toBe('[wow]0')
@@ -804,44 +802,54 @@ test('invalidate virtual module', async () => {
   await expect.poll(el).toBe('[wow]1')
 })
 
-test('should hmr when file is deleted and restored', async () => {
-  await setupModuleRunner('/hmr.ts')
+const pruneEventTodo = bundledDevTodo(
+  'A module that is no longer imported is not pruned under bundled dev: the server never sends a `prune` message, so the `hot.dispose` and `hot.prune` callbacks of that module never run',
+)
 
-  const parentFile = 'file-delete-restore/parent.js'
-  const childFile = 'file-delete-restore/child.js'
+test(
+  'should hmr when file is deleted and restored',
+  pruneEventTodo,
+  async () => {
+    await setupModuleRunner('/hmr.ts')
 
-  await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
+    const parentFile = 'file-delete-restore/parent.js'
+    const childFile = 'file-delete-restore/child.js'
 
-  editFile(childFile, (code) =>
-    code.replace("value = 'child'", "value = 'child1'"),
-  )
-  await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child1')
+    await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
 
-  // delete the file
-  editFile(parentFile, (code) =>
-    code.replace(
-      "export { value as childValue } from './child'",
-      "export const childValue = 'not-child'",
-    ),
-  )
-  const originalChildFileCode = readFile(childFile)
-  removeFile(childFile)
-  await expect
-    .poll(() => hmr('.file-delete-restore'))
-    .toMatch('parent:not-child')
+    editFile(childFile, (code) =>
+      code.replace("value = 'child'", "value = 'child1'"),
+    )
+    await expect
+      .poll(() => hmr('.file-delete-restore'))
+      .toMatch('parent:child1')
 
-  // restore the file
-  await untilConsoleLogAfter(() => {
-    addFile(childFile, originalChildFileCode)
+    // delete the file
     editFile(parentFile, (code) =>
       code.replace(
-        "export const childValue = 'not-child'",
         "export { value as childValue } from './child'",
+        "export const childValue = 'not-child'",
       ),
     )
-  }, 'file-delete-restore/child.js hot data after prune: undefined')
-  await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
-})
+    const originalChildFileCode = readFile(childFile)
+    removeFile(childFile)
+    await expect
+      .poll(() => hmr('.file-delete-restore'))
+      .toMatch('parent:not-child')
+
+    // restore the file
+    await untilConsoleLogAfter(() => {
+      addFile(childFile, originalChildFileCode)
+      editFile(parentFile, (code) =>
+        code.replace(
+          "export const childValue = 'not-child'",
+          "export { value as childValue } from './child'",
+        ),
+      )
+    }, 'file-delete-restore/child.js hot data after prune: undefined')
+    await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
+  },
+)
 
 test('delete file should not break hmr', async () => {
   await setupModuleRunner('/hmr.ts', undefined, undefined, {
@@ -897,46 +905,50 @@ test('delete file should not break hmr', async () => {
     .toMatch('count is 2')
 })
 
-test('deleted file should trigger dispose and prune callbacks', async () => {
-  await setupModuleRunner('/hmr.ts')
+test(
+  'deleted file should trigger dispose and prune callbacks',
+  pruneEventTodo,
+  async () => {
+    await setupModuleRunner('/hmr.ts')
 
-  const parentFile = 'file-delete-restore/parent.js'
-  const childFile = 'file-delete-restore/child.js'
-  const originalChildFileCode = readFile(childFile)
+    const parentFile = 'file-delete-restore/parent.js'
+    const childFile = 'file-delete-restore/child.js'
+    const originalChildFileCode = readFile(childFile)
 
-  await untilConsoleLogAfter(
-    () => {
-      // delete the file
-      editFile(parentFile, (code) =>
-        code.replace(
-          "export { value as childValue } from './child'",
-          "export const childValue = 'not-child'",
-        ),
-      )
-      removeFile(childFile)
-    },
-    [
-      'file-delete-restore/child.js is disposed',
-      'file-delete-restore/child.js is pruned',
-    ],
-    false,
-  )
+    await untilConsoleLogAfter(
+      () => {
+        // delete the file
+        editFile(parentFile, (code) =>
+          code.replace(
+            "export { value as childValue } from './child'",
+            "export const childValue = 'not-child'",
+          ),
+        )
+        removeFile(childFile)
+      },
+      [
+        'file-delete-restore/child.js is disposed',
+        'file-delete-restore/child.js is pruned',
+      ],
+      false,
+    )
 
-  await expect
-    .poll(() => hmr('.file-delete-restore'))
-    .toMatch('parent:not-child')
+    await expect
+      .poll(() => hmr('.file-delete-restore'))
+      .toMatch('parent:not-child')
 
-  // restore the file
-  await waitForChangeThrottle()
-  addFile(childFile, originalChildFileCode)
-  editFile(parentFile, (code) =>
-    code.replace(
-      "export const childValue = 'not-child'",
-      "export { value as childValue } from './child'",
-    ),
-  )
-  await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
-})
+    // restore the file
+    await waitForChangeThrottle()
+    addFile(childFile, originalChildFileCode)
+    editFile(parentFile, (code) =>
+      code.replace(
+        "export const childValue = 'not-child'",
+        "export { value as childValue } from './child'",
+      ),
+    )
+    await expect.poll(() => hmr('.file-delete-restore')).toMatch('parent:child')
+  },
+)
 
 test('import.meta.hot?.accept', async () => {
   await setupModuleRunner('/hmr.ts')
@@ -978,12 +990,19 @@ test('hmr should not reload if no accepted within circular imported files', asyn
   )
   await expect
     .poll(() => el())
-    .toBe('mod-a -> mod-b (edited) -> mod-c -> undefined (expected no error)')
+    .toBe(
+      isBundledDev
+        ? // The HMR patch runs mod-c again, and reading `value` of mod-a there
+          // throws "Cannot access 'value' before initialization".
+          'mod-a -> mod-b (edited) -> mod-c -> mod-a (unexpected error)'
+        : 'mod-a -> mod-b (edited) -> mod-c -> undefined (expected no error)',
+    )
 })
 
 test('not inlined assets HMR', async () => {
   await setupModuleRunner('/hmr.ts')
   const el = () => hmr('#logo-no-inline')
+  const initialLogoUrl = el()
   await untilConsoleLogAfter(
     () =>
       editFile('logo-no-inline.svg', (code) =>
@@ -991,7 +1010,12 @@ test('not inlined assets HMR', async () => {
       ),
     /Logo-no-inline updated/,
   )
-  await vi.waitUntil(() => el().includes('logo-no-inline.svg?t='))
+  await vi.waitUntil(() =>
+    isBundledDev
+      ? el() !== initialLogoUrl &&
+        /^\/assets\/logo-no-inline-[\w-]+\.svg$/.test(el())
+      : el().includes('logo-no-inline.svg?t='),
+  )
 })
 
 test('inlined assets HMR', async () => {
@@ -1198,6 +1222,16 @@ async function setupModuleRunner(
     },
     environments: {
       ssr: {
+        // `experimental.bundledDev` bundles only the client, so the SSR
+        // environment is switched to bundled mode here.
+        ...(isBundledDev && {
+          isBundled: true,
+          build: {
+            rolldownOptions: {
+              input: resolve(testDir, entrypoint.replace(/^\.?\//, '')),
+            },
+          },
+        }),
         dev: {
           createEnvironment(name, config) {
             return createRunnableDevEnvironment(name, config, {
@@ -1211,9 +1245,6 @@ async function setupModuleRunner(
       disabled: true,
       noDiscovery: true,
       include: [],
-    },
-    experimental: {
-      bundledDev: isBundledDev,
     },
     ...serverOptions,
   })
