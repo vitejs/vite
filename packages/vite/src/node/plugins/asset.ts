@@ -266,19 +266,18 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           return
         }
 
-        id = removeUrlQuery(id)
+        const assetId = removeUrlQuery(id)
 
-        const file = checkPublicFile(id, config) || cleanUrl(id)
+        const file = checkPublicFile(assetId, config) || cleanUrl(assetId)
         this.addWatchFile(file)
-
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
           resolved = {
             type: 'string',
-            value: await fileToDevUrl(this.environment, id),
+            value: await fileToDevUrl(this.environment, assetId),
           }
         } else {
-          resolved = await resolveBuiltAsset(this, id)
+          resolved = await resolveBuiltAsset(this, assetId, { moduleId: id })
         }
 
         // Inherit HMR timestamp if this asset was invalidated
@@ -287,7 +286,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           !resolved.value.startsWith('data:') &&
           this.environment.mode === 'dev'
         ) {
-          const mod = this.environment.moduleGraph.getModuleById(id)
+          const mod = this.environment.moduleGraph.getModuleById(assetId)
           if (mod && mod.lastHMRTimestamp > 0) {
             resolved = {
               type: 'string',
@@ -305,7 +304,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           // Force rollup to keep this module from being shared between other entry points if it's an entrypoint.
           // If the resulting chunk is empty, it will be removed in generateBundle.
           moduleSideEffects:
-            config.command === 'build' && this.getModuleInfo(id)?.isEntry
+            config.command === 'build' && this.getModuleInfo(assetId)?.isEntry
               ? 'no-treeshake'
               : false,
           meta: config.command === 'build' ? { 'vite:asset': true } : undefined,
@@ -575,12 +574,10 @@ async function fileToBuiltUrl(
   forceInline?: boolean,
   asFileUrl = false,
 ): Promise<string> {
-  const resolved = await resolveBuiltAsset(
-    pluginContext,
-    id,
+  const resolved = await resolveBuiltAsset(pluginContext, id, {
     skipPublicCheck,
     forceInline,
-  )
+  })
   const urlId = addFileUrlMetadataForAsset(
     pluginContext.environment,
     resolved,
@@ -659,8 +656,15 @@ function formatBuiltAsset(
 async function resolveBuiltAsset(
   pluginContext: PluginContext,
   id: string,
-  skipPublicCheck = false,
-  forceInline?: boolean,
+  {
+    skipPublicCheck = false,
+    forceInline,
+    moduleId,
+  }: {
+    skipPublicCheck?: boolean
+    forceInline?: boolean
+    moduleId?: string
+  },
 ): Promise<FileToBuiltUrlResult> {
   const environment = pluginContext.environment
   const topLevelConfig = environment.getTopLevelConfig()
@@ -679,7 +683,8 @@ async function resolveBuiltAsset(
     }
   }
 
-  const inline = getAssetInlineOverride(pluginContext, id) ?? forceInline
+  const inline =
+    getAssetInlineOverride(pluginContext, id, moduleId) ?? forceInline
   const cache = assetCache.get(environment)!
   let results = cache.get(id)
   if (!results) {
@@ -847,11 +852,12 @@ export async function urlToBuiltUrl(
 function getAssetInlineOverride(
   pluginContext: PluginContext,
   id: string,
+  moduleId = id,
 ): boolean | undefined {
   if (noInlineRE.test(id)) return false
   if (inlineRE.test(id) || pluginContext.environment.config.build.lib)
     return true
-  return pluginContext.getModuleInfo(id)?.isEntry ? false : undefined
+  return pluginContext.getModuleInfo(moduleId)?.isEntry ? false : undefined
 }
 
 function shouldInlineByDefault(
