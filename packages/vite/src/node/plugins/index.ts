@@ -23,7 +23,7 @@ import { cssAnalysisPlugin, cssPlugin, cssPostPlugin } from './css'
 import { definePlugin } from './define'
 import { dynamicImportVarsPlugin } from './dynamicImportVars'
 import { esbuildBannerFooterCompatPlugin } from './esbuildBannerFooterCompatPlugin'
-import { forwardConsolePlugin, runtimeErrorsPlugin } from './forwardConsole'
+import { forwardConsolePlugin } from './forwardConsole'
 import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
 import { importAnalysisPlugin } from './importAnalysis'
 import { importGlobPlugin } from './importMetaGlob'
@@ -133,8 +133,6 @@ export async function resolvePlugins(
     // for now client only
     config.server.forwardConsole.enabled &&
       forwardConsolePlugin({ environments: ['client'] }),
-    // handle runtime error sourcemap resolution for the overlay
-    !isBuild && config.server.errorOverlay === 'all' && runtimeErrorsPlugin(),
 
     ...normalPlugins,
 

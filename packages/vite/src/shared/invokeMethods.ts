@@ -88,6 +88,23 @@ export type InvokeResponseData<
     | { result?: undefined; error: any }
 }
 
+export interface RuntimeErrorInfo {
+  name: string
+  message: string
+  stack?: string
+}
+
+export interface ResolvedRuntimeError {
+  message: string
+  stack: string
+  loc?: {
+    file: string
+    line: number
+    column: number
+  }
+  frame?: string
+}
+
 export type InvokeMethods = {
   fetchModule: (
     id: string,
@@ -106,4 +123,9 @@ export type InvokeMethods = {
     oldClientId: string,
     newClientId: string,
   ) => Promise<void>
+
+  /** @internal */
+  resolveRuntimeError: (
+    error: RuntimeErrorInfo,
+  ) => Promise<ResolvedRuntimeError>
 }

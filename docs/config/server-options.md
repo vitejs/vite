@@ -187,7 +187,7 @@ Specify server response headers.
 
 ## server.hmr
 
-- **Type:** `boolean | { overlay?: boolean }`
+- **Type:** `boolean`
 
 Disable or configure HMR behavior.
 

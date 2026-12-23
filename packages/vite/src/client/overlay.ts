@@ -285,8 +285,14 @@ export class ErrorOverlay extends HTMLElement {
   root: ShadowRoot
   closeOnEsc: (e: KeyboardEvent) => void
 
-  constructor(err: ErrorPayload['err'], links = true, runtimeError = false) {
+  constructor(
+    err: ErrorPayload['err'],
+    options: boolean | { links?: boolean; runtimeError?: boolean } = true,
+  ) {
     super()
+    // boolean form is supported for backward compatibility
+    const { links = true, runtimeError = false } =
+      typeof options === 'boolean' ? { links: options } : options
     this.root = this.attachShadow({ mode: 'open' })
     this.root.appendChild(createTemplate(runtimeError))
 
@@ -372,7 +378,13 @@ export class RuntimeErrorsToast extends HTMLElement {
   root: ShadowRoot
   private onClose: () => void
 
-  constructor(errs: Error[], toggleDetail: () => void, onClose: () => void) {
+  constructor(
+    errs: Error[],
+    {
+      toggleDetail,
+      onClose,
+    }: { toggleDetail: () => void; onClose: () => void },
+  ) {
     super()
     this.onClose = onClose
     this.root = this.attachShadow({ mode: 'open' })

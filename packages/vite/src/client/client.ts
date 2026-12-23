@@ -28,8 +28,7 @@ declare const __HMR_PORT__: number | null
 declare const __HMR_DIRECT_TARGET__: string
 declare const __HMR_BASE__: string
 declare const __HMR_TIMEOUT__: number
-declare const __HMR_ENABLE_OVERLAY__: boolean
-declare const __HMR_RUNTIME_ERRORS__: boolean
+declare const __ERROR_OVERLAY__: false | 'transform' | 'all'
 declare const __WS_TOKEN__: string
 declare const __SERVER_FORWARD_CONSOLE__: any
 
@@ -50,15 +49,12 @@ export const base = __BASE__ || '/'
 const hmrTimeout = __HMR_TIMEOUT__
 const wsToken = __WS_TOKEN__
 const forwardConsole = __SERVER_FORWARD_CONSOLE__
-const runtimeErrors = __HMR_RUNTIME_ERRORS__
-const enableOverlay = __HMR_ENABLE_OVERLAY__
+const errorOverlay = __ERROR_OVERLAY__
+const enableOverlay = errorOverlay !== false
+const runtimeErrors = errorOverlay === 'all'
 
 const runtimeErrorList: Error[] = []
 const runtimeErrorResolvedList: Promise<ErrorPayload['err']>[] = []
-const pendingRuntimeErrorRequests = new Map<
-  string,
-  (resolved: ErrorPayload['err']) => void
->()
 export const transport = normalizeModuleRunnerTransport(
   (() => {
     let wsTransport = createWebSocketModuleRunnerTransport({
@@ -300,19 +296,6 @@ async function handleMessage(payload: HotPayload) {
       break
     case 'custom': {
       await activeHmrClient.notifyListeners(payload.event, payload.data)
-      if (payload.event === 'vite:runtime-error:response') {
-        const response = payload.data
-        const resolve = pendingRuntimeErrorRequests.get(response.id)
-        if (resolve) {
-          pendingRuntimeErrorRequests.delete(response.id)
-          resolve({
-            message: response.message,
-            stack: response.stack,
-            loc: response.loc,
-            frame: response.frame,
-          })
-        }
-      }
       if (payload.event === 'vite:ws:disconnect') {
         if (hasDocument && !willUnload) {
           console.log(`[vite] server connection lost. Polling for restart...`)
@@ -385,14 +368,14 @@ const hasDocument = 'document' in globalThis
 
 function createErrorOverlay(
   err: ErrorPayload['err'] | Error,
-  runtimeErrors: boolean = false,
+  runtimeError: boolean = false,
 ) {
   clearErrorOverlay()
   const { customElements } = globalThis
   if (customElements) {
     const ErrorOverlayConstructor = customElements.get(overlayId)!
     document.body.appendChild(
-      new ErrorOverlayConstructor(err, true, runtimeErrors),
+      new ErrorOverlayConstructor(err, { runtimeError }),
     )
   }
 }
@@ -412,10 +395,13 @@ function createRuntimeToast(errs: Error[], toggleDetail: () => void) {
     const RuntimeErrorsToastConstructor =
       customElements.get(runtimeErrorsToastId)!
     document.body.appendChild(
-      new RuntimeErrorsToastConstructor(errs, toggleDetail, () => {
-        // Clear both parallel lists when the toast is explicitly dismissed
-        runtimeErrorList.length = 0
-        runtimeErrorResolvedList.length = 0
+      new RuntimeErrorsToastConstructor(errs, {
+        toggleDetail,
+        onClose: () => {
+          // Clear both parallel lists when the toast is explicitly dismissed
+          runtimeErrorList.length = 0
+          runtimeErrorResolvedList.length = 0
+        },
       }),
     )
   }
@@ -464,43 +450,32 @@ function handlerRuntimeError(err: Error) {
 
 /**
  * Send a runtime error to the dev server for sourcemap resolution.
- * Falls back to the raw error after a timeout if the server does not respond.
+ * Falls back to the raw error if the server does not respond.
  */
-function sendForSourcemapResolution(
+async function sendForSourcemapResolution(
   error: Error,
 ): Promise<ErrorPayload['err']> {
   const fallback: ErrorPayload['err'] = {
     message: error.message,
     stack: error.stack || `${error.name}: ${error.message}`,
   }
-  return new Promise((resolve) => {
-    const id = Math.random().toString(36).slice(2)
-    const timeout = setTimeout(() => {
-      if (pendingRuntimeErrorRequests.delete(id)) {
-        resolve(fallback)
-      }
-    }, 5000)
-    pendingRuntimeErrorRequests.set(id, (resolved) => {
-      clearTimeout(timeout)
-      resolve(resolved)
-    })
-    try {
-      transport.send({
-        type: 'custom',
-        event: 'vite:runtime-error',
-        data: {
-          id,
-          name: error.name,
-          message: error.message,
-          stack: error.stack,
-        },
-      })
-    } catch {
-      clearTimeout(timeout)
-      pendingRuntimeErrorRequests.delete(id)
-      resolve(fallback)
+  try {
+    const resolved = await transport.invoke('resolveRuntimeError', [
+      {
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+      },
+    ])
+    return {
+      message: resolved.message,
+      stack: resolved.stack,
+      loc: resolved.loc,
+      frame: resolved.frame,
     }
-  })
+  } catch {
+    return fallback
+  }
 }
 
 function waitForSuccessfulPing(socketUrl: string) {

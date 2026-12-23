@@ -3,14 +3,14 @@ import path from 'node:path'
 import { parseErrorStacktrace } from '@vitest/utils/source-map'
 import convertSourceMap from 'convert-source-map'
 import c from 'picocolors'
-import type {
-  ForwardConsolePayload,
-  RuntimeErrorPayload,
-  RuntimeErrorResponsePayload,
-} from '#types/customEvent'
+import type { ForwardConsolePayload } from '#types/customEvent'
 import type { DevEnvironment, Plugin } from '..'
 import { normalizePath } from '..'
 import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../shared/constants'
+import type {
+  ResolvedRuntimeError,
+  RuntimeErrorInfo,
+} from '../../shared/invokeMethods'
 import { cleanUrl } from '../../shared/utils'
 import type { BundledDev, MemoryFiles } from '../server/bundledDev'
 import { extractSourcemapFromFile } from '../server/sourcemap'
@@ -220,70 +220,52 @@ function resolveErrorStack(
   return { stacks, nearest }
 }
 
-export function runtimeErrorsPlugin(): Plugin {
+export function createRuntimeErrorResolver(): (
+  environment: DevEnvironment,
+  error: RuntimeErrorInfo,
+) => ResolvedRuntimeError {
+  // per-resolver cache so it is reset together with the dev server instance
   const sourceMapCache = new Map<string, any>()
 
-  return {
-    name: 'vite:runtime-errors-overlay',
-    apply: 'serve',
-    configureServer(server) {
-      const environment = server.environments.client
-      if (!environment) return
-      const bundledDevOutDir = getBundledDevOutDir(environment)
+  return (environment, error) => {
+    const { name, message, stack } = error
+    const bundledDevOutDir = getBundledDevOutDir(environment)
+    const { stacks, nearest } = resolveErrorStack(
+      { name, message, stack },
+      environment,
+      sourceMapCache,
+      bundledDevOutDir,
+    )
 
-      environment.hot.on(
-        'vite:runtime-error',
-        (payload: RuntimeErrorPayload) => {
-          const { id, name, message, stack } = payload
-          const { stacks, nearest } = resolveErrorStack(
-            { name, message, stack },
-            environment,
-            sourceMapCache,
-            bundledDevOutDir,
-          )
+    const resolvedStack =
+      `${name}: ${message}\n` +
+      stacks
+        .map((s) => {
+          const location = `${s.file}:${s.line}:${s.column}`
+          return s.method
+            ? `    at ${s.method} (${location})`
+            : `    at ${location}`
+        })
+        .join('\n')
 
-          const resolvedStack =
-            `${name}: ${message}\n` +
-            stacks
-              .map((s) => {
-                const location = `${s.file}:${s.line}:${s.column}`
-                return s.method
-                  ? `    at ${s.method} (${location})`
-                  : `    at ${location}`
-              })
-              .join('\n')
+    let frame: string | undefined
+    let loc: ResolvedRuntimeError['loc']
 
-          let frame: string | undefined
-          let loc: RuntimeErrorResponsePayload['loc']
+    if (nearest && fs.existsSync(nearest.file)) {
+      try {
+        const code = fs.readFileSync(nearest.file, 'utf-8')
+        frame = generateCodeFrame(code, nearest)
+        loc = {
+          file: nearest.file,
+          line: nearest.line,
+          column: nearest.column,
+        }
+      } catch {
+        // ignore read errors
+      }
+    }
 
-          if (nearest && fs.existsSync(nearest.file)) {
-            try {
-              const code = fs.readFileSync(nearest.file, 'utf-8')
-              frame = generateCodeFrame(code, nearest)
-              loc = {
-                file: nearest.file,
-                line: nearest.line,
-                column: nearest.column,
-              }
-            } catch {
-              // ignore read errors
-            }
-          }
-
-          environment.hot.send({
-            type: 'custom',
-            event: 'vite:runtime-error:response',
-            data: {
-              id,
-              message,
-              stack: resolvedStack,
-              loc,
-              frame,
-            } satisfies RuntimeErrorResponsePayload,
-          })
-        },
-      )
-    },
+    return { message, stack: resolvedStack, loc, frame }
   }
 }
 
