@@ -7,6 +7,60 @@ import { ESModulesEvaluator } from '../../../../module-runner'
 import { SOURCEMAPPING_URL } from '../../../../shared/constants'
 import { createFixtureEditor, runnerTest as it, resolvePath } from './utils'
 
+function extractInlineSourceMap(code: string) {
+  const marker = `//# ${SOURCEMAPPING_URL}=data:application/json;base64,`
+  const start = code.lastIndexOf(marker)
+  expect(start).toBeGreaterThanOrEqual(0)
+  const data = code.slice(start + marker.length).split(/\r?\n/, 1)[0]
+  return JSON.parse(Buffer.from(data, 'base64').toString())
+}
+
+describe('inline module runner source maps', () => {
+  const virtualSource = 'export const value: number = 1\n'
+  it.override('config', {
+    plugins: [
+      {
+        name: 'virtual-source-map',
+        resolveId(id) {
+          if (id === 'virtual:source-map') return '\0virtual:source-map'
+        },
+        load(id) {
+          if (id === '\0virtual:source-map') {
+            return {
+              code: 'export const value = 1\n',
+              map: {
+                version: 3,
+                sources: ['virtual-source.ts'],
+                sourcesContent: [virtualSource],
+                names: [],
+                mappings: 'AAAA',
+              },
+            }
+          }
+        },
+      },
+    ],
+  })
+
+  it('omits file sourcesContent but preserves virtual sourcesContent', async ({
+    environment,
+  }) => {
+    const fileResult = await environment.fetchModule(
+      '/fixtures/throws-error-method.ts',
+    )
+    if (!('code' in fileResult)) throw new Error('Unexpected fetch result')
+    expect(
+      extractInlineSourceMap(fileResult.code).sourcesContent,
+    ).toBeUndefined()
+
+    const virtualResult = await environment.fetchModule('virtual:source-map')
+    if (!('code' in virtualResult)) throw new Error('Unexpected fetch result')
+    expect(
+      extractInlineSourceMap(virtualResult.code).sourcesContent,
+    ).toStrictEqual([virtualSource])
+  })
+})
+
 describe('module runner initialization', () => {
   it.override({
     runnerOptions: {

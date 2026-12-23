@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { FetchResult } from 'vite/module-runner'
@@ -8,7 +9,7 @@ import {
   SOURCEMAPPING_URL,
 } from '../../shared/constants'
 import type { ViteFetchResult } from '../../shared/invokeMethods'
-import { encodeSourceURL, unwrapId } from '../../shared/utils'
+import { cleanUrl, encodeSourceURL, unwrapId } from '../../shared/utils'
 import { tryNodeResolve } from '../plugins/resolve'
 import type { BundledDev, BundledDevPayload } from '../server/bundledDev'
 import type { DevEnvironment } from '../server/environment'
@@ -121,7 +122,7 @@ export async function fetchModule(
   }
 
   if (options.inlineSourceMap !== false) {
-    result = inlineSourceMap(mod.id!, result, options.startOffset)
+    result = inlineSourceMap(mod.id!, result, options.startOffset, mod.file)
   }
 
   // remove shebang
@@ -252,6 +253,7 @@ async function fetchBundledModule(
       result.id,
       ssrResult,
       options.startOffset,
+      result.file,
     ).code
   }
 
@@ -281,7 +283,7 @@ async function transformBundledPayload(
   }
   let resultCode = ssrResult.code
   if (options.inlineSourceMap !== false) {
-    resultCode = inlineSourceMap(id, ssrResult, options.startOffset).code
+    resultCode = inlineSourceMap(id, ssrResult, options.startOffset, file).code
   }
   return { code: resultCode, url, id, file, invalidate: false }
 }
@@ -290,11 +292,16 @@ const OTHER_SOURCE_MAP_REGEXP = new RegExp(
   `//# ${SOURCEMAPPING_URL}=data:application/json[^,]+base64,[A-Za-z0-9+/=]+$`,
   'gm',
 )
+type SourceMap = Extract<
+  NonNullable<TransformResult['map']>,
+  { version: unknown }
+>
 
 function inlineSourceMap(
   id: string,
   result: TransformResult,
   startOffset: number | undefined,
+  file: string | null | undefined,
 ) {
   const map = result.map
   let code = result.code
@@ -311,17 +318,81 @@ function inlineSourceMap(
   if (OTHER_SOURCE_MAP_REGEXP.test(code))
     code = code.replace(OTHER_SOURCE_MAP_REGEXP, '')
 
-  const sourceMap = startOffset
+  let sourceMap = removeFileSourcesContent(map, file)
+  sourceMap = startOffset
     ? {
-        ...map,
-        mappings: ';'.repeat(startOffset) + map.mappings,
+        ...sourceMap,
+        mappings: ';'.repeat(startOffset) + sourceMap.mappings,
       }
-    : map
+    : sourceMap
   result.code = `${code.trimEnd()}\n//# sourceURL=${encodeSourceURL(
     id,
   )}\n${MODULE_RUNNER_SOURCEMAPPING_SOURCE}\n//# ${SOURCEMAPPING_URL}=${genSourceMapUrl(sourceMap)}\n`
 
   return result
+}
+
+function removeFileSourcesContent<M extends SourceMap>(
+  map: M,
+  file: string | null | undefined,
+): M {
+  if (!map.sourcesContent || !file) {
+    return map
+  }
+  const sourceMap = map as M & { sourceRoot?: string }
+  if (sourceMap.sourceRoot && isExternalUrl(sourceMap.sourceRoot)) {
+    return map
+  }
+
+  let changed = false
+  const sourcesContent = sourceMap.sourcesContent.map((content, index) => {
+    const source = sourceMap.sources[index]
+    if (
+      content != null &&
+      source &&
+      isFileSource(sourceMap.sourceRoot, source, file)
+    ) {
+      changed = true
+      return null
+    }
+    return content
+  })
+  if (!changed) {
+    return map
+  }
+  if (sourcesContent.every((content) => content == null)) {
+    const { sourcesContent: _, ...mapWithoutSourcesContent } = sourceMap
+    return mapWithoutSourcesContent as M
+  }
+  return { ...sourceMap, sourcesContent } as M
+}
+
+function isFileSource(
+  sourceRoot: string | undefined,
+  source: string,
+  file: string,
+) {
+  if (
+    source.startsWith('dep:') ||
+    source.startsWith('browser-external:') ||
+    source.startsWith('virtual:') ||
+    source.includes('\0') ||
+    isExternalUrl(source)
+  ) {
+    return false
+  }
+  try {
+    const sourcePath = cleanUrl(decodeURI(source))
+    const moduleFile = cleanUrl(file)
+    if (!path.isAbsolute(moduleFile)) {
+      return false
+    }
+    return existsSync(
+      path.resolve(path.dirname(moduleFile), sourceRoot ?? '', sourcePath),
+    )
+  } catch {
+    return false
+  }
 }
 
 function isBundledChunkUrl(environment: DevEnvironment, url: string) {
