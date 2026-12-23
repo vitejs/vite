@@ -301,6 +301,7 @@ describe.skipIf(isBuild)('hmr works correctly', () => {
   test('plugin hmr remove custom events', async () => {
     const el = () => hmr('.toRemove')
     await expect.poll(() => el()).toMatch('edited2')
+    await waitForChangeThrottle()
     editFile('customFile.js', (code) => code.replace('edited2', 'custom33'))
     await expect.poll(() => el()).toMatch('edited2')
   })
@@ -329,7 +330,9 @@ describe('self accept with different entry point formats', () => {
       await setupModuleRunner(entrypoint, {}, '/unresolved.ts')
 
       const originalUnresolvedFile = readFile('unresolved.ts')
-      onTestFinished(() => {
+      onTestFinished(async () => {
+        // the server must not see this write as one more edit
+        await server.close()
         const filepath = resolve(testDir, 'unresolved.ts')
         fs.writeFileSync(filepath, originalUnresolvedFile, 'utf-8')
       })
@@ -885,6 +888,7 @@ test('delete file should not break hmr', async () => {
     .toMatch('count is 2!')
 
   // hmr works after file deletion
+  await waitForChangeThrottle()
   editFile('intermediate-file-delete/display.js', (code) =>
     code.replace('count is ${count}!', 'count is ${count}'),
   )
@@ -923,6 +927,7 @@ test('deleted file should trigger dispose and prune callbacks', async () => {
     .toMatch('parent:not-child')
 
   // restore the file
+  await waitForChangeThrottle()
   addFile(childFile, originalChildFileCode)
   editFile(parentFile, (code) =>
     code.replace(
@@ -1029,6 +1034,7 @@ export async function untilConsoleLogAfter(
   const expectOrder = typeof arg3 === 'boolean' ? arg3 : false
   const callback = typeof arg3 === 'boolean' ? arg4 : arg3
 
+  await waitForChangeThrottle()
   const promise = untilConsoleLog(target, expectOrder)
   await operation()
   const logs = await promise
@@ -1036,6 +1042,14 @@ export async function untilConsoleLogAfter(
     await callback(logs)
   }
   return logs
+}
+
+/**
+ * chokidar drops a `change` event that comes less than 50ms after the previous
+ * one of the same file. Wait for this before editing a file again.
+ */
+function waitForChangeThrottle() {
+  return new Promise<void>((resolve) => setTimeout(resolve, 50))
 }
 
 async function untilConsoleLog(
