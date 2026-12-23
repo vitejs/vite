@@ -51,9 +51,8 @@ if (typeof DevRuntime !== 'undefined') {
   // set in `generateFallbackHtml`
   const isFallbackPage = !!(globalThis as any).__vite_is_fallback_page__
 
-  // registers this page: the server sends HMR pushes (with a `seq` per
-  // connection), build errors and the reloads it asks for only to registered
-  // clients
+  // asks for the server state: a push or an error can come before this page
+  // connected
   transport.send({
     type: 'custom',
     event: 'vite:client-connected',

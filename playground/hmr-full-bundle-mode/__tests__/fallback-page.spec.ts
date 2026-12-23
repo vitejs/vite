@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createServer, type InlineConfig } from 'vite'
 import {
@@ -163,9 +165,83 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
         .poll(() => latePage.getAttribute('html', 'data-test-build'))
         .toBe(expectedBuild)
       expect(latePageRequests).toBe(2)
+      // the build that fixed the error sent no update to the first page
+      await expect
+        .poll(() => firstPage.isVisible('vite-error-overlay'))
+        .toBe(false)
       expect(await firstPage.getAttribute('body', 'data-keep-alive')).toBe(
         'yes',
       )
     })
   }
+
+  test('reloads a fallback page that connects after an HMR update', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-late-fallback-'))
+    fs.writeFileSync(
+      path.join(root, 'index.html'),
+      `<h1>App</h1><div class="app"></div><script type="module" src="./main.js"></script>\n`,
+    )
+    const writeMain = (value: string) =>
+      fs.writeFileSync(
+        path.join(root, 'main.js'),
+        `document.querySelector('.app').textContent = '${value}'\nimport.meta.hot?.accept()\n`,
+      )
+    writeMain('first')
+    const buildGate = promiseWithResolvers<void>()
+    let buildCount = 0
+    const server = await createTestServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      experimental: { bundledDev: true },
+      server: { port: 0, watch: { usePolling: true, interval: 100 } },
+      plugins: [
+        {
+          name: 'hold-first-build',
+          buildStart: {
+            order: 'pre',
+            async handler() {
+              if (++buildCount === 1) await buildGate.promise
+            },
+          },
+        },
+      ],
+    })
+    onTestFinished(() => {
+      buildGate.resolve()
+      fs.rmSync(root, { recursive: true, force: true })
+    })
+    await server.listen()
+    const url = server.resolvedUrls!.local[0]
+    const page = await browser.newPage()
+    await page.context().grantPermissions(['local-network-access'])
+    onTestFinished(() => page.close())
+
+    const fallbackResponse = await page.request.get(url)
+    expect(await fallbackResponse.text()).toContain('Bundling in progress')
+    buildGate.resolve()
+    const bundledDev = server.environments.client.bundledDev!
+    await expect.poll(() => bundledDev['initialBuildCompleted']).toBe(true)
+
+    // an HMR update leaves the output stale
+    writeMain('second')
+    await expect
+      .poll(
+        async () =>
+          (await bundledDev['devEngine'].getBundleState()).hasStaleOutput,
+      )
+      .toBe(true)
+
+    let navigations = 0
+    await page.route(url, async (route) => {
+      if (route.request().isNavigationRequest() && navigations++ === 0) {
+        await route.fulfill({ response: fallbackResponse })
+        return
+      }
+      await route.continue()
+    })
+    await page.goto(url)
+    await expect.poll(() => page.textContent('.app')).toBe('second')
+    expect(navigations).toBe(2)
+  })
 })

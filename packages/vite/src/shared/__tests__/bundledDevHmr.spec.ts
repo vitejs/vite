@@ -78,9 +78,8 @@ function setup() {
 
   const settle = () =>
     (client as unknown as { applyQueue: Promise<void> }).applyQueue
-  let seq = 0
-  const push = (update: Omit<BundledDevUpdatePayload, 'type' | 'seq'>) => {
-    client.handlePush({ type: 'bundled-dev-update', seq: ++seq, ...update })
+  const push = (update: Omit<BundledDevUpdatePayload, 'type'>) => {
+    client.handlePush({ type: 'bundled-dev-update', ...update })
     return settle()
   }
 
@@ -157,24 +156,6 @@ describe('BundledDevHMRClient', () => {
     expect(t.runtime.isExecuted('dep')).toBe(true)
     expect(t.reloadReasons()).toStrictEqual([
       'no factory for dep after 2 requests',
-    ])
-  })
-
-  test('requests a full reload on a sequence gap', async () => {
-    const t = setup()
-    // only a lost push gives a gap
-    t.client.handlePush({
-      type: 'bundled-dev-update',
-      changedIds: ['dep'],
-      staleIds: ['dep'],
-      gen: 1,
-      seq: 2,
-    })
-    await t.settle()
-
-    expect(t.requests).toHaveLength(0)
-    expect(t.reloadReasons()).toStrictEqual([
-      'hmr update sequence gap (expected 1, got 2)',
     ])
   })
 
@@ -257,7 +238,6 @@ describe('BundledDevHMRClient', () => {
           changedIds: ['dep'],
           staleIds: ['dep'],
           gen: 2,
-          seq: 2,
         })
         t.client.recordError()
         t.shipDep(1, 1)
@@ -278,11 +258,79 @@ describe('BundledDevHMRClient', () => {
       changedIds: ['dep'],
       staleIds: ['dep'],
       gen: 3,
-      seq: 3,
     })
     await t.settle()
     expect(t.accepted).toStrictEqual([{ value: 1 }, { value: 2 }, { value: 3 }])
     expect(t.beforeApplyCalls()).toBe(1)
     expect(t.reloadReasons()).toStrictEqual([])
+  })
+
+  test('an update of modules that never ran clears a build error', async () => {
+    const t = setup()
+    // only the browser client calls `recordError`
+    t.client.recordError()
+    // the update that fixes the error changes only a module this page never ran
+    await t.push({ changedIds: ['lazy'], staleIds: ['lazy'], gen: 1 })
+    expect(t.requests).toHaveLength(0)
+    expect(t.beforeApplyCalls()).toBe(1)
+    expect(t.runtime.appliedGen).toBe(1)
+
+    // an update older than the error does not clear it
+    t.client.handlePush({
+      type: 'bundled-dev-update',
+      changedIds: ['lazy'],
+      staleIds: ['lazy'],
+      gen: 2,
+    })
+    t.client.recordError()
+    await t.settle()
+    expect(t.beforeApplyCalls()).toBe(1)
+  })
+
+  describe('the server state', () => {
+    test('pulls the updates it missed when the server is at a newer generation', async () => {
+      const t = setup()
+      // the pushes of gen 1 and gen 2 went out before this client connected
+      t.setRespond(() => {
+        const scope = t.payload(2)
+        scope.catchUp([
+          { gen: 1, changedIds: ['dep'], staleIds: ['dep'] },
+          { gen: 2, changedIds: ['dep'], staleIds: ['dep'] },
+        ])
+        t.shipDep(2, 2, scope)
+      })
+
+      t.client.handleState({ type: 'bundled-dev-state', gen: 2, outputGen: 0 })
+      await t.settle()
+
+      expect(t.requests[0].get('g')).toBe('0')
+      expect(t.accepted).toStrictEqual([{ value: 2 }])
+      expect(t.runtime.knownGen).toBe(2)
+      expect(t.runtime.appliedGen).toBe(2)
+      expect(t.reloadReasons()).toStrictEqual([])
+    })
+
+    test('pulls nothing when the client is at the generation of the server', async () => {
+      const t = setup()
+      t.client.handleState({ type: 'bundled-dev-state', gen: 0, outputGen: 0 })
+      await t.settle()
+      expect(t.requests).toHaveLength(0)
+    })
+
+    test('a client that does not know its generation compares the one of the stored output', async () => {
+      const t = setup()
+      // a page whose HTML has no generation (backend integration)
+      t.runtime.knownGen = -1
+      t.client.handleState({ type: 'bundled-dev-state', gen: 3, outputGen: 3 })
+      await t.settle()
+      expect(t.requests).toHaveLength(0)
+
+      t.setRespond(() => t.payload(4).catchUp([]))
+      t.client.handleState({ type: 'bundled-dev-state', gen: 4, outputGen: 3 })
+      await t.settle()
+      // the server fills in the generation of the stored output
+      expect(t.requests[0].has('g')).toBe(false)
+      expect(t.runtime.knownGen).toBe(4)
+    })
   })
 })

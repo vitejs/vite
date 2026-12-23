@@ -5,6 +5,7 @@ export type HotPayload =
   | PingPayload
   | UpdatePayload
   | BundledDevUpdatePayload
+  | BundledDevStatePayload
   | FullReloadPayload
   | CustomPayload
   | ErrorPayload
@@ -35,8 +36,21 @@ export interface BundledDevUpdatePayload {
   staleIds: string[]
   /** The bundler generation of this update */
   gen: number
-  /** Per-connection sequence number */
-  seq: number
+}
+
+/**
+ * Full-bundle-mode server state. A client gets it as the answer to its hello, when a
+ * build fails, and after a build output that reloads no page. It compares the
+ * state with its own, so a client that missed a push or an error catches up.
+ */
+export interface BundledDevStatePayload {
+  type: 'bundled-dev-state'
+  /** The newest bundler generation: of the last push or the last output */
+  gen: number
+  /** The bundler generation of the stored output */
+  outputGen?: number
+  /** The error of the last build or HMR update, while it is not fixed */
+  err?: ErrorPayload['err']
 }
 
 export interface Update {

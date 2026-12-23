@@ -140,9 +140,8 @@ export class ModuleRunner {
       this.transport.connect?.()
     }
     if (runtime) {
-      // registers this runner: the server sends HMR pushes (with a `seq` per
-      // connection), build errors and the reloads it asks for only to
-      // registered clients
+      // asks for the server state: a push or an error can come before this
+      // runner connected
       this.transport.send({
         type: 'custom',
         event: 'vite:client-connected',
@@ -235,11 +234,6 @@ export class ModuleRunner {
     await this._bundledDevHmrClient?.resetForFullReload(runtime)
     if (this.closed) return
     this.rolldownDevRuntime = runtime
-    this.transport.send({
-      type: 'custom',
-      event: 'vite:client-connected',
-      data: { reset: true },
-    })
     await this.transport.invoke('resetBundledDevClient', [])
   }
 

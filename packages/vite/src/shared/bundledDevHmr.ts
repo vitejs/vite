@@ -3,6 +3,7 @@ import type {
   EnsureRunnableResult,
 } from 'rolldown/experimental/runtime-types'
 import type {
+  BundledDevStatePayload,
   BundledDevUpdatePayload,
   Update,
   UpdatePayload,
@@ -53,7 +54,6 @@ export interface BundledDevHMRClientOptions {
 
 export class BundledDevHMRClient extends HMRClient {
   private applyQueue = Promise.resolve()
-  private lastSeq = 0
   private reloadPending = false
   /** the newest generation this client knew when the last build error came */
   private errorGen = -1
@@ -85,7 +85,6 @@ export class BundledDevHMRClient extends HMRClient {
   resetForFullReload(runtime: DevRuntime): Promise<void> {
     this.applyQueue = this.applyQueue.then(() => {
       this.runtime = runtime
-      this.lastSeq = 0
       this.reloadPending = false
       this.errorGen = -1
       this.currentFirstInvalidatedBy = undefined
@@ -103,6 +102,22 @@ export class BundledDevHMRClient extends HMRClient {
    */
   recordError(): void {
     this.errorGen = Math.max(this.runtime.knownGen, this.receivedGen)
+  }
+
+  private lastStateError: string | undefined
+
+  /**
+   * Whether `err` of a state differs from the error of the state before. On
+   * the in-process channel every runner gets the answer to every runner's
+   * hello, so the same build error comes again.
+   */
+  isNewStateError(
+    err: { message: string; stack: string } | undefined,
+  ): boolean {
+    const key = err ? `${err.message}\n${err.stack}` : undefined
+    const isNew = key !== undefined && key !== this.lastStateError
+    this.lastStateError = key
+    return isNew
   }
 
   isSelfAccepted(id: string): boolean {
@@ -335,6 +350,26 @@ export class BundledDevHMRClient extends HMRClient {
   }
 
   /**
+   * The server sends its state when this client says hello, when a build
+   * fails, and after an output that reloads no page. A client behind its
+   * generation missed a push, and pulls the catch-up, as after a gap.
+   */
+  handleState({ gen, outputGen }: BundledDevStatePayload): void {
+    this.receivedGen = Math.max(this.receivedGen, gen)
+    // in order with the pushes that came before the state
+    this.applyQueue = this.applyQueue.then(() => {
+      // without `g`, the server uses the generation of the stored output
+      const known =
+        this.runtime.knownGen >= 0 ? this.runtime.knownGen : (outputGen ?? gen)
+      // as a push does: `knownGen` stays, so the next pull brings the catch-up
+      if (gen > known && gen > this.runtime.pushedGen) {
+        this.runtime.pushedGen = gen
+      }
+    })
+    void this.catchUpMissedUpdates()
+  }
+
+  /**
    * Pulls the missed updates and applies them, with the changes that a
    * catch-up outside an update brought (a lazy load, for example). A push can
    * come before the page ran its output, and the output then runs the code from
@@ -381,16 +416,8 @@ export class BundledDevHMRClient extends HMRClient {
     changedIds,
     staleIds,
     gen,
-    seq,
   }: BundledDevUpdatePayload): Promise<void> {
     if (this.reloadPending) return
-    if (seq !== this.lastSeq + 1) {
-      this.requestFullReload(
-        `hmr update sequence gap (expected ${this.lastSeq + 1}, got ${seq})`,
-      )
-      return
-    }
-    this.lastSeq = seq
 
     const alreadyApplied = gen <= this.runtime.appliedGen
     this.runtime.markStale(staleIds, gen)
@@ -439,6 +466,13 @@ export class BundledDevHMRClient extends HMRClient {
       if (!update) return
       // none of the changed modules has run in this page
       if (!update.updateSet.length) {
+        // the update can still fix a build error that this page shows
+        if (
+          update.gen > this.errorGen &&
+          this.options.beforeApply() === 'reload'
+        ) {
+          return
+        }
         this.markApplied(update)
         return
       }
@@ -486,7 +520,7 @@ export class BundledDevHMRClient extends HMRClient {
     caughtUpIds: string[],
     firstInvalidatedBy?: string,
   ): Promise<RunnableUpdate | undefined> {
-    for (let catchUps = 0; ;) {
+    for (let catchUpGen = -1; ;) {
       const registerCount = this.runtime.registerCount
       const update = this.computeHmrUpdate(changedIds, {
         firstInvalidatedBy,
@@ -525,11 +559,17 @@ export class BundledDevHMRClient extends HMRClient {
       }
       // A pull that left before the push of this update can bring the push's
       // own changes again. That adds nothing to the walk, so it is not counted.
+      // A catch-up that adds changes at a newer generation than the last one
+      // brings edits made during the pull, so only one at the same generation
+      // reloads.
       const walked = new Set([...changedIds, ...caughtUpIds])
       const added = result.changedIds.filter((id) => !walked.has(id))
-      if (added.length > 0 && ++catchUps === 2) {
-        this.requestFullReload('the server kept reporting missed hmr updates')
-        return
+      if (added.length > 0) {
+        if (this.runtime.knownGen <= catchUpGen) {
+          this.requestFullReload('the server kept reporting missed hmr updates')
+          return
+        }
+        catchUpGen = this.runtime.knownGen
       }
       caughtUpIds = [...caughtUpIds, ...added]
     }
