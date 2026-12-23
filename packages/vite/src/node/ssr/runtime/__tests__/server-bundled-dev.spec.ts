@@ -677,6 +677,31 @@ describe('sourcemaps of payloads', () => {
   })
 })
 
+describe('sourcemaps of bundled entry modules', () => {
+  it.override('runnerOptions', { sourcemapInterceptor: 'prepareStackTrace' })
+  it.override('files', {
+    'entry.ts':
+      `function crash(message: string) {\n` +
+      `  throw new Error(message)\n` +
+      `}\n` +
+      `\n` +
+      `crash('entry crash')\n`,
+  })
+
+  it('resolves stack frames relative to the output directory', async ({
+    server,
+    runner,
+  }) => {
+    let stack = ''
+    try {
+      await runner.import('/entry.ts')
+    } catch (error) {
+      stack = (error as Error).stack!
+    }
+    expect(stack).toContain(`${server.config.root}/entry.ts:2:9`)
+  })
+})
+
 describe('the generation of a pull', () => {
   it.override('files', {
     'main.js': `import './dep.js'\n`,
