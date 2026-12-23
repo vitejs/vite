@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import colors from 'picocolors'
 import type {
@@ -27,6 +28,7 @@ import {
   ChunkMetadataMap,
   build,
   createBuilder,
+  injectEnvironmentToHooks,
   onRollupLog,
   resolveBuildOutputs,
   resolveLibFilename,
@@ -92,6 +94,52 @@ describe('build', () => {
       }
     `)
     assertOutputHashContentChange(result[0], result[1])
+  })
+
+  test('transform hook meta keeps rolldown magicString and ast', async () => {
+    const metaTypes: Array<
+      [string | undefined, string | undefined, boolean | undefined]
+    > = []
+    const result = (await build({
+      root: resolve(dirname, 'packages/build-project'),
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+      },
+      plugins: [
+        {
+          name: 'test',
+          resolveId(id) {
+            if (id === 'entry.js') {
+              return '\0' + id
+            }
+          },
+          load(id) {
+            if (id === '\0entry.js') {
+              return `console.log('foo')`
+            }
+          },
+          transform(_code, id, options) {
+            if (id === '\0entry.js') {
+              metaTypes.push([
+                typeof options.magicString,
+                typeof options.ast,
+                options.ssr,
+              ])
+              const magicString = options.magicString!
+              magicString.replaceAll(`'foo'`, `'bar'`)
+              return { code: magicString }
+            }
+          },
+        },
+      ],
+    })) as RolldownOutput
+    expect(metaTypes).toStrictEqual([['object', 'object', false]])
+    const [chunk] = result.output.filter(
+      (chunk): chunk is OutputChunk => chunk.type === 'chunk',
+    )
+    expect(chunk?.code).toContain(`console.log("bar")`)
   })
 
   test('file hash should change when renderBuiltUrl changes', async () => {
@@ -340,7 +388,75 @@ describe('build', () => {
     expect(Object.values(imports).every((file) => outputFiles.has(file))).toBe(
       true,
     )
+    for (const output of result[1].output) {
+      if (output.type === 'chunk') {
+        expect(output.code).not.toMatch(
+          /import\s*["'][^"']*shared-style-.*\.js/,
+        )
+      }
+    }
   })
+
+  for (const modulePreload of [true, false]) {
+    test(`file hash should change when a chunk behind a mapped chunk changes (modulePreload: ${modulePreload})`, async () => {
+      const buildProject = async (lazy: string, color: string) => {
+        const modules: Record<string, string> = {
+          'entry.js': `window.loadLazy = () => import('lazy.js')`,
+          'lazy.js': `
+            import { dep } from 'dep.js'
+            export const lazy = dep + '${lazy}'`,
+          'dep.js': `
+            import 'dep.css'
+            export const dep = 'dep'.repeat(64)`,
+          'dep.css': `.dep { color: ${color} }`,
+        }
+        return (await build({
+          root: resolve(dirname, 'packages/build-project'),
+          logLevel: 'silent',
+          input: 'entry.js',
+          build: {
+            chunkImportMap: true,
+            modulePreload,
+            minify: false,
+            write: false,
+            rolldownOptions: {
+              experimental: { chunkImportMap: { include: '_lazy' } },
+              output: {
+                codeSplitting: { groups: [{ name: 'dep', test: /dep\./ }] },
+              },
+            },
+          },
+          plugins: [
+            {
+              name: 'partial-chunk-import-map',
+              resolveId(id) {
+                if (id in modules) return `\0${id}`
+              },
+              load(id) {
+                return modules[id.slice(1)]
+              },
+            },
+          ],
+        })) as RolldownOutput
+      }
+
+      const [base, lazyChanged, depChanged] = await Promise.all([
+        buildProject('a', 'red'),
+        buildProject('b', 'red'),
+        buildProject('a', 'blue'),
+      ])
+      expect(getOutputHashChanges(base, lazyChanged).changed).toStrictEqual([
+        '_lazy',
+      ])
+      assertOutputHashContentChange(base, lazyChanged)
+      expect(getOutputHashChanges(base, depChanged).changed).toStrictEqual([
+        '_entry',
+        '_lazy',
+        'dep',
+        'dep.css',
+      ])
+    })
+  }
 
   test('renderBuiltUrl receives asset postfixes in JS and CSS', async () => {
     const result = await buildProjectWithRenderBuiltUrl(
@@ -466,6 +582,130 @@ describe('build', () => {
     ).rejects.toThrow('CSS files cannot be used as entry points')
   })
 
+  describe('empty CSS assets', () => {
+    async function buildProject(
+      css: string,
+      cssCodeSplit: boolean,
+      input = 'entry.js',
+    ) {
+      return (await build({
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        input,
+        logLevel: 'silent',
+        build: {
+          write: false,
+          cssCodeSplit,
+        },
+        plugins: [
+          {
+            name: 'test-empty-css',
+            resolveId(id) {
+              if (id === 'entry.js' || id === 'empty.css') {
+                return '\0' + id
+              }
+            },
+            load(id) {
+              if (id === '\0entry.js') {
+                return `import 'empty.css'; console.log('entry')`
+              }
+              if (id === '\0empty.css') return css
+            },
+          },
+        ],
+      })) as RolldownOutput
+    }
+
+    for (const css of ['', '.empty {}']) {
+      for (const cssCodeSplit of [true, false]) {
+        test(`skips empty CSS ${JSON.stringify(css)} (cssCodeSplit: ${cssCodeSplit})`, async () => {
+          const { output } = await buildProject(css, cssCodeSplit)
+          expect(output.filter((file) => file.type === 'chunk')).toHaveLength(1)
+          expect(
+            output.filter((file) => file.fileName.endsWith('.css')),
+          ).toHaveLength(0)
+        })
+      }
+
+      test(`preserves an empty CSS entrypoint (${JSON.stringify(css)})`, async () => {
+        const { output } = await buildProject(css, true, 'empty.css')
+        expect(output).toHaveLength(1)
+        expect(output[0]).toMatchObject({
+          type: 'asset',
+          fileName: expect.stringMatching(/\.css$/),
+          source: '',
+        })
+      })
+    }
+  })
+
+  describe('shared CSS and inline common chunks', () => {
+    async function buildProject(emitAssets: boolean) {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-chunk-size-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'a.js': "import './shared.css'; import './a.css'; console.log('a')",
+        'b.js': "import './shared.css'; import './b.css'; console.log('b')",
+        'a.css': '.local-a { color: red; }\n',
+        'b.css': '.local-b { color: blue; }\n',
+        // 133 UTF-16 code units and 333 UTF-8 bytes straddle the limit.
+        'shared.css': `.shared::before { content: "${'界'.repeat(100)}"; }\n`,
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      return (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          emitAssets,
+          minify: false,
+          write: false,
+          rolldownOptions: {
+            input: { a: join(root, 'a.js'), b: join(root, 'b.js') },
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 256 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+    }
+
+    test('keeps a large shared stylesheet in a single asset', async () => {
+      const { output } = await buildProject(true)
+      const sharedAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' &&
+          item.fileName.endsWith('.css') &&
+          String(item.source).includes('.shared::before'),
+      )
+      expect(sharedAssets).toHaveLength(1)
+      expect(sharedAssets[0].source).not.toContain('.local-')
+    })
+
+    test('keeps the shared stylesheet module out of entry chunks when emitAssets is false', async () => {
+      const { output } = await buildProject(false)
+      expect(
+        output.filter(
+          (item) =>
+            item.type === 'chunk' &&
+            item.isEntry &&
+            item.moduleIds.some((id) => basename(id) === 'shared.css'),
+        ),
+      ).toHaveLength(0)
+    })
+  })
+
   test('file hash should change when pure css chunk changes', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
@@ -527,6 +767,46 @@ describe('build', () => {
       }
     `)
     assertOutputHashContentChange(result[0], result[1])
+  })
+
+  test('cssCodeSplit: false emits the CSS of an inlined common chunk once', async () => {
+    const root = resolve(
+      dirname,
+      'fixtures/css-single-bundle-inline-common-chunks',
+    )
+    const result = (await build({
+      root,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        cssCodeSplit: false,
+        cssMinify: false,
+        rolldownOptions: {
+          input: [resolve(root, 'a.js'), resolve(root, 'b.js')],
+          output: {
+            codeSplitting: {
+              inlineChunks: { maxSize: 10_000 },
+            },
+          },
+        },
+      },
+    })) as RolldownOutput
+
+    const sharedCarriers = result.output.filter(
+      (o) =>
+        o.type === 'chunk' &&
+        o.moduleIds.some((id) => id.endsWith('shared.css')),
+    )
+    expect(sharedCarriers).toHaveLength(2)
+    const css = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName.endsWith('.css'),
+    )!
+    // shared.css comes once, before the a.css rule that overrides it
+    expect(css.source.toString().match(/color: \w+/g)).toStrictEqual([
+      'color: red',
+      'color: blue',
+    ])
   })
 
   test('css entries with the same basename should not cross-link manifest assets', async () => {
@@ -624,16 +904,15 @@ describe('build', () => {
     })
   }
 
-  test.for([
+  for (const [stringify, namedExports] of [
     [true, true],
     [true, false],
     [false, true],
     [false, false],
     ['auto', true],
     ['auto', false],
-  ] as const)(
-    'large json object files should have tree-shaking (json.stringify: %s, json.namedExports: %s)',
-    async ([stringify, namedExports]) => {
+  ] as const) {
+    test(`large json object files should have tree-shaking (json.stringify: ${stringify}, json.namedExports: ${namedExports})`, async () => {
       const esBundle = (await build({
         mode: 'development',
         root: resolve(dirname, 'packages/build-project'),
@@ -684,8 +963,8 @@ describe('build', () => {
       ) as OutputChunk
       expect(foo.code).not.toContain('JSON_ARR')
       expect(foo.code).not.toContain('JSON_OBJ')
-    },
-  )
+    })
+  }
 
   test('external modules should not be hoisted in library build', async () => {
     const [esBundle] = (await build({
@@ -1427,9 +1706,8 @@ test('default sharedConfigBuild true on build api', async () => {
   expect(counter).toBe(1)
 })
 
-test.for([true, false])(
-  'minify per environment (builder.sharedPlugins: %s)',
-  async (sharedPlugins) => {
+for (const sharedPlugins of [true, false]) {
+  test(`minify per environment (builder.sharedPlugins: ${sharedPlugins})`, async () => {
     const root = resolve(dirname, 'fixtures/shared-plugins/minify')
     const builder = await createBuilder({
       root,
@@ -1483,8 +1761,8 @@ test.for([true, false])(
         (o) => o.output[0].code.split('\n').length,
       ),
     ).toStrictEqual([1, 7, 1, 7])
-  },
-)
+  })
+}
 
 test('chunkImportMap per environment with shared plugins', async () => {
   const root = resolve(dirname, 'fixtures/shared-plugins/chunk-import-map')
@@ -1708,6 +1986,9 @@ test('chunkImportMap handles unhashed output', async () => {
         output.type === 'asset' && output.fileName === 'importmap.json',
     ),
   ).toBe(false)
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(result.output[0].code).toContain(css.fileName)
 })
 
 test('chunkImportMap handles pure CSS with unhashed output', async () => {
@@ -1756,6 +2037,9 @@ test('chunkImportMap handles pure CSS with unhashed output', async () => {
   assert(entry)
   expect(entry.code).not.toContain('import(')
   expect(entry.code).toContain('Promise.resolve')
+  const css = result.output.find((output) => output.fileName.endsWith('.css'))
+  assert(css)
+  expect(entry.code).toContain(css.fileName)
 })
 
 test('chunkImportMap removes pure CSS dynamic chunks for SSR', async () => {
@@ -2060,9 +2344,8 @@ describe('onRollupLog', () => {
     ).rejects.toThrowError(/Rolldown failed to resolve import/)
   })
 
-  test.each([[`Unsupported expression`], [`statically analyzed`]])(
-    'should ignore dynamic import warnings (%s)',
-    async (message: string) => {
+  for (const message of ['Unsupported expression', 'statically analyzed']) {
+    test(`should ignore dynamic import warnings (${message})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2072,12 +2355,11 @@ describe('onRollupLog', () => {
         plugin: 'rollup-plugin-dynamic-import-variables',
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 
-  test.each([[`CIRCULAR_DEPENDENCY`], [`THIS_IS_UNDEFINED`]])(
-    'should ignore some warnings (%s)',
-    async (code: string) => {
+  for (const code of ['CIRCULAR_DEPENDENCY', 'THIS_IS_UNDEFINED']) {
+    test(`should ignore some warnings (${code})`, async () => {
       const logger = createLogger()
       const loggerSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {})
 
@@ -2087,8 +2369,8 @@ describe('onRollupLog', () => {
         plugin: pluginName,
       })
       expect(loggerSpy).toBeCalledTimes(0)
-    },
-  )
+    })
+  }
 })
 
 test('watch rebuild manifest', async (ctx) => {
@@ -2147,6 +2429,213 @@ test('watch rebuild manifest', async (ctx) => {
   `)
 })
 
+test('watch mode runs closeBundle when an output hook fails', async (ctx) => {
+  const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
+  const entry = resolve(root, 'entry.js')
+  const original = await fsp.readFile(entry, 'utf-8')
+  const failing = original + '\n// fail\n'
+  const passing = original + '\n// pass\n'
+
+  // A single write can trigger multiple rebuilds because truncating the file
+  // and writing to it are separate changes. Identify builds by the entry
+  // content they used instead of by how many builds have run.
+  let content: string
+  let failed: boolean
+  const closedBuilds: { content: string; failed: boolean }[] = []
+  const waitForClosedBuild = (build: { content: string; failed: boolean }) =>
+    vi.waitFor(() => {
+      expect(closedBuilds).toContainEqual(build)
+    }, 10_000)
+
+  const watcher = await build({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    input: '/entry.js',
+    build: {
+      write: false,
+      watch: {},
+    },
+    plugins: [
+      {
+        name: 'test-closeBundle-on-watch-error',
+        buildStart() {
+          failed = false
+        },
+        transform(code, id) {
+          if (id === normalizePath(entry)) content = code
+        },
+        generateBundle() {
+          if (content === failing) {
+            failed = true
+            throw new Error('generateBundle failed')
+          }
+        },
+        closeBundle() {
+          closedBuilds.push({ content, failed })
+        },
+      },
+    ],
+  })
+  assert('on' in watcher)
+  ctx.onTestFinished(async () => {
+    await watcher.close()
+    await fsp.writeFile(entry, original)
+  })
+
+  // the initial build passes
+  await waitForClosedBuild({ content: original, failed: false })
+
+  // the rebuild fails in `generateBundle` — `closeBundle` must still run
+  await fsp.writeFile(entry, failing)
+  await waitForClosedBuild({ content: failing, failed: true })
+
+  // a later rebuild passes
+  await fsp.writeFile(entry, passing)
+  await waitForClosedBuild({ content: passing, failed: false })
+})
+
+for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
+  test(`watch mode awaits closeBundle on ${expectedEvent} to avoid unhandled rejections`, async () => {
+    const root = resolve(dirname, 'fixtures/watch-close-bundle-error')
+    const events: string[] = []
+    const watcher = await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      input: '/entry.js',
+      build: { watch: {} },
+      plugins: [
+        {
+          name: 'test-await-closeBundle',
+          generateBundle() {
+            if (expectedEvent === 'ERROR') {
+              throw new Error('generateBundle failed')
+            }
+          },
+          async closeBundle() {
+            await setImmediate()
+            events.push('closeBundle')
+          },
+        },
+      ],
+    })
+    assert('on' in watcher)
+    onTestFinished(() => watcher.close())
+
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+        events.push(event.code)
+      }
+    })
+
+    await vi.waitFor(
+      () => expect(events.length).toBeGreaterThanOrEqual(2),
+      10_000,
+    )
+    expect(events.slice(0, 2)).toStrictEqual(['closeBundle', expectedEvent])
+  })
+}
+
+test('environment.manifest is populated when build.manifest is disabled without emitting a file', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: false,
+    },
+  })
+
+  const environment = builder.environments.client
+  const result = (await builder.build(environment)) as RolldownOutput
+
+  // the manifest file should not be emitted
+  expect(
+    result.output.find((o) => o.fileName === '.vite/manifest.json'),
+  ).toBeUndefined()
+
+  // but the manifest should be available on the environment
+  expect(environment.manifest).toBeDefined()
+  expect(Object.keys(environment.manifest!)).toMatchInlineSnapshot(`
+    [
+      "dep.js",
+      "entry.js",
+    ]
+  `)
+})
+
+test('environment.manifest matches the emitted manifest file when build.manifest is enabled', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: true,
+    },
+  })
+
+  const environment = builder.environments.client
+  const result = (await builder.build(environment)) as RolldownOutput
+
+  const manifestFile = result.output.find(
+    (o) => o.fileName === '.vite/manifest.json',
+  )
+  expect(manifestFile).toBeDefined()
+  assert(manifestFile?.type === 'asset')
+  expect(environment.manifest).toStrictEqual(
+    JSON.parse(manifestFile.source.toString()),
+  )
+})
+
+test('environment.manifest is populated for the ssr environment', async () => {
+  const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
+  const builder = await createBuilder({
+    root,
+    logLevel: 'error',
+    environments: {
+      ssr: {
+        build: {
+          ssr: true,
+          rolldownOptions: {
+            input: '/entry.js',
+          },
+        },
+      },
+    },
+    build: {
+      write: false,
+      manifest: false,
+    },
+  })
+
+  const environment = builder.environments.ssr
+  await builder.build(environment)
+
+  expect(environment.manifest).toBeDefined()
+  expect(Object.keys(environment.manifest!)).toContain('entry.js')
+})
+
 test('copies public directory after building same environment with write false first', async (ctx) => {
   const root = resolve(dirname, 'fixtures/public-dir-write-false')
   ctx.onTestFinished(() =>
@@ -2168,6 +2657,172 @@ test('copies public directory after building same environment with write false f
   await expect(
     fsp.readFile(resolve(root, 'dist/favicon.svg'), 'utf-8'),
   ).resolves.toBe('<svg></svg>')
+})
+
+describe('injectEnvironmentToHooks', () => {
+  test('injects ssr in place for eligible options and clones otherwise', async () => {
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        environments: { ssr: {} },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const ssrEnv = new BuildEnvironment('ssr', config)
+    const chunkMetadataMap = new ChunkMetadataMap()
+
+    const received: Record<string, any>[] = []
+    const plugin = {
+      name: 'ssr-test',
+      resolveId(_id: string, _importer: string | undefined, options: any) {
+        received.push(options)
+        return null
+      },
+      load(_id: string, options: any) {
+        received.push(options)
+        return null
+      },
+      transform(_code: string, _id: string, options: any) {
+        received.push(options)
+        return null
+      },
+    }
+
+    const clientWrapped = injectEnvironmentToHooks(
+      clientEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ssrWrapped = injectEnvironmentToHooks(
+      ssrEnv,
+      chunkMetadataMap,
+      plugin,
+    )
+    const ctx = { meta: {} } as any
+
+    ;(clientWrapped.load as any).call(ctx, 'a.js', undefined)
+    expect(received.at(-1)).toStrictEqual({ ssr: false })
+
+    const resolveOpts = { isEntry: true, custom: { foo: 1 } }
+    ;(clientWrapped.resolveId as any).call(ctx, 'a.js', undefined, resolveOpts)
+    expect(received.at(-1)).toBe(resolveOpts)
+    expect({ ...received.at(-1), skipSelf: true }).toStrictEqual({
+      isEntry: true,
+      custom: { foo: 1 },
+      ssr: false,
+      skipSelf: true,
+    })
+
+    let lazyGetterCalls = 0
+    const meta: Record<string, any> = { moduleType: 'js' }
+    Object.defineProperty(meta, 'magicString', {
+      get() {
+        lazyGetterCalls++
+        return 'lazy-ms'
+      },
+    })
+    ;(ssrWrapped.transform as any).call(ctx, '', 'a.js', meta)
+    expect(received.at(-1)).toBe(meta)
+    expect(lazyGetterCalls).toBe(0)
+    expect({ ...received.at(-1) }).toStrictEqual({
+      moduleType: 'js',
+      ssr: true,
+    })
+    expect(received.at(-1)!.magicString).toBe('lazy-ms')
+    expect(lazyGetterCalls).toBe(1)
+
+    const frozen = Object.freeze({ isEntry: false })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, frozen)
+    expect(received.at(-1)).not.toBe(frozen)
+    expect(received.at(-1)).toStrictEqual({ isEntry: false, ssr: true })
+    expect('ssr' in frozen).toBe(false)
+
+    let callerSsrGetterCalls = 0
+    const forwarded: Record<string, any> = { isEntry: true }
+    Object.defineProperty(forwarded, 'ssr', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        callerSsrGetterCalls++
+        return false
+      },
+    })
+    ;(ssrWrapped.resolveId as any).call(ctx, 'a.js', undefined, forwarded)
+    expect(callerSsrGetterCalls).toBe(0)
+    expect(Object.is(received.at(-1), forwarded)).toBe(false)
+    expect(received.at(-1)!.ssr).toBe(true)
+    expect(forwarded.ssr).toBe(false)
+    expect(callerSsrGetterCalls).toBe(1)
+  })
+
+  test('warns on options.ssr access when future.removePluginHookSsrArgument is enabled', async () => {
+    const warnings: string[] = []
+    const customLogger = createLogger('warn')
+    customLogger.warnOnce = (msg) => {
+      warnings.push(stripVTControlCharacters(msg))
+    }
+    const config = await resolveConfig(
+      {
+        root: resolve(dirname, 'packages/build-project'),
+        configFile: false,
+        customLogger,
+        future: { removePluginHookSsrArgument: 'warn' },
+      },
+      'build',
+    )
+    const clientEnv = new BuildEnvironment('client', config)
+    const received: Record<string, any>[] = []
+    const wrapped = injectEnvironmentToHooks(
+      clientEnv,
+      new ChunkMetadataMap(),
+      {
+        name: 'warn-ssr-plugin',
+        load(_id, options) {
+          received.push(options)
+          return null
+        },
+      },
+    )
+    const ctx = { meta: {} } as any
+
+    const opts = { rawId: 'a.js' }
+    ;(wrapped.load as any).call(ctx, 'a.js', opts)
+    const inPlace = received.at(-1)!
+    expect(Object.is(inPlace, opts)).toBe(true)
+    const descriptor = Object.getOwnPropertyDescriptor(inPlace, 'ssr')
+    expect(descriptor?.enumerable).toBe(true)
+    expect(descriptor?.configurable).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(Object.keys({ ...inPlace })).toContain('ssr')
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+    inPlace.ssr = true
+    expect(inPlace.ssr).toBe(true)
+
+    warnings.length = 0
+    ;(wrapped.load as any).call(ctx, 'b.js', undefined)
+    const undefOpts = received.at(-1)!
+    expect(Object.getOwnPropertyDescriptor(undefOpts, 'ssr')?.enumerable).toBe(
+      true,
+    )
+    expect(warnings).toHaveLength(0)
+    expect(undefOpts.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+
+    warnings.length = 0
+    const frozen = Object.freeze({ rawId: 'c.js' })
+    ;(wrapped.load as any).call(ctx, 'c.js', frozen)
+    const frozenClone = received.at(-1)!
+    expect(Object.is(frozenClone, frozen)).toBe(false)
+    expect(frozenClone.rawId).toBe('c.js')
+    expect(
+      Object.getOwnPropertyDescriptor(frozenClone, 'ssr')?.enumerable,
+    ).toBe(true)
+    expect(warnings).toHaveLength(0)
+    expect(frozenClone.ssr).toBe(false)
+    expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+  })
 })
 
 async function buildProjectWithRenderBuiltUrl(

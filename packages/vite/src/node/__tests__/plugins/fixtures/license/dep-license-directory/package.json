@@ -1,0 +1,7 @@
+{
+  "name": "@vitejs/test-dep-license-directory",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT"
+}

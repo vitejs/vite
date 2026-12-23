@@ -258,23 +258,33 @@ describe('parse positives', async () => {
 
 describe('parse negatives', async () => {
   it('syntax error', async () => {
-    expect(await runError('import.meta.glob(')).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob(')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Close parenthesis not found]',
     )
+    expect(error.pos).toBe(0)
   })
 
   it('empty', async () => {
-    expect(await runError('import.meta.glob()')).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob()')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected 1-2 arguments, but got 0]',
     )
+    expect(error.pos).toBe(0)
   })
 
   it('3 args', async () => {
-    expect(
-      await runError('import.meta.glob("", {}, {})'),
-    ).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob("", {}, {})')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected 1-2 arguments, but got 3]',
     )
+    expect(error.pos).toBe(25)
   })
 
   it('in string', async () => {
@@ -282,17 +292,23 @@ describe('parse negatives', async () => {
   })
 
   it('variable', async () => {
-    expect(await runError('import.meta.glob(hey)')).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob(hey)')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Could only use literals]',
     )
+    expect(error.pos).toBe(17)
   })
 
   it('template', async () => {
-    expect(
-      await runError('import.meta.glob(`hi ${hey}`)'),
-    ).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob(`hi ${hey}`)')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected glob to be a string, but got dynamic template literal]',
     )
+    expect(error.pos).toBe(17)
   })
 
   it('template with unicode', async () => {
@@ -326,31 +342,49 @@ describe('parse negatives', async () => {
   })
 
   it('be string', async () => {
-    expect(await runError('import.meta.glob(1)')).toMatchInlineSnapshot(
+    const error = (await runError('import.meta.glob(1)')) as Error & {
+      pos: number
+    }
+    expect(error).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected glob to be a string, but got "number"]',
     )
+    expect(error.pos).toBe(17)
   })
 
   it('be array variable', async () => {
-    expect(await runError('import.meta.glob([hey])')).toMatchInlineSnapshot(
+    const arrayError = (await runError('import.meta.glob([hey])')) as Error & {
+      pos: number
+    }
+    expect(arrayError).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Could only use literals]',
     )
-    expect(
-      await runError('import.meta.glob(["1", hey])'),
-    ).toMatchInlineSnapshot(
+    expect(arrayError.pos).toBe(18)
+    const secondItemError = (await runError(
+      'import.meta.glob(["1", hey])',
+    )) as Error & {
+      pos: number
+    }
+    expect(secondItemError).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Could only use literals]',
     )
+    expect(secondItemError.pos).toBe(23)
   })
 
   it('options', async () => {
-    expect(
-      await runError('import.meta.glob("hey", hey)'),
-    ).toMatchInlineSnapshot(
+    const identifierError = (await runError(
+      'import.meta.glob("hey", hey)',
+    )) as Error & { pos: number }
+    expect(identifierError).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected the second argument to be an object literal, but got "Identifier"]',
     )
-    expect(await runError('import.meta.glob("hey", [])')).toMatchInlineSnapshot(
+    expect(identifierError.pos).toBe(24)
+    const arrayError = (await runError(
+      'import.meta.glob("hey", [])',
+    )) as Error & { pos: number }
+    expect(arrayError).toMatchInlineSnapshot(
       '[Error: Invalid glob import syntax: Expected the second argument to be an object literal, but got "ArrayExpression"]',
     )
+    expect(arrayError.pos).toBe(24)
   })
 
   it('options props', async () => {

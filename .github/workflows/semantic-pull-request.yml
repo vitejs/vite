@@ -1,12 +1,7 @@
 name: Semantic Pull Request
 
 on:
-  # zizmor: ignore[dangerous-triggers]
-  # SAFETY: pull_request_target is used here because:
-  # - The workflow does NOT check out PR code
-  # - Only PR title is read
-  # - No PR-supplied code is executed
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize]
 
 jobs:
@@ -18,7 +13,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Validate PR title
-        uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         with:
           subjectPattern: ^(?![A-Z]).+$
           subjectPatternError: |

@@ -6,7 +6,6 @@ import type {
   Import,
   ParseError as EsModuleLexerParseError,
 } from 'es-module-lexer'
-import { init, parse as parseImports } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import type { StaticImport } from 'mlly'
 import { ESM_STATIC_IMPORT_RE, parseStaticImport } from 'mlly'
@@ -26,6 +25,7 @@ import {
   DEP_VERSION_RE,
   SPECIAL_QUERY_RE,
 } from '../constants'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { shouldExternalize } from '../external'
 import {
   optimizedDepInfoFromFile,
@@ -232,12 +232,12 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       }
 
       const msAtStart = debug ? performance.now() : 0
-      await init()
+      await initEsModuleLexer()
       let imports!: readonly Import[]
       let exports!: readonly Export[]
       source = stripBomTag(source)
       try {
-        ;[imports, exports] = parseImports(source)
+        ;[imports, exports] = parseWithEsModuleLexer(source)
       } catch (_e: unknown) {
         const e = _e as EsModuleLexerParseError
         const { message, showCodeFrame } = createParseErrorInfo(
@@ -393,7 +393,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           ) &&
           checkPublicFile(specifier, config)
         ) {
-          throw new Error(
+          return this.error(
             `Cannot import non-asset file ${specifier} which is inside /public. ` +
               `JS/CSS files inside /public are copied as-is on build and ` +
               `can only be referenced via <script src> or <link href> in html. ` +
@@ -401,6 +401,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 specifier,
                 'url',
               )} instead.`,
+            pos,
           )
         }
 
@@ -601,7 +602,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               ? moduleUrlToBrowserUrl(moduleUrl, ssr ? '' : base)
               : specifier
             if (id != null) {
-              config.safeModulePaths.add(cleanUrl(id))
+              environment.safeModulePaths.addId(id)
             }
 
             if (browserUrl !== specifier) {
@@ -990,7 +991,7 @@ export function interopNamedImports(
     str.overwrite(
       expStart,
       expEnd,
-      `import('${rewrittenUrl}').then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))` +
+      `import(${JSON.stringify(rewrittenUrl)}).then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))` +
         getLineBreaks(exp),
       { contentOnly: true },
     )
@@ -1021,9 +1022,9 @@ export function interopNamedImports(
     } else {
       // #1439 export * from '...'
       str.overwrite(
-        start,
-        end,
-        rewrittenUrl + getLineBreaks(source.slice(start, end)),
+        start - 1,
+        end + 1,
+        JSON.stringify(rewrittenUrl) + getLineBreaks(source.slice(start, end)),
         {
           contentOnly: true,
         },
@@ -1079,7 +1080,7 @@ export function transformCjsImport(
     node.type === 'ExportNamedDeclaration'
   ) {
     if (!node.specifiers.length) {
-      return { importLine: `import "${url}"` }
+      return { importLine: `import ${JSON.stringify(url)}` }
     }
 
     const importNames: ImportNameSpecifier[] = []
@@ -1127,7 +1128,7 @@ export function transformCjsImport(
     const cjsModuleName = makeLegalIdentifier(
       `__vite__cjsImport${importIndex}_${rawUrl}`,
     )
-    const importLine = `import ${cjsModuleName} from "${url}"`
+    const importLine = `import ${cjsModuleName} from ${JSON.stringify(url)}`
     const lines: string[] = []
     importNames.forEach(({ importedName, localName }) => {
       if (importedName === '*') {
@@ -1143,7 +1144,9 @@ export function transformCjsImport(
           )
         }
       } else {
-        lines.push(`const ${localName} = ${cjsModuleName}["${importedName}"]`)
+        lines.push(
+          `const ${localName} = ${cjsModuleName}[${JSON.stringify(importedName)}]`,
+        )
       }
     })
     if (defaultExports) {
