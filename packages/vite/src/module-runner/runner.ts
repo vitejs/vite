@@ -1,4 +1,3 @@
-import { nanoid } from 'nanoid/non-secure'
 import { DevRuntime } from 'rolldown/experimental/runtime'
 import type { Update } from '#types/hmrPayload'
 import type { ModuleNamespace } from '#types/hot'
@@ -141,13 +140,11 @@ export class ModuleRunner {
       this.transport.connect?.()
     }
     if (runtime) {
-      // registers this runner: the server sends HMR pushes (with a `seq` per
-      // connection), build errors and the reloads it asks for only to
-      // registered clients
+      // asks for the state: a push or an error can come before this connection
       this.transport.send({
         type: 'custom',
         event: 'vite:client-connected',
-        data: { clientId: runtime.clientId },
+        data: {},
       })
     }
     if (options.sourcemapInterceptor !== false) {
@@ -232,15 +229,11 @@ export class ModuleRunner {
     this.payloadModuleIds.clear()
     this.moduleHotContexts.clear()
 
-    const oldClientId = this.rolldownDevRuntime!.clientId
     const runtime = this.createRolldownDevRuntime()
     await this._bundledDevHmrClient?.resetForFullReload(runtime)
     if (this.closed) return
     this.rolldownDevRuntime = runtime
-    await this.transport.invoke('resetBundledDevClient', [
-      oldClientId,
-      runtime.clientId,
-    ])
+    await this.transport.invoke('resetBundledDevClient', [])
   }
 
   /**
@@ -597,7 +590,7 @@ export class ModuleRunner {
   private createRolldownDevRuntime(): DevRuntime {
     class ViteDevRuntime extends DevRuntime {
       constructor(private readonly runner: ModuleRunner) {
-        super(nanoid())
+        super()
       }
 
       // the runner has no request header limit, so it never sends a query in a POST body
