@@ -102,8 +102,6 @@ export type InvokeMethods = {
     >
   >
 
-  resetBundledDevClient: (
-    oldClientId: string,
-    newClientId: string,
-  ) => Promise<void>
+  /** waits until the output is fresh, before a runner fetches its entry again */
+  resetBundledDevClient: () => Promise<void>
 }

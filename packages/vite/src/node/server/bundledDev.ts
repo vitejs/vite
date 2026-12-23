@@ -12,6 +12,7 @@ import {
   type DevOutputInfo,
   dev,
 } from 'rolldown/experimental'
+import type { BundledDevStatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
@@ -95,7 +96,6 @@ export class BundledDev {
   private staticFiles = new Map<string, MemoryFile>()
   private initialBuildCompleted = false
   private _closed = false
-  private clients = new Clients()
   private debouncedFullReload = debounce(20, () => {
     this.environment.hot.send({ type: 'full-reload', path: '*' })
     this.environment.logger.info(colors.green(`page reload`), {
@@ -107,17 +107,19 @@ export class BundledDev {
   private fallbackClients = new Set<NormalizedHotChannelClient>()
 
   private pendingReloads = new PendingReloads()
+  private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
-    const clientIds = this.pendingReloads.takeClients()
-    if (clientIds.length === 0) return
-    for (const clientId of clientIds) {
-      this.clients.get(clientId)?.send({ type: 'full-reload', path: '*' })
+    const clients = this.pendingReloads.takeClients()
+    if (clients.length === 0) return
+    for (const client of clients) {
+      client.send({ type: 'full-reload', path: '*' })
     }
     this.environment.logger.info(colors.green(`page reload`), {
       timestamp: true,
     })
   })
 
+  /** also set by a failed HMR update */
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
@@ -179,44 +181,26 @@ export class BundledDev {
     )!
 
     this.environment.hot.on('vite:client-connected', (payload, client) => {
-      this.clients.setupIfNeeded(client, payload.clientId)
+      client.send(this.state())
       if (payload.fallback) {
         this.fallbackClients.add(client)
         void this.reloadFallbackClients()
       }
     })
-    this.environment.hot.on('vite:client:connect', (_payload, client) => {
-      // Replay the cached build error to freshly connected clients.
-      if (this.lastBuildError) {
-        debug?.('REPLAY: replaying last build error to newly connected client')
-
-        client.send({
-          type: 'error',
-          err: prepareError(this.lastBuildError),
-        })
-      }
-    })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
       this.fallbackClients.delete(client)
-      const clientId = this.clients.delete(client)
-      if (clientId) {
-        this.pendingReloads.dropClient(clientId)
-      }
+      this.pendingReloads.dropClient(client)
     })
     this.environment.hot.on(
       'vite:bundled-dev:reload-needed',
       (payload, client) => {
-        const clientId = this.clients.getId(client)
-        if (!clientId) return
-        debug?.(
-          `TRIGGER: client ${clientId} requested a page reload (${payload.reason})`,
-        )
+        debug?.(`TRIGGER: a client requested a page reload (${payload.reason})`)
         this.environment.logger.info(
           colors.green(`bundling for page reload `) +
             colors.dim(payload.reason),
           { clear: true, timestamp: true },
         )
-        this.pendingReloads.requestClient(clientId)
+        this.pendingReloads.requestClient(client)
         this.ensureOutputAndFlushReloadNeeded()
       },
     )
@@ -269,13 +253,8 @@ export class BundledDev {
           error: result,
         },
       )
-      // TODO: send to the specific client
-      for (const client of this.clients.getAll()) {
-        client.send({
-          type: 'error',
-          err: prepareError(result),
-        })
-      }
+      this.lastBuildError = result
+      this.environment.hot.send(this.state())
       return
     }
     const { update, changedFiles } = result
@@ -308,10 +287,7 @@ export class BundledDev {
         },
       )
       this.lastBuildError = result
-      this.environment.hot.send({
-        type: 'error',
-        err: prepareError(result),
-      })
+      this.environment.hot.send(this.state())
       return
     }
     this.lastBuildError = null
@@ -322,6 +298,9 @@ export class BundledDev {
 
     if (reloadAll) {
       this.debouncedFullReload()
+    } else {
+      // a build that fixes an error can send no update
+      this.environment.hot.send(this.state())
     }
     if (this.pendingReloads.hasClients) {
       this.debouncedReloadNeededFlush()
@@ -358,12 +337,13 @@ export class BundledDev {
     }
   }
 
-  private ensureOutputAndFullReload(): void {
-    // build errors are reported through `onOutput`
-    this.devEngine.ensureLatestBuildOutput().then(
-      () => this.debouncedFullReload(),
-      () => {},
-    )
+  private state(): BundledDevStatePayload {
+    return {
+      type: 'bundled-dev-state',
+      gen: Math.max(this.lastPushGen, this.outputGeneration ?? -1),
+      outputGen: this.outputGeneration,
+      err: this.lastBuildError ? prepareError(this.lastBuildError) : undefined,
+    }
   }
 
   /**
@@ -374,7 +354,12 @@ export class BundledDev {
     if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
     try {
       await this.devEngine.ensureCurrentBuildFinish()
-      const state = await this.devEngine.getBundleState()
+      let state = await this.devEngine.getBundleState()
+      // nothing else rebuilds the output that an HMR update left stale
+      if (state.hasStaleOutput && !state.lastBuildErrored) {
+        await this.devEngine.ensureLatestBuildOutput()
+        state = await this.devEngine.getBundleState()
+      }
       if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
     } catch {
       // the server was closed meanwhile
@@ -397,7 +382,8 @@ export class BundledDev {
    * Gets the output ready for a page load. When the output is stale, this
    * waits for the rebuild, so the page loads the fresh output. Returns `true`
    * when the page must get the fallback page instead: after an HMR-stage
-   * failure, a full rebuild starts, and every client reloads when it is done.
+   * failure, a full rebuild starts, and every client reloads after the next
+   * build that succeeds.
    */
   async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
@@ -412,7 +398,8 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      this.ensureOutputAndFullReload()
+      // if this build fails too, the build that fixes it sends no update
+      this.pendingReloads.requestAll()
       return true
     }
 
@@ -480,13 +467,7 @@ export class BundledDev {
    * The output is built first when it is stale, as for a page load, so the
    * runner does not start again from output whose generation is too old.
    */
-  async resetClient(oldClientId: string, newClientId: string): Promise<void> {
-    const client = this.clients.get(oldClientId)
-    if (!client) {
-      throw new Error(`bundled dev client ${oldClientId} is not registered`)
-    }
-    this.clients.replace(client, newClientId)
-    this.pendingReloads.dropClient(oldClientId)
+  async resetClient(): Promise<void> {
     await this.devEngine.ensureLatestBuildOutput()
   }
 
@@ -628,15 +609,15 @@ export class BundledDev {
     if (update.type !== 'Changed') return
 
     debug?.(`handle hmr update for ${shortFile}`, update)
-    for (const client of this.clients.getAll()) {
-      client.send({
-        type: 'bundled-dev-update',
-        changedIds: update.changedIds,
-        staleIds: update.staleIds,
-        gen: update.gen,
-        seq: this.clients.nextSeq(client),
-      })
-    }
+    this.lastBuildError = null
+    this.lastPushGen = update.gen
+    // a client that misses a push sees a gap in `gen` and pulls the catch-up
+    this.environment.hot.send({
+      type: 'bundled-dev-update',
+      changedIds: update.changedIds,
+      staleIds: update.staleIds,
+      gen: update.gen,
+    })
     const { formatted, truncated } = formatAndTruncateFileList(
       update.changedIds,
     )
@@ -658,24 +639,23 @@ export class BundledDev {
  */
 export class PendingReloads {
   private all = false
-  private clientIds = new Set<string>()
+  private clients = new Set<NormalizedHotChannelClient>()
   private lastBuildFailed = false
 
   requestAll(): void {
     this.all = true
   }
 
-  requestClient(clientId: string): void {
-    this.clientIds.add(clientId)
+  requestClient(client: NormalizedHotChannelClient): void {
+    this.clients.add(client)
   }
 
-  /** The client left or got a new runtime: it needs no reload anymore. */
-  dropClient(clientId: string): void {
-    this.clientIds.delete(clientId)
+  dropClient(client: NormalizedHotChannelClient): void {
+    this.clients.delete(client)
   }
 
   get hasClients(): boolean {
-    return this.clientIds.size > 0
+    return this.clients.size > 0
   }
 
   /**
@@ -686,69 +666,15 @@ export class PendingReloads {
     this.lastBuildFailed = failed
     if (failed || !this.all) return false
     this.all = false
-    this.clientIds.clear()
+    this.clients.clear()
     return true
   }
 
-  takeClients(): string[] {
+  takeClients(): NormalizedHotChannelClient[] {
     if (this.lastBuildFailed) return []
-    const clientIds = [...this.clientIds]
-    this.clientIds.clear()
-    return clientIds
-  }
-}
-
-class Clients {
-  private clientToId = new Map<NormalizedHotChannelClient, string>()
-  private idToClient = new Map<string, NormalizedHotChannelClient>()
-  private lastSeq = new Map<NormalizedHotChannelClient, number>()
-
-  setupIfNeeded(client: NormalizedHotChannelClient, clientId: string) {
-    const id = this.clientToId.get(client)
-    if (id && id !== clientId) {
-      throw new Error(
-        'client ID conflict detected. Please restart the dev server.',
-      )
-    }
-    this.clientToId.set(client, clientId)
-    this.idToClient.set(clientId, client)
-  }
-
-  /** The new runtime behind `client` counts updates from the start again. */
-  replace(client: NormalizedHotChannelClient, clientId: string): void {
-    const previousClientId = this.clientToId.get(client)
-    if (previousClientId) this.idToClient.delete(previousClientId)
-    this.clientToId.set(client, clientId)
-    this.idToClient.set(clientId, client)
-    this.lastSeq.delete(client)
-  }
-
-  nextSeq(client: NormalizedHotChannelClient): number {
-    const seq = (this.lastSeq.get(client) ?? 0) + 1
-    this.lastSeq.set(client, seq)
-    return seq
-  }
-
-  get(id: string): NormalizedHotChannelClient | undefined {
-    return this.idToClient.get(id)
-  }
-
-  getId(client: NormalizedHotChannelClient): string | undefined {
-    return this.clientToId.get(client)
-  }
-
-  getAll(): NormalizedHotChannelClient[] {
-    return [...this.idToClient.values()]
-  }
-
-  delete(client: NormalizedHotChannelClient): string | undefined {
-    const id = this.clientToId.get(client)
-    if (id) {
-      this.clientToId.delete(client)
-      this.idToClient.delete(id)
-      this.lastSeq.delete(client)
-      return id
-    }
+    const clients = [...this.clients]
+    this.clients.clear()
+    return clients
   }
 }
 

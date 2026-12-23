@@ -131,6 +131,7 @@ function cleanUrl(pathname: string): string {
 }
 
 let isFirstUpdate = true
+let buildErrorShown = false
 const outdatedLinkTags = new WeakSet<HTMLLinkElement>()
 
 const debounceReload = (time: number) => {
@@ -200,6 +201,7 @@ export function clearOverlayOrReloadOnFirstUpdate(): 'reload' | 'continue' {
     if (enableOverlay) {
       clearErrorOverlay()
     }
+    buildErrorShown = false
     isFirstUpdate = false
   }
   return 'continue'
@@ -213,6 +215,17 @@ async function handleMessage(payload: HotPayload) {
       break
     case 'bundled-dev-update':
       bundledDevClient!.handlePush(payload)
+      break
+    case 'bundled-dev-state':
+      bundledDevClient!.handleState(payload)
+      if (payload.err) {
+        await handleMessage({ type: 'error', err: payload.err })
+        buildErrorShown = true
+      } else if (buildErrorShown) {
+        // the build that fixed the error can send no update to this page
+        buildErrorShown = false
+        if (hasDocument && enableOverlay) clearErrorOverlay()
+      }
       break
     case 'update':
       await activeHmrClient.notifyListeners('vite:beforeUpdate', payload)

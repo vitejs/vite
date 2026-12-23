@@ -158,7 +158,6 @@ test('a payload that an update pulls settles while the runtime still misses an u
     changedIds: ['dep.js'],
     staleIds: ['dep.js'],
     gen: 3,
-    seq: 1,
   } satisfies HotPayload)
   await firstRequest.promise
   // the next pull of the update gets the catch-up of gen 3
