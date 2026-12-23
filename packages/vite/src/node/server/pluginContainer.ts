@@ -409,6 +409,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         attributes: options?.attributes ?? {},
         importerRawId: importer,
         importerAttributes: {},
+        importerPhase: 'evaluation' as const,
         custom: options?.custom,
         isEntry: !!options?.isEntry,
         ssr,
@@ -492,7 +493,12 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
   ): Promise<LoadResultWithMetadata | LoadResult | null> {
     let ssr = this.environment.config.consumer === 'server'
     const topLevelConfig = this.environment.getTopLevelConfig()
-    const options = { ssr, rawId: id, attributes: {} }
+    const options = {
+      ssr,
+      rawId: id,
+      attributes: {},
+      phase: 'evaluation' as const,
+    }
     const ctx = new LoadPluginContext(this, id)
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
@@ -567,6 +573,7 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       moduleType: options?.moduleType ?? 'js',
       rawId: id,
       attributes: {},
+      phase: 'evaluation' as const,
       ssr,
     }
     const inMap = options?.inMap
@@ -871,9 +878,12 @@ class PluginContext
     this._updateModuleInfo(options.id, options)
 
     const loadResult = await this._container.load(options.id)
-    const code = typeof loadResult === 'string' ? loadResult : loadResult?.code
-    if (code != null) {
-      await this._container.transform(code, options.id)
+    const source =
+      typeof loadResult === 'string' ? { code: loadResult } : loadResult
+    if (source?.code != null) {
+      await this._container.transform(source.code, options.id, {
+        moduleType: source.moduleType,
+      })
     }
 
     const moduleInfo = this.getModuleInfo(options.id)

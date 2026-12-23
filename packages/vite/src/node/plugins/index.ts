@@ -100,7 +100,6 @@ export async function resolvePlugins(
         packageCache: config.packageCache,
         asSrc: true,
         optimizeDeps: true,
-        externalize: true,
         legacyInconsistentCjsInterop: config.legacy?.inconsistentCjsInterop,
       },
       isWorker

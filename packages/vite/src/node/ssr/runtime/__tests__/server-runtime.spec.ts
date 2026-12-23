@@ -676,30 +676,51 @@ describe('full reload in full bundle mode', () => {
       (code) =>
         code.replace('initial', 'updated') + '\nimport.meta.hot?.accept()\n',
     )
-    await vi.waitFor(
-      () => {
-        expect(
-          [...runner.evaluatedModules.idToModuleMap.values()].find(
-            (module) => module.exports?.value === 'updated',
-          )?.exports,
-        ).toHaveProperty('value', 'updated')
-      },
-      { timeout: 3_000 },
-    )
+    await vi.waitFor(() => {
+      expect(
+        [...runner.evaluatedModules.idToModuleMap.values()].find(
+          (module) => module.exports?.value === 'updated',
+        )?.exports,
+      ).toHaveProperty('value', 'updated')
+    }, 3_000)
 
     editFile(filename, (code) => code.replace('updated', 'updated-again'))
-    await vi.waitFor(
-      () => {
-        expect(
-          hmrLogs.some((log) => /hot updated: .*full-reload\.js/.test(log)),
-        ).toBe(true)
-      },
-      { timeout: 3_000 },
-    )
+    await vi.waitFor(() => {
+      expect(
+        hmrLogs.some((log) => /hot updated: .*full-reload\.js/.test(log)),
+      ).toBe(true)
+    }, 3_000)
     expect(await runner.import('/fixtures/full-reload.js')).toHaveProperty(
       'value',
       'updated-again',
     )
+  })
+})
+
+describe('fallback-only full reload in bundled mode', () => {
+  it.override('fullBundle', ['./fixtures/fallback-only-reload.js'])
+  it.override('config', { server: { hmr: true } })
+
+  // the server sends this reload when the first build ends, which can be
+  // while a request is running
+  it('keeps the modules and the runtime', async ({ environment, runner }) => {
+    const mod = await runner.import('/fixtures/fallback-only-reload.js')
+    const runs = (globalThis as any).__fallbackOnlyReloadRuns
+    const runtime = runner['rolldownDevRuntime']
+
+    const notify = vi.spyOn(runner.hmrClient!, 'notifyListeners')
+    environment.hot.send({ type: 'full-reload', path: '*', ifFallback: true })
+    // payloads are handled in order
+    environment.hot.send({ type: 'custom', event: 'test:handled' })
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith('test:handled', undefined),
+    )
+
+    expect(runner['rolldownDevRuntime']).toBe(runtime)
+    expect((globalThis as any).__fallbackOnlyReloadRuns).toBe(runs)
+    // after a runtime reset, the chunk of this import is registered in the
+    // new runtime, and the old one finds no factory for it
+    expect(await mod.loadDep()).toHaveProperty('value', 'dep')
   })
 })
 

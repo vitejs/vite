@@ -259,6 +259,41 @@ describe('plugin container', () => {
       })
     }
 
+    it('forwards the module type from this.load() to the transform hook', async () => {
+      const entryId = '/x.js'
+      const dataId = '\0virtual.data'
+      const transformJson = vi.fn()
+      await using environment = await getDevEnvironment({
+        plugins: [
+          {
+            name: 'load-data',
+            resolveId(id) {
+              if (id === dataId) return id
+            },
+            async load(id) {
+              if (id === entryId) await this.load({ id: dataId })
+              if (id === dataId) return { code: '"hello"', moduleType: 'json' }
+            },
+          },
+          {
+            name: 'transform-json',
+            transform: {
+              filter: { moduleType: ['json'] },
+              handler: transformJson,
+            },
+          },
+        ],
+      })
+
+      await environment.pluginContainer.load(entryId)
+
+      expect(transformJson).toHaveBeenCalledExactlyOnceWith(
+        '"hello"',
+        dataId,
+        expect.objectContaining({ moduleType: 'json' }),
+      )
+    })
+
     it('can resolve a secondary module', async () => {
       const entryUrl = '/x.js'
 
