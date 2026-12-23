@@ -155,8 +155,9 @@ describe.runIf(isBuild)('build', () => {
     expect(mainLegacyChunk).not.toMatch(/\w\?\.\w/)
   })
 
-  test('should emit css file', async () => {
-    expect(listAssets()).toContainEqual(expect.stringMatching(/\.css$/))
+  test('minifies CSS for the IE 11 target', () => {
+    const { file } = readManifest()['style.css']
+    expect(readFile(`dist/${file}`)).toContain('-ms-user-select:none')
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {

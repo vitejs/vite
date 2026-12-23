@@ -94,6 +94,7 @@ import {
   removeDirectQuery,
   removeUrlQuery,
   stripBomTag,
+  trailingSeparatorRE,
   urlRE,
 } from '../utils'
 import {
@@ -105,6 +106,7 @@ import {
   publicAssetUrlRE,
   publicFileToBuiltUrl,
   renderAssetUrlInJS,
+  toOutputFilePathInJSForBundledDev,
 } from './asset'
 import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
@@ -252,7 +254,12 @@ const inlineCSSRE = /[?&]inline-css\b/
 const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
-const transformOnlyRE = /[?&]transform-only\b/
+const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+
+function removeTransformOnlyQuery(url: string): string {
+  return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
 
 const defaultCssBundleName = 'style.css'
@@ -405,15 +412,23 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           }
 
           // *.css?url
-          // in dev, it's handled by assets plugin.
-          if (isBuild) {
+          // in unbundled dev, it's handled by the assets plugin.
+          if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
-            return (
-              `import ${JSON.stringify(id)};` +
-              `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                'hex',
-              )}__"`
-            )
+            if (isBuild) {
+              return {
+                code:
+                  `import ${JSON.stringify(id)};` +
+                  `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                    'hex',
+                  )}__"`,
+                map: { mappings: '' },
+              }
+            }
+            return {
+              code: `export { default } from ${JSON.stringify(id)}`,
+              map: { mappings: '' },
+            }
           }
         }
       },
@@ -514,7 +529,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
         return {
           code: css,
-          map,
+          map: map ?? null,
         }
       },
     },
@@ -650,10 +665,19 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           dataToEsm(modules, { namedExports: true, preferConst: true })
 
         if (config.command === 'serve') {
+          const isBundledCssUrl =
+            this.environment.config.isBundled && transformOnlyRE.test(id)
           const getContentWithSourcemap = async (content: string) => {
             if (this.environment.config.dev.sourcemap.css) {
               const sourcemap = this.getCombinedSourcemap()
               if (sourcemap.mappings) {
+                if (isBundledCssUrl) {
+                  sourcemap.sources = sourcemap.sources.map((source) =>
+                    source != null && transformOnlyRE.test(source)
+                      ? removeTransformOnlyQuery(source)
+                      : source,
+                  )
+                }
                 await injectSourcesContent(
                   sourcemap,
                   cleanUrl(id),
@@ -663,6 +687,26 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               return getCodeWithSourcemap('css', content, sourcemap)
             }
             return content
+          }
+
+          if (isBundledCssUrl) {
+            const filename = cleanUrl(id)
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: path.basename(filename, path.extname(filename)) + '.css',
+              originalFileName: filename,
+              source: await getContentWithSourcemap(css),
+            })
+            const outputUrl = toOutputFilePathInJSForBundledDev(
+              this.environment,
+              this.getFileName(referenceId),
+            )
+            return {
+              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+              map: { mappings: '' },
+              moduleSideEffects: false,
+              moduleType: 'js',
+            }
           }
 
           if (isDirectCSSRequest(id)) {
@@ -1090,7 +1134,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       ) {
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
-        // with `experimentalInlineCommonChunks`, a module can be in more than one chunk
+        // with `inlineChunks`, a module can be in more than one chunk
         const collectedStyleIds = new Set<string>()
         // will be populated in order they are used by entry points
         const dynamicImports = new Set<string>()
@@ -1163,6 +1207,15 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         for (const [chunkFileName, referenceId] of chunkCssReferences) {
           const chunk = chunksByPreliminaryFileName.get(chunkFileName)
           if (!chunk) continue
+
+          // A hashed chunk that `chunkImportMap.include` leaves out of the import map
+          // has no stable name, so its CSS file is not added to the import map.
+          if (
+            !importMapReverseMapping[chunk.fileName] &&
+            chunk.fileName !== chunk.preliminaryFileName
+          ) {
+            continue
+          }
 
           const stableChunkFileName =
             importMapReverseMapping[chunk.fileName] ?? chunk.fileName
@@ -2909,9 +2962,10 @@ async function rebaseUrls(
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
-  file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
-  const fileDir = path.dirname(file)
+  // rootFile is a module id (normalized to posix slashes), so normalize
+  // fileDir to posix slashes as well before comparing
+  const fileDir = normalizePath(path.dirname(file))
   const rootDir = path.dirname(rootFile)
   if (fileDir === rootDir) {
     return { file }
@@ -3729,6 +3783,15 @@ const esMap: Record<number, string[]> = {
     'ios26.0',
     'firefox138',
     'opera121',
+  ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_map_getorinsert%2Cmdn-javascript_builtins_json_rawjson%2Cmdn-javascript_builtins_iterator_concat%2Cmdn-javascript_builtins_uint8array_tobase64%2Cmdn-javascript_builtins_math_sumprecise%2Cmdn-javascript_builtins_error_iserror%2Cmdn-javascript_builtins_array_fromasync
+  2026: [
+    'chrome147',
+    'edge147',
+    'safari26.4',
+    'ios26.4',
+    'firefox147',
+    'opera131',
   ],
 }
 

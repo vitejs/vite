@@ -9,12 +9,12 @@
     "preview": "serve dist"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "serve": "^14.2.8",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.0"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
   },
   "dependencies": {
-    "@builder.io/qwik": "^1.20.4"
+    "@builder.io/qwik": "^1.20.5"
   }
 }

@@ -2,7 +2,11 @@ import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../../baseEnvironment'
 import { resolveConfig } from '../../config'
-import { oxcPlugin, transformWithOxc } from '../../plugins/oxc'
+import {
+  oxcPlugin,
+  resolveNativeTransformPluginOptions,
+  transformWithOxc,
+} from '../../plugins/oxc'
 
 describe('oxcPlugin', () => {
   test('preserves the language of modules with extensions in queries', async () => {
@@ -27,6 +31,51 @@ describe('oxcPlugin', () => {
       "
     `)
   })
+
+  test('imports dev helpers for files without import or export', async () => {
+    const config = await resolveConfig(
+      { configFile: false, oxc: { target: 'es2021' } },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = {
+      mode: 'dev',
+      config: config.environments.client,
+    }
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      'class Counter { #value = 1 }',
+      '/project/counter.ts',
+    )
+
+    expect(result.code).toMatch(
+      /^import .* from "@oxc-project\/runtime\/helpers\//m,
+    )
+  })
+})
+
+describe('resolveNativeTransformPluginOptions', () => {
+  for (const { command, sourcemap, expected } of [
+    { command: 'build', sourcemap: false, expected: false },
+    { command: 'build', sourcemap: true, expected: true },
+    { command: 'build', sourcemap: 'hidden', expected: true },
+    { command: 'serve', sourcemap: false, expected: true },
+  ] as const) {
+    test(`native plugin gets sourcemap ${expected} for ${command} with build.sourcemap ${sourcemap}`, async () => {
+      const config = await resolveConfig(
+        {
+          configFile: false,
+          build: { sourcemap },
+          experimental: { bundledDev: true },
+        },
+        command,
+      )
+      const environment = new PartialEnvironment('client', config)
+      const options = resolveNativeTransformPluginOptions(environment.config)
+      expect(options.transformOptions?.sourcemap).toBe(expected)
+    })
+  }
 })
 
 describe('transformWithOxc', () => {

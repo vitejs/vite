@@ -55,28 +55,31 @@ packageExtensions:
       typescript: ~6.0.3
 allowBuilds:
   core-js: false
-  vue-demi: false
   "@parcel/watcher": true
   "@tailwindcss/oxide": true
   esbuild: true
   playwright-chromium: true
   sharp: true
   simple-git-hooks: true
-  unrs-resolver: true
   workerd: true
 
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
+  # rolldown-related dependencies
   - rolldown
   - '@rolldown/binding-*'
+  - rolldown-plugin-dts
+  - tsdown
+  # other
   - '@vitejs/devtools'
   - '@vitejs/devtools-*'
-  - napi-windows-process-start-time@0.1.0
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
   - semver@6.3.1
-  - tsrs@7.1.0-beta.tsrs6 # https://github.com/oxc-project/tsrs/issues/945
 
 dedupePeers: true
+permissions:
+  tsdown:
+    skills: false
