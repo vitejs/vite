@@ -18,6 +18,7 @@ import type {
   ResolvedConfig,
   UserConfig,
   ViteDevServer,
+  WebSocketClient,
 } from 'vite'
 import {
   build,
@@ -303,6 +304,18 @@ export async function startDefaultServe(): Promise<void> {
       server.resolvedUrls.local[0],
       server.config.base,
     )
+    // hmr-full-bundle-mode asserts the fallback page itself.
+    const waitForBundledDev =
+      isBundledDev && testName !== 'hmr-full-bundle-mode'
+    const registeredClients = new Set<WebSocketClient>()
+    if (waitForBundledDev) {
+      viteServer.ws.on('vite:client-connected', ({ fallback }, client) => {
+        if (!fallback) registeredClients.add(client)
+      })
+      viteServer.ws.on('vite:client:disconnect', (_, client) => {
+        registeredClients.delete(client)
+      })
+    }
     await page.goto(viteTestUrl)
     // bundled dev serves a self-reloading fallback page until the first
     // bundle completes; tests must not assert against that placeholder.
@@ -310,8 +323,7 @@ export async function startDefaultServe(): Promise<void> {
     // slow builds (e.g. many HTML inputs) don't race a fixed page timeout.
     // A playground whose first bundle fails keeps the fallback page, and its
     // tests are expected to handle that state themselves.
-    // hmr-full-bundle-mode is exempt — it asserts the fallback page itself.
-    if (isBundledDev && testName !== 'hmr-full-bundle-mode') {
+    if (waitForBundledDev) {
       // `initialBuildCompleted` / `lastBuildError` are private — the harness
       // reaches in rather than widening the public API for tests only.
       const bundledDev = viteServer.environments.client.bundledDev as any
@@ -321,7 +333,7 @@ export async function startDefaultServe(): Promise<void> {
           { timeout: 40_000 },
         )
       }
-      if (bundledDev?.initialBuildCompleted) {
+      if (bundledDev?.initialBuildCompleted && !bundledDev.lastBuildError) {
         await page
           .waitForFunction(
             () => !(globalThis as any).__vite_is_fallback_page__,
@@ -340,14 +352,10 @@ export async function startDefaultServe(): Promise<void> {
               .evaluate(() => ({
                 loaded: document.readyState === 'complete',
                 hasRuntime: !!(globalThis as any).__rolldown_runtime__,
-                clientId: (globalThis as any).__rolldown_runtime__?.clientId,
               }))
               .catch(() => undefined)
             if (!state) return false
-            if (state.clientId && bundledDev.clients?.get(state.clientId)) {
-              return true
-            }
-            return state.loaded && !state.hasRuntime
+            return state.hasRuntime ? registeredClients.size > 0 : state.loaded
           },
           { timeout: 10_000 },
         )

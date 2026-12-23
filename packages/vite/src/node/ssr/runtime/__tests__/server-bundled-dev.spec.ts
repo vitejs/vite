@@ -523,10 +523,7 @@ describe('payloads of a lazy import', () => {
       const newEntry = await runner.import('/main.js')
       const newRuntime = bundled.runtime()
       expect(newRuntime).not.toBe(oldRuntime)
-      expect(resetClient).toHaveBeenCalledExactlyOnceWith(
-        oldRuntime.clientId,
-        newRuntime.clientId,
-      )
+      expect(resetClient).toHaveBeenCalledExactlyOnceWith()
       expect(newEntry).not.toBe(oldEntry)
       expect((await newEntry.load()).value).toBe('lazy')
       expect(newRuntime.reloadReason).toBeUndefined()
