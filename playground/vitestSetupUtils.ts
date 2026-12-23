@@ -18,7 +18,6 @@ import type {
   ResolvedConfig,
   UserConfig,
   ViteDevServer,
-  WebSocketClient,
 } from 'vite'
 import {
   build,
@@ -307,15 +306,6 @@ export async function startDefaultServe(): Promise<void> {
     // hmr-full-bundle-mode asserts the fallback page itself.
     const waitForBundledDev =
       isBundledDev && testName !== 'hmr-full-bundle-mode'
-    const registeredClients = new Set<WebSocketClient>()
-    if (waitForBundledDev) {
-      viteServer.ws.on('vite:client-connected', ({ fallback }, client) => {
-        if (!fallback) registeredClients.add(client)
-      })
-      viteServer.ws.on('vite:client:disconnect', (_, client) => {
-        registeredClients.delete(client)
-      })
-    }
     await page.goto(viteTestUrl)
     // bundled dev serves a self-reloading fallback page until the first
     // bundle completes; tests must not assert against that placeholder.
@@ -341,24 +331,8 @@ export async function startDefaultServe(): Promise<void> {
             { timeout: 15_000 },
           )
           .catch(() => {})
-        // TODO: workaround — an edit fired while no client is connected is
-        // dropped (vitejs/vite#23028). Remove this wait once the server
-        // buffers updates for clients that connect later. A page that never
-        // loads the client runtime (e.g. SSR-rendered pages) cannot register
-        // a client; a fully loaded page with no runtime counts as settled.
-        await vi.waitUntil(
-          async () => {
-            const state = await page
-              .evaluate(() => ({
-                loaded: document.readyState === 'complete',
-                hasRuntime: !!(globalThis as any).__rolldown_runtime__,
-              }))
-              .catch(() => undefined)
-            if (!state) return false
-            return state.hasRuntime ? registeredClients.size > 0 : state.loaded
-          },
-          { timeout: 10_000 },
-        )
+        // no wait for the HMR connection: a late page catches up
+        await page.waitForFunction(() => document.readyState === 'complete')
       }
     }
   } else {
