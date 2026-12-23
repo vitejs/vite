@@ -870,7 +870,8 @@ test('delete file should not break hmr', async () => {
     .poll(() => hmr('.intermediate-file-delete-display'))
     .toMatch('count is 2!')
 
-  // Since re-export.js is not imported, deleting does not reload the page, leaving 'count is 2!'.
+  // remove unused file. Since re-export.js is not imported,
+  // deleting does not reload the page, leaving 'count is 2!'.
   removeFile('intermediate-file-delete/re-export.js')
   globalThis.__HMR__['.intermediate-file-delete-increment'] = '1' // reset state
   await expect
