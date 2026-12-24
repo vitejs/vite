@@ -45,6 +45,11 @@
   <span class="result"></span>
 </div>
 
+<div class="direct-wasm-reserved-names">
+  <h3>Direct wasm import with reserved export names</h3>
+  <span class="result"></span>
+</div>
+
 <div class="direct-wasm-with-imports">
   <h3>Direct wasm import with wasm imports, result should be 42</h3>
   <span class="result"></span>
@@ -103,6 +108,11 @@
   import { exported_func } from './light-with-imports.wasm'
   import source lightWithImportsModule from './light-with-imports.wasm'
   import light from './light.wasm?init'
+  import {
+    arguments as argumentsValue,
+    await as awaitValue,
+    eval as evalValue,
+  } from './reserved-names.wasm'
   import { helloLength } from './string-constants.wasm'
   import myWorker from './worker?worker'
 
@@ -112,6 +122,10 @@
   })
 
   text('.direct-wasm .result', add(1, 2))
+  text(
+    '.direct-wasm-reserved-names .result',
+    `${argumentsValue()} ${awaitValue()} ${evalValue()}`,
+  )
 
   exported_func()
   text('.direct-wasm-with-imports .result', getResult())

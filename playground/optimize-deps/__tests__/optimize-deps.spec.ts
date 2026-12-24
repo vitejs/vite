@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  browser,
   browserErrors,
   browserLogs,
   bundledDevUnsupported,
@@ -9,6 +10,7 @@ import {
   isServe,
   page,
   readDepOptimizationMetadata,
+  readFile,
   serverLogs,
   viteTestUrl,
 } from '~utils'
@@ -23,6 +25,15 @@ const clientOptimizerUnsupported = {
 }
 
 describe('optimize-deps', clientOptimizerUnsupported, () => {
+  test.runIf(isServe)('tags the cache directory with CACHEDIR.TAG', () => {
+    expect(readFile('node_modules/.vite/CACHEDIR.TAG')).toMatchInlineSnapshot(`
+      "Signature: 8a477f597d28d172789f06886806bc55
+      # This file is a cache directory tag created by Vite.
+      # For information about cache directory tags see https://bford.info/cachedir/
+      "
+    `)
+  })
+
   test('default + named imports from cjs dep (react)', async () => {
     await expect.poll(() => page.textContent('.cjs button')).toBe('count is 0')
     await page.click('.cjs button')
@@ -192,6 +203,31 @@ describe('optimize-deps', clientOptimizerUnsupported, () => {
       .poll(() => page.textContent('.externalize-known-non-js'))
       .toMatch(`[success]`)
   })
+
+  test.runIf(isServe && !isBundledDev)(
+    'optimizes dependency imports with type attributes',
+    async ({ onTestFinished }) => {
+      await expect
+        .poll(() => readDepOptimizationMetadata().optimized)
+        .toHaveProperty('@vitejs/test-dep-import-attributes')
+
+      const fixturePage = await browser.newPage()
+      onTestFinished(() => fixturePage.close())
+      await fixturePage.goto(
+        new URL('/import-attributes.html', viteTestUrl).href,
+      )
+
+      await expect
+        .poll(() => fixturePage.textContent('#bytes'))
+        .toBe(readFile('import-attributes/logo.png', null).toString('base64'))
+      expect(await fixturePage.textContent('#script')).toBe(
+        readFile('import-attributes/asset-url.js'),
+      )
+      expect(await fixturePage.textContent('#style')).toBe(
+        readFile('import-attributes/style.css'),
+      )
+    },
+  )
 
   test('vue + vuex', async () => {
     await expect.poll(() => page.textContent('.vue')).toMatch(`[success]`)
