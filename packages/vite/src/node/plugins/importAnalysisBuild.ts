@@ -242,7 +242,9 @@ export function preloadOnce(
 
 declare const scriptRel: string
 declare const seen: PreloadSeen
+declare const resolvedDeps: Record<string, URL>
 declare const failedCssLinks: Record<string, HTMLLinkElement | undefined>
+declare let cspNonce: string | null | undefined
 function preload(
   baseModule: () => Promise<unknown>,
   deps?: string[],
@@ -253,13 +255,36 @@ function preload(
   // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
   if (__VITE_IS_MODERN__ && deps && deps.length > 0) {
     let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
-    const cspNonceMeta = document.querySelector<HTMLMetaElement>(
-      'meta[property=csp-nonce]',
-    )
-    // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
-    // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
-    // in that case fallback to getAttribute
-    const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
+
+    function importMetaResolve(specifier: string): URL {
+      // @ts-expect-error import.meta.resolve is not supported by all browsers we support
+      // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
+      // and that option requires `import.meta.resolve` support.
+      if (import.meta.resolve) {
+        return new URL(import.meta.resolve(specifier))
+      }
+      return new URL(specifier, /** #__KEEP__ */ import.meta.url)
+    }
+
+    function resolveDep(depString: string): URL {
+      const cacheKey = importerUrl ? `${importerUrl}\0${depString}` : depString
+      let dep = resolvedDeps[cacheKey]
+      if (!dep) {
+        // @ts-expect-error assetsURL is declared before preload.toString()
+        dep = importMetaResolve(assetsURL(depString, importerUrl))
+        resolvedDeps[cacheKey] = dep
+      }
+      return dep
+    }
+
+    let hasPending = false
+    for (let i = 0; i < deps.length; i++) {
+      const href = resolveDep(deps[i]).href
+      if (!(href in seen) || seen[href] !== undefined) {
+        hasPending = true
+        break
+      }
+    }
 
     // Promise.allSettled is not supported by Chrome 64-75, Firefox 67-70, Safari 11.1-12.1
     function allSettled<T>(
@@ -275,88 +300,91 @@ function preload(
       )
     }
 
-    function importMetaResolve(specifier: string): URL {
-      // @ts-expect-error import.meta.resolve is not supported by all browsers we support
-      // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
-      // and that option requires `import.meta.resolve` support.
-      if (import.meta.resolve) {
-        return new URL(import.meta.resolve(specifier))
-      }
-      return new URL(specifier, /** #__KEEP__ */ import.meta.url)
-    }
+    if (hasPending) {
+      promise = allSettled(
+        deps
+          .map((depString) => {
+            const dep = resolveDep(depString)
+            const isCss = isCssPreloadUrl(dep)
 
-    promise = allSettled(
-      deps
-        .map((depString) => {
-          // @ts-expect-error assetsURL is declared before preload.toString()
-          depString = assetsURL(depString, importerUrl)
-          const dep = importMetaResolve(depString)
-          const isCss = isCssPreloadUrl(dep)
-
-          return preloadOnce(seen, dep.href, () => {
-            if (preloadedHrefs === undefined) {
-              preloadedHrefs = { all: new Set(), styles: new Set() }
-              const links = document.getElementsByTagName('link')
-              for (let i = links.length - 1; i >= 0; i--) {
-                const link = links[i]
-                // The `links[i].href` is an absolute URL thanks to browser doing the work
-                // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
-                preloadedHrefs.all.add(link.href)
-                if (link.rel === 'stylesheet') {
-                  preloadedHrefs.styles.add(link.href)
-                }
-              }
-            }
-
-            // check if the file is already preloaded by SSR markup
-            // `importMetaResolve` converts `dep` to an absolute URL
-            const preloadedHrefSet = isCss
-              ? preloadedHrefs.styles
-              : preloadedHrefs.all
-            const failedCssLink = isCss ? failedCssLinks[dep.href] : undefined
-            if (!failedCssLink && preloadedHrefSet.has(dep.href)) {
-              return
-            }
-
-            const link = document.createElement('link')
-            link.rel = isCss ? 'stylesheet' : scriptRel
-            if (!isCss) {
-              link.as = 'script'
-            }
-            link.crossOrigin = ''
-            link.href = dep.href
-            if (cspNonce) {
-              link.setAttribute('nonce', cspNonce)
-            }
-            if (failedCssLink) {
-              delete failedCssLinks[dep.href]
-            }
-            if (failedCssLink?.isConnected) {
-              failedCssLink.replaceWith(link)
-            } else {
-              document.head.appendChild(link)
-            }
-            if (isCss) {
-              return new Promise((res, rej) => {
-                const handleSettle = (e: Event) => {
-                  link.removeEventListener('load', handleSettle)
-                  link.removeEventListener('error', handleSettle)
-                  if (e.type === 'error') {
-                    failedCssLinks[dep.href] = link
-                    rej(new Error(`Unable to preload CSS for ${dep}`))
-                  } else {
-                    res(e)
+            return preloadOnce(seen, dep.href, () => {
+              if (preloadedHrefs === undefined) {
+                preloadedHrefs = { all: new Set(), styles: new Set() }
+                const links = document.getElementsByTagName('link')
+                for (let i = links.length - 1; i >= 0; i--) {
+                  const link = links[i]
+                  // The `links[i].href` is an absolute URL thanks to browser doing the work
+                  // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
+                  preloadedHrefs.all.add(link.href)
+                  if (link.rel === 'stylesheet') {
+                    preloadedHrefs.styles.add(link.href)
                   }
                 }
-                link.addEventListener('load', handleSettle)
-                link.addEventListener('error', handleSettle)
-              })
-            }
+              }
+
+              // check if the file is already preloaded by SSR markup
+              // `importMetaResolve` converts `dep` to an absolute URL
+              const preloadedHrefSet = isCss
+                ? preloadedHrefs.styles
+                : preloadedHrefs.all
+              const failedCssLink = isCss ? failedCssLinks[dep.href] : undefined
+              if (!failedCssLink && preloadedHrefSet.has(dep.href)) {
+                return
+              }
+
+              if (cspNonce === undefined) {
+                const cspNonceMeta = document.querySelector<HTMLMetaElement>(
+                  'meta[property=csp-nonce]',
+                )
+                // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
+                // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
+                // in that case fallback to getAttribute
+                cspNonce =
+                  cspNonceMeta?.nonce ||
+                  cspNonceMeta?.getAttribute('nonce') ||
+                  null
+              }
+
+              const link = document.createElement('link')
+              link.rel = isCss ? 'stylesheet' : scriptRel
+              if (!isCss) {
+                link.as = 'script'
+              }
+              link.crossOrigin = ''
+              link.href = dep.href
+              if (cspNonce) {
+                link.setAttribute('nonce', cspNonce)
+              }
+              if (failedCssLink) {
+                delete failedCssLinks[dep.href]
+              }
+              if (failedCssLink?.isConnected) {
+                failedCssLink.replaceWith(link)
+              } else {
+                document.head.appendChild(link)
+              }
+              if (isCss) {
+                return new Promise((res, rej) => {
+                  const handleSettle = (e: Event) => {
+                    link.removeEventListener('load', handleSettle)
+                    link.removeEventListener('error', handleSettle)
+                    if (e.type === 'error') {
+                      failedCssLinks[dep.href] = link
+                      rej(new Error(`Unable to preload CSS for ${dep}`))
+                    } else {
+                      res(e)
+                    }
+                  }
+                  link.addEventListener('load', handleSettle)
+                  link.addEventListener('error', handleSettle)
+                })
+              }
+            })
           })
-        })
-        // skip undefined to be converted to Promise.resolve for performance
-        .filter((p) => p !== undefined),
-    )
+          // skip undefined to be converted to Promise.resolve for performance
+          .filter((p) => p !== undefined),
+      )
+    }
   }
 
   function handlePreloadError(err: Error) {
@@ -409,7 +437,7 @@ function getPreloadCode(
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
+  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const resolvedDeps = {};const failedCssLinks = {};let cspNonce;const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
   return preloadCode
 }
 
