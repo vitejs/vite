@@ -7,6 +7,10 @@ import type { ForwardConsolePayload } from '#types/customEvent'
 import type { DevEnvironment, Plugin } from '..'
 import { normalizePath } from '..'
 import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../shared/constants'
+import type {
+  ResolvedRuntimeError,
+  RuntimeErrorInfo,
+} from '../../shared/invokeMethods'
 import { cleanUrl } from '../../shared/utils'
 import type { BundledDev, MemoryFiles } from '../server/bundledDev'
 import { extractSourcemapFromFile } from '../server/sourcemap'
@@ -87,6 +91,41 @@ export function formatError(
   bundledDevOutDir: string,
 ): string {
   const error = payload.data
+  const { stacks, nearest } = resolveErrorStack(
+    error,
+    environment,
+    sourceMapCache,
+    bundledDevOutDir,
+  )
+
+  let output = ''
+  const title =
+    payload.type === 'unhandled-rejection'
+      ? '[Unhandled rejection]'
+      : '[Unhandled error]'
+  output += c.red(`${title} ${c.bold(error.name)}: ${error.message}\n`)
+  for (const stack of stacks) {
+    const file = normalizePath(
+      path.relative(environment.config.root, stack.file),
+    )
+    output += ` > ${[stack.method, `${file}:${stack.line}:${stack.column}`]
+      .filter(Boolean)
+      .join(' ')}\n`
+    if (stack === nearest) {
+      const code = fs.readFileSync(stack.file, 'utf-8')
+      output += generateCodeFrame(code, stack).replace(/^/gm, '    ')
+      output += '\n'
+    }
+  }
+  return output
+}
+
+function resolveErrorStack(
+  error: { name: string; message: string; stack?: string },
+  environment: DevEnvironment,
+  sourceMapCache: Map<string, any>,
+  bundledDevOutDir: string,
+) {
   const memoryFiles = environment.bundledDev?.memoryFiles
   const stacks = parseErrorStacktrace(error, {
     getUrlId(id) {
@@ -178,26 +217,56 @@ export function formatError(
     )
   })
 
-  let output = ''
-  const title =
-    payload.type === 'unhandled-rejection'
-      ? '[Unhandled rejection]'
-      : '[Unhandled error]'
-  output += c.red(`${title} ${c.bold(error.name)}: ${error.message}\n`)
-  for (const stack of stacks) {
-    const file = normalizePath(
-      path.relative(environment.config.root, stack.file),
+  return { stacks, nearest }
+}
+
+export function createRuntimeErrorResolver(): (
+  environment: DevEnvironment,
+  error: RuntimeErrorInfo,
+) => ResolvedRuntimeError {
+  // per-resolver cache so it is reset together with the dev server instance
+  const sourceMapCache = new Map<string, any>()
+
+  return (environment, error) => {
+    const { name, message, stack } = error
+    const bundledDevOutDir = getBundledDevOutDir(environment)
+    const { stacks, nearest } = resolveErrorStack(
+      { name, message, stack },
+      environment,
+      sourceMapCache,
+      bundledDevOutDir,
     )
-    output += ` > ${[stack.method, `${file}:${stack.line}:${stack.column}`]
-      .filter(Boolean)
-      .join(' ')}\n`
-    if (stack === nearest) {
-      const code = fs.readFileSync(stack.file, 'utf-8')
-      output += generateCodeFrame(code, stack).replace(/^/gm, '    ')
-      output += '\n'
+
+    const resolvedStack =
+      `${name}: ${message}\n` +
+      stacks
+        .map((s) => {
+          const location = `${s.file}:${s.line}:${s.column}`
+          return s.method
+            ? `    at ${s.method} (${location})`
+            : `    at ${location}`
+        })
+        .join('\n')
+
+    let frame: string | undefined
+    let loc: ResolvedRuntimeError['loc']
+
+    if (nearest && fs.existsSync(nearest.file)) {
+      try {
+        const code = fs.readFileSync(nearest.file, 'utf-8')
+        frame = generateCodeFrame(code, nearest)
+        loc = {
+          file: nearest.file,
+          line: nearest.line,
+          column: nearest.column,
+        }
+      } catch {
+        // ignore read errors
+      }
     }
+
+    return { message, stack: resolvedStack, loc, frame }
   }
-  return output
 }
 
 // Under bundled dev, the client module graph is empty and the browser runs

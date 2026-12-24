@@ -16,6 +16,7 @@ import {
   createDepsOptimizer,
   createExplicitDepsOptimizer,
 } from '../optimizer/optimizer'
+import { createRuntimeErrorResolver } from '../plugins/forwardConsole'
 import type { ViteDevServer } from '../server'
 import { fetchModule } from '../ssr/fetchModule'
 import { mergeConfig, monotonicDateNow } from '../utils'
@@ -159,6 +160,7 @@ export class DevEnvironment extends BaseEnvironment {
         : normalizeHotChannel(context.transport, context.hot)
       : normalizeHotChannel({}, context.hot)
 
+    const runtimeErrorResolver = createRuntimeErrorResolver()
     this.hot.setInvokeHandler({
       fetchModule: (id, importer, options) => {
         if (context.disableFetchModule) {
@@ -178,6 +180,14 @@ export class DevEnvironment extends BaseEnvironment {
           throw new Error('bundled dev is not enabled in this environment')
         }
         await this.bundledDev.resetClient()
+      },
+      resolveRuntimeError: async (error) => {
+        if (this.config.server.errorOverlay !== 'all') {
+          throw new Error(
+            "`resolveRuntimeError` requires `server.errorOverlay` to be set to 'all'",
+          )
+        }
+        return runtimeErrorResolver(this, error)
       },
     })
 

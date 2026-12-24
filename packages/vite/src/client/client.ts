@@ -9,7 +9,13 @@ import {
   normalizeModuleRunnerTransport,
 } from '../shared/moduleRunnerTransport'
 import { moduleUrlToBrowserUrl } from '../shared/utils'
-import { ErrorOverlay, cspNonce, overlayId } from './overlay'
+import type { RuntimeErrorsToast } from './overlay'
+import {
+  ErrorOverlay,
+  cspNonce,
+  overlayId,
+  runtimeErrorsToastId,
+} from './overlay'
 // @ts-expect-error internal virtual module
 import '@vite/env'
 
@@ -22,7 +28,7 @@ declare const __HMR_PORT__: number | null
 declare const __HMR_DIRECT_TARGET__: string
 declare const __HMR_BASE__: string
 declare const __HMR_TIMEOUT__: number
-declare const __HMR_ENABLE_OVERLAY__: boolean
+declare const __ERROR_OVERLAY__: false | 'transform' | 'all'
 declare const __WS_TOKEN__: string
 declare const __SERVER_FORWARD_CONSOLE__: any
 
@@ -43,7 +49,12 @@ export const base = __BASE__ || '/'
 const hmrTimeout = __HMR_TIMEOUT__
 const wsToken = __WS_TOKEN__
 const forwardConsole = __SERVER_FORWARD_CONSOLE__
+const errorOverlay = __ERROR_OVERLAY__
+const enableOverlay = errorOverlay !== false
+const runtimeErrors = errorOverlay === 'all'
 
+const runtimeErrorList: Error[] = []
+const runtimeErrorResolvedList: Promise<ErrorPayload['err']>[] = []
 export const transport = normalizeModuleRunnerTransport(
   (() => {
     let wsTransport = createWebSocketModuleRunnerTransport({
@@ -115,6 +126,21 @@ if (typeof window !== 'undefined') {
   window.addEventListener?.('beforeunload', () => {
     willUnload = true
   })
+
+  if (enableOverlay && runtimeErrors) {
+    window.addEventListener?.('error', (event) => {
+      // `ErrorEvent` doesn't necessarily have `ErrorEvent.error`.
+      // Use `ErrorEvent.message` as fallback e.g. for ResizeObserver error.
+      // https://developer.mozilla.org/en-US/docs/Web/API/ErrorEvent/error
+      // https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver#observation_errors
+      const error =
+        event.error ?? (event.message ? new Error(event.message) : event)
+      handlerRuntimeError(error)
+    })
+    window.addEventListener?.('unhandledrejection', (event) => {
+      handlerRuntimeError(event.reason)
+    })
+  }
 }
 
 const directQueryRE = /(^\?|&)(?:direct(?:=[^&]*)?(?:&|$))+/g
@@ -351,15 +377,19 @@ async function handleMessage(payload: HotPayload) {
   }
 }
 
-const enableOverlay = __HMR_ENABLE_OVERLAY__
 const hasDocument = 'document' in globalThis
 
-function createErrorOverlay(err: ErrorPayload['err']) {
+function createErrorOverlay(
+  err: ErrorPayload['err'] | Error,
+  runtimeError: boolean = false,
+) {
   clearErrorOverlay()
   const { customElements } = globalThis
   if (customElements) {
     const ErrorOverlayConstructor = customElements.get(overlayId)!
-    document.body.appendChild(new ErrorOverlayConstructor(err))
+    document.body.appendChild(
+      new ErrorOverlayConstructor(err, { runtimeError }),
+    )
   }
 }
 
@@ -369,6 +399,96 @@ function clearErrorOverlay() {
 
 function hasErrorOverlay() {
   return document.querySelectorAll(overlayId).length
+}
+
+function createRuntimeToast(errs: Error[], toggleDetail: () => void) {
+  clearRuntimeToast()
+  const { customElements } = globalThis
+  if (customElements) {
+    const RuntimeErrorsToastConstructor =
+      customElements.get(runtimeErrorsToastId)!
+    document.body.appendChild(
+      new RuntimeErrorsToastConstructor(errs, {
+        toggleDetail,
+        onClose: () => {
+          // Clear both parallel lists when the toast is explicitly dismissed
+          runtimeErrorList.length = 0
+          runtimeErrorResolvedList.length = 0
+        },
+      }),
+    )
+  }
+}
+
+function clearRuntimeToast() {
+  document
+    .querySelectorAll<RuntimeErrorsToast>(runtimeErrorsToastId)
+    .forEach((n) => n.close())
+}
+
+function hasRuntimeToast() {
+  return document.querySelectorAll(runtimeErrorsToastId).length
+}
+
+function updateRuntimeToast() {
+  const toast = document.querySelector<RuntimeErrorsToast>(runtimeErrorsToastId)
+  if (toast) {
+    if (runtimeErrorList.length === 0) {
+      toast.close()
+    } else {
+      toast.updateErrorList(runtimeErrorList)
+    }
+  }
+}
+
+function handlerRuntimeError(err: Error) {
+  const resolvedPromise = sendForSourcemapResolution(err)
+
+  runtimeErrorList.push(err)
+  runtimeErrorResolvedList.push(resolvedPromise)
+
+  if (hasRuntimeToast()) {
+    const toast =
+      document.querySelector<RuntimeErrorsToast>(runtimeErrorsToastId)!
+    toast.updateErrorList(runtimeErrorList)
+    return
+  }
+  createRuntimeToast(runtimeErrorList, async () => {
+    runtimeErrorList.shift()
+    const resolvedErr = await runtimeErrorResolvedList.shift()!
+    createErrorOverlay(resolvedErr, true)
+    updateRuntimeToast()
+  })
+}
+
+/**
+ * Send a runtime error to the dev server for sourcemap resolution.
+ * Falls back to the raw error if the server does not respond.
+ */
+async function sendForSourcemapResolution(
+  error: Error,
+): Promise<ErrorPayload['err']> {
+  const fallback: ErrorPayload['err'] = {
+    message: error.message,
+    stack: error.stack || `${error.name}: ${error.message}`,
+  }
+  try {
+    const resolved = await transport.invoke('resolveRuntimeError', [
+      {
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+      },
+    ])
+    return {
+      message: resolved.message,
+      stack: resolved.stack,
+      loc: resolved.loc,
+      frame: resolved.frame,
+    }
+  } catch {
+    return fallback
+  }
 }
 
 function waitForSuccessfulPing(socketUrl: string) {

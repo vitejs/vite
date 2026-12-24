@@ -96,9 +96,6 @@ async function createClientConfigValueReplacer(
   const isWsServerSpecified = !!wsConfig?.server
   const hmrConfigName = path.basename(config.configFile || 'vite.config.js')
 
-  const hmrConfig = isObject(config.server.hmr) ? config.server.hmr : undefined
-  const overlay = hmrConfig?.overlay !== false
-
   // ws.clientPort -> ws.port
   // -> (24678 if middleware mode and WS server is not specified) -> new URL(import.meta.url).port
   let port = wsConfig?.clientPort || wsConfig?.port || null
@@ -124,7 +121,7 @@ async function createClientConfigValueReplacer(
   const hmrDirectTargetReplacement = escapeReplacement(directTarget)
   const hmrBaseReplacement = escapeReplacement(hmrBase)
   const hmrTimeoutReplacement = escapeReplacement(timeout)
-  const hmrEnableOverlayReplacement = escapeReplacement(overlay)
+  const errorOverlayReplacement = escapeReplacement(config.server.errorOverlay)
   const hmrConfigNameReplacement = escapeReplacement(hmrConfigName)
   const hmrPartialAcceptReplacement = escapeReplacement(
     config.experimental.hmrPartialAccept,
@@ -145,7 +142,7 @@ async function createClientConfigValueReplacer(
       .replace(`__HMR_DIRECT_TARGET__`, hmrDirectTargetReplacement)
       .replace(`__HMR_BASE__`, hmrBaseReplacement)
       .replace(`__HMR_TIMEOUT__`, hmrTimeoutReplacement)
-      .replace(`__HMR_ENABLE_OVERLAY__`, hmrEnableOverlayReplacement)
+      .replace(`__ERROR_OVERLAY__`, errorOverlayReplacement)
       .replace(`__HMR_CONFIG_NAME__`, hmrConfigNameReplacement)
       .replace(`__HMR_PARTIAL_ACCEPT__`, hmrPartialAcceptReplacement)
       .replace(`__WS_TOKEN__`, wsTokenReplacement)

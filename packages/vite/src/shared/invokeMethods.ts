@@ -88,6 +88,23 @@ export type InvokeResponseData<
     | { result?: undefined; error: any }
 }
 
+export interface RuntimeErrorInfo {
+  name: string
+  message: string
+  stack?: string
+}
+
+export interface ResolvedRuntimeError {
+  message: string
+  stack: string
+  loc?: {
+    file: string
+    line: number
+    column: number
+  }
+  frame?: string
+}
+
 export type InvokeMethods = {
   fetchModule: (
     id: string,
@@ -104,4 +121,9 @@ export type InvokeMethods = {
 
   /** waits until the output is fresh, before a runner fetches its entry again */
   resetBundledDevClient: () => Promise<void>
+
+  /** @internal */
+  resolveRuntimeError: (
+    error: RuntimeErrorInfo,
+  ) => Promise<ResolvedRuntimeError>
 }
