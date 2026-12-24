@@ -3307,6 +3307,35 @@ for (const expectedEvent of ['BUNDLE_END', 'ERROR'] as const) {
   })
 }
 
+test('watch mode rebuilds when an HTML-referenced asset changes', async () => {
+  const root = await fsp.mkdtemp(join(tmpdir(), 'vite-watch-html-asset-'))
+  const indexHtml = join(root, 'index.html')
+  const asset = join(root, 'asset.txt')
+  await fsp.writeFile(indexHtml, '<img src="./asset.txt">')
+  await fsp.writeFile(asset, 'one')
+
+  const watcher = await build({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    build: { write: false, assetsInlineLimit: 0, watch: {} },
+  })
+  assert('on' in watcher)
+  onTestFinished(async () => {
+    await watcher.close()
+    await fsp.rm(root, { recursive: true, force: true })
+  })
+
+  let builds = 0
+  watcher.on('event', (event) => {
+    if (event.code === 'BUNDLE_END') builds++
+  })
+  await vi.waitFor(() => expect(builds).toBe(1), 10_000)
+
+  await fsp.writeFile(asset, 'two-two-two')
+  await vi.waitFor(() => expect(builds).toBe(2), 10_000)
+})
+
 test('environment.manifest is populated when build.manifest is disabled without emitting a file', async () => {
   const root = resolve(dirname, 'fixtures/watch-rebuild-manifest')
   const builder = await createBuilder({
