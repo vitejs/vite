@@ -277,6 +277,7 @@ async function loadConfig(configEnv: ConfigEnv) {
     },
     customLogger: createInMemoryLogger(serverLogs),
     plugins: [throwHtmlParseError()],
+    experimental: { rolldownWatcher: true },
   }
   let merged = mergeConfig(options, config || {})
   // applied after the merge so the playground's own config cannot turn it off —
