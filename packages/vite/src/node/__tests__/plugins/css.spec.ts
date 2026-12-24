@@ -477,6 +477,7 @@ async function transformCssModuleToJs(inlineConfig: InlineConfig = {}) {
     },
     css,
     id,
+    { attributes: {} },
   )
 
   const postPlugin = cssPostPlugin(config)
@@ -488,6 +489,7 @@ async function transformCssModuleToJs(inlineConfig: InlineConfig = {}) {
     },
     cssResult.code,
     id,
+    { attributes: {} },
   )
 
   return jsResult.code
