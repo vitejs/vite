@@ -66,7 +66,7 @@ describe('tracing channels', () => {
     const entryEvents = events.filter((e) => e.endsWith(' virtual:entry'))
     expect(entryEvents[0]).toBe('module:start client virtual:entry')
     expect(entryEvents.at(-1)).toBe('module:end virtual:entry')
-    expect(entryEvents).toEqual(
+    expect(entryEvents).toStrictEqual(
       expect.arrayContaining([
         'resolveId virtual:entry client in virtual:entry',
         'load \0virtual:entry client in virtual:entry',
@@ -96,6 +96,6 @@ describe('tracing channels', () => {
     await expect(
       server.environments.client.transformRequest('virtual:throws'),
     ).rejects.toThrow('boom')
-    expect(errors).toEqual(['test load boom'])
+    expect(errors).toStrictEqual(['test load boom'])
   })
 })
