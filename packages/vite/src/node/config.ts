@@ -223,7 +223,8 @@ export interface DevEnvironmentOptions {
   sourcemap?: boolean | { js?: boolean; css?: boolean }
   /**
    * Whether or not to ignore-list source files in the dev server sourcemap, used to populate
-   * the [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension).
+   * the `ignoreList` source map field (formerly known as the
+   * [`x_google_ignoreList` source map extension](https://developer.chrome.com/blog/devtools-better-angular-debugging/#the-x_google_ignorelist-source-map-extension)).
    *
    * By default, it excludes all paths containing `node_modules`. You can pass `false` to
    * disable this behavior, or, for full control, a function that takes the source path and
@@ -633,6 +634,13 @@ export interface ExperimentalOptions {
    */
   preserveImportDefer?: boolean
   /**
+   * Enable import attribute support.
+   *
+   * @experimental
+   * @default false
+   */
+  importAttributes?: boolean
+  /**
    * Enable full bundle mode during `serve`.
    *
    * This seeds the default for the client environment's `isBundled` option.
@@ -935,6 +943,7 @@ const configDefaults = Object.freeze({
     renderBuiltUrl: undefined,
     hmrPartialAccept: false,
     preserveImportDefer: false,
+    importAttributes: false,
     bundledDev: false,
   },
   future: {
@@ -1029,6 +1038,7 @@ function resolveEnvironmentOptions(
   alias: Alias[],
   preserveSymlinks: boolean,
   forceOptimizeDeps: boolean | undefined,
+  importAttributes: boolean | undefined,
   logger: Logger,
   environmentName: string,
   isBuild: boolean,
@@ -1087,6 +1097,7 @@ function resolveEnvironmentOptions(
       options.optimizeDeps,
       resolve.preserveSymlinks,
       forceOptimizeDeps,
+      importAttributes,
       consumer,
       logger,
     ),
@@ -1299,6 +1310,7 @@ function resolveDepOptimizationOptions(
   optimizeDeps: DepOptimizationOptions | undefined,
   preserveSymlinks: boolean,
   forceOptimizeDeps: boolean | undefined,
+  importAttributes: boolean | undefined,
   consumer: 'client' | 'server' | undefined,
   logger: Logger,
 ): DepOptimizationOptions {
@@ -1442,6 +1454,13 @@ function resolveDepOptimizationOptions(
   rolldownOptions.resolve.symlinks ??= !preserveSymlinks
   rolldownOptions.output ??= {}
   rolldownOptions.output.topLevelVar ??= true
+
+  if (importAttributes) {
+    rolldownOptions.experimental = {
+      ...rolldownOptions.experimental,
+      importAttributes: true,
+    }
+  }
 
   return merged
 }
@@ -1796,6 +1815,7 @@ export async function resolveConfig(
       resolvedDefaultResolve.alias,
       resolvedDefaultResolve.preserveSymlinks,
       inlineConfig.forceOptimizeDeps,
+      config.experimental?.importAttributes,
       logger,
       environmentName,
       isBuild,

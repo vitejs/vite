@@ -107,6 +107,35 @@ import(`../alias/${base}.js?raw`).then((mod) => {
   text('.dynamic-import-with-vars-raw', JSON.stringify(mod))
 })
 
+;(async (name) => {
+  const relative = await import(`../alias/${name}.js`, {
+    with: { type: 'text' },
+  })
+  const alias = await import(`@/${name}.js?variant`, { with: { type: 'text' } })
+  const legacy = await import(`../alias/${name}.js`, {
+    assert: { type: 'text' },
+  })
+  const repeated = await import(`../alias/${name}.js`, {
+    with: { type: 'text' },
+    // oxlint-disable-next-line no-dupe-keys
+    with: {},
+  })
+  const withAndAssert = await import(`../alias/${name}.js`, {
+    with: { type: 'text' },
+    assert: { type: 'json' },
+  })
+  text(
+    '.dynamic-import-with-attributes',
+    JSON.stringify({
+      relative: relative.default,
+      alias: alias.default,
+      legacy: legacy.default,
+      repeated: repeated.hello(),
+      withAndAssert: withAndAssert.default,
+    }),
+  )
+})('hello')
+
 base = 'url'
 import(`../alias/${base}.js?url`).then((mod) => {
   text('.dynamic-import-with-vars-url', JSON.stringify(mod))

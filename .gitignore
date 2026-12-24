@@ -15,6 +15,7 @@ node_modules
 !**/glob-import/root/dir/node_modules
 !**/fixtures/glob-exports/node_modules
 !**/fixtures/glob-exports/node_modules/my-pkg/dist
+!**/fixtures/resolve-browser-false/node_modules
 !**/fixtures/config/native-compat/json-named-import-bare/node_modules
 !**/fixtures/config/native-compat/json-named-import-ok/node_modules
 playground-temp-*
