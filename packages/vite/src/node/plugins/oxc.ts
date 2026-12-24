@@ -253,12 +253,6 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
     jsxRefreshExclude,
     ...oxcTransformOptions
   } = options
-  if (oxcTransformOptions.target === undefined) {
-    oxcTransformOptions.decorator = {
-      lower: true,
-      ...oxcTransformOptions.decorator,
-    }
-  }
 
   const filter = createFilter(include || /\.(m?ts|[jt]sx)$/, exclude || /\.js$/)
   const jsxRefreshFilter =
@@ -281,6 +275,10 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   ): OxcTransformOptions => {
     const result: OxcTransformOptions = {
       ...oxcTransformOptions,
+      decorator: {
+        lower: true,
+        ...oxcTransformOptions.decorator,
+      },
       // Use ESM imports for Oxc runtime helpers
       sourceType: 'module',
       sourcemap:
