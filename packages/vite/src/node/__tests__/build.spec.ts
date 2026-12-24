@@ -81,7 +81,6 @@ describe('build', () => {
         {
           name: 'render-bundle',
           renderBundle: {
-            filter: { code: 'dependency' },
             handler(_, bundle) {
               expect(this.environment.name).toBe('client')
               const entry = Object.values(bundle).find(
