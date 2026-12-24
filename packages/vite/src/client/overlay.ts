@@ -47,20 +47,26 @@ function svg(
   )
 }
 
-async function copyToClipboard(text: string) {
+async function copyToClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
+    return true
   } catch {
     const textarea = document.createElement('textarea')
     textarea.value = text
     textarea.setAttribute('readonly', '')
     textarea.style.position = 'fixed'
     textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    // oxlint-disable-next-line typescript/no-deprecated
-    document.execCommand('copy')
-    document.body.removeChild(textarea)
+    try {
+      document.body.appendChild(textarea)
+      textarea.select()
+      // oxlint-disable-next-line typescript/no-deprecated
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      textarea.remove()
+    }
   }
 }
 
@@ -415,10 +421,11 @@ export class ErrorOverlay extends HTMLElement {
       ]
         .filter(Boolean)
         .join('\n\n')
-      copyToClipboard(copyText).then(() => {
-        copyBtn.classList.add('copied')
-        copyBtn.setAttribute('aria-label', 'Copied')
+      copyToClipboard(copyText).then((copied) => {
         clearTimeout(copyTimeoutId)
+        copyBtn.classList.toggle('copied', copied)
+        copyBtn.setAttribute('aria-label', copied ? 'Copied' : 'Copy error')
+        if (!copied) return
         copyTimeoutId = setTimeout(() => {
           copyBtn.classList.remove('copied')
           copyBtn.setAttribute('aria-label', 'Copy error')

@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import {
+  browserErrors,
   browserLogs,
   editFile,
   getColor,
@@ -410,6 +411,41 @@ describe.runIf(!isBundled)('invalid', () => {
       ].join('\n\n'),
     )
   })
+
+  for (const [outcome, fallbackResult] of [
+    ['shows Copied when the fallback succeeds', true],
+    ['keeps Copy error when the fallback returns false', false],
+    ['keeps Copy error when the fallback throws', 'throw'],
+  ] as const) {
+    test(outcome, async () => {
+      await page.goto(viteTestUrl + '/invalid.html')
+      const copyButton = page.locator('vite-error-overlay .copy-button')
+      await copyButton.waitFor()
+      browserErrors.length = 0
+      await page.evaluate((fallbackResult) => {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          value: () =>
+            Promise.reject(
+              new DOMException('Clipboard denied', 'NotAllowedError'),
+            ),
+        })
+        document.execCommand = () => {
+          if (fallbackResult === 'throw') {
+            throw new DOMException('Copy failed')
+          }
+          return fallbackResult
+        }
+      }, fallbackResult)
+
+      await copyButton.click()
+
+      expect(await copyButton.getAttribute('aria-label')).toBe(
+        fallbackResult === true ? 'Copied' : 'Copy error',
+      )
+      expect(await page.locator('textarea').count()).toBe(0)
+      expect(browserErrors).toStrictEqual([])
+    })
+  }
 
   test('should reload when fixed', async () => {
     await untilBrowserLogAfter(
