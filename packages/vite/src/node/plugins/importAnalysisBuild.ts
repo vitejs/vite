@@ -45,6 +45,23 @@ type PreloadDependency = {
   css?: Iterable<string>
 }
 
+function collectStaticImports(
+  ownerFileName: string,
+  getImports: (fileName: string) => readonly string[] | undefined,
+): Set<string> {
+  const staticImports = new Set([ownerFileName])
+  const stack = [ownerFileName]
+  while (stack.length) {
+    for (const fileName of getImports(stack.pop()!) ?? []) {
+      if (!staticImports.has(fileName)) {
+        staticImports.add(fileName)
+        stack.push(fileName)
+      }
+    }
+  }
+  return staticImports
+}
+
 function collectPreloadDependencies(
   fileName: string,
   ownerFileName: string,
@@ -52,6 +69,7 @@ function collectPreloadDependencies(
     fileName: string,
     importer: string,
   ) => PreloadDependency | undefined,
+  staticImports: ReadonlySet<string> | undefined,
 ): string[] {
   const visited = new Set([ownerFileName])
   const dependencies: string[] = []
@@ -61,7 +79,8 @@ function collectPreloadDependencies(
     if (!dependency) return
     visited.add(fileName)
     const { js, imports = [], css = [] } = dependency
-    if (js !== undefined) {
+    // The importer's static dependencies are loaded before it can call import().
+    if (js !== undefined && !staticImports?.has(fileName)) {
       dependencies.push(js)
     }
     imports.forEach((file) => visit(file, fileName))
@@ -605,6 +624,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
               code,
               dynamicImports,
             )
+            let staticImports: Set<string> | undefined
 
             for (let index = 0; index < dynamicImports.length; index++) {
               const { importStart: expStart, importEnd: expEnd } =
@@ -625,6 +645,12 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                 normalizedFile =
                   rewrite?.target ?? path.posix.join(chunkDir, cleanUrl(url))
 
+                if (modulePreload) {
+                  staticImports ??= collectStaticImports(
+                    chunk.fileName,
+                    (fileName) => bundle[fileName]?.imports,
+                  )
+                }
                 deps = new Set(
                   collectPreloadDependencies(
                     normalizedFile,
@@ -675,6 +701,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                       }
                       return { js: fileName, imports, css }
                     },
+                    staticImports,
                   ),
                 )
                 if (isPureCss(normalizedFile)) {
@@ -687,17 +714,24 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
               if (markerStartPos > 0) {
                 const marker = findPreloadMarker(code, markerStartPos)!
-                // the dep list includes the main chunk, so only need to reload when there are actual other deps.
-                let depsArray =
+                // A lone JS target loads via import().
+                const hasPreloadDeps =
                   deps.size > 1 ||
-                  // main chunk is removed
-                  (hasRemovedPureCssChunk && deps.size > 0)
-                    ? modulePreload === false
-                      ? // CSS deps use the same mechanism as module preloads, so even if disabled,
-                        // we still need to pass these deps to the preload helper in dynamic imports.
-                        [...deps].filter((d) => d.endsWith('.css'))
-                      : [...deps]
-                    : []
+                  // Keep a lone dependency if a removed CSS-only chunk contributed
+                  // CSS or the dependency's filename differs from the import target's.
+                  (deps.size === 1 &&
+                    (hasRemovedPureCssChunk ||
+                      (normalizedFile && !deps.has(normalizedFile))))
+
+                let depsArray: string[]
+                if (!hasPreloadDeps) {
+                  depsArray = []
+                } else if (modulePreload === false) {
+                  // Stylesheets still load through the helper when JS preloading is disabled.
+                  depsArray = [...deps].filter((d) => d.endsWith('.css'))
+                } else {
+                  depsArray = [...deps]
+                }
 
                 const resolveDependencies = modulePreload
                   ? modulePreload.resolveDependencies
