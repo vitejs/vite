@@ -103,8 +103,16 @@ export function bindCLIShortcuts<Server extends ViteDevServer | PreviewServer>(
     if (!shortcut || shortcut.action == null) return
 
     actionRunning = true
-    await shortcut.action(server)
-    actionRunning = false
+    try {
+      await shortcut.action(server)
+    } catch (e: any) {
+      server.config.logger.error(
+        `${colors.red(`error running shortcut "${shortcut.key}":`)}\n${e?.stack ?? e}`,
+        { error: e, timestamp: true },
+      )
+    } finally {
+      actionRunning = false
+    }
   }
 
   if (!server._shortcutsState) {

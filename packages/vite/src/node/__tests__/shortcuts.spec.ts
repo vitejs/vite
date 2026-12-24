@@ -74,6 +74,47 @@ describe('bindCLIShortcuts', () => {
     })
   }
 
+  test('logs a failing shortcut action and keeps other shortcuts working', async () => {
+    const server = await createServer()
+
+    try {
+      const errorLog = vi.spyOn(server.config.logger, 'error')
+      const failingAction = vi.fn(async () => {
+        throw new Error('shortcut failed')
+      })
+      const nextAction = vi.fn()
+
+      bindCLIShortcuts(
+        server,
+        {
+          customShortcuts: [
+            { key: 'x', description: 'failing', action: failingAction },
+            { key: 'y', description: 'next', action: nextAction },
+          ],
+        },
+        true,
+      )
+
+      expect.assert(
+        server._shortcutsState?.rl,
+        'The readline interface should be defined after binding shortcuts.',
+      )
+
+      server._shortcutsState.rl.emit('line', 'x')
+      await vi.waitFor(() =>
+        expect(errorLog).toHaveBeenCalledWith(
+          expect.stringContaining('shortcut failed'),
+          expect.anything(),
+        ),
+      )
+
+      server._shortcutsState.rl.emit('line', 'y')
+      await vi.waitFor(() => expect(nextAction).toHaveBeenCalledOnce())
+    } finally {
+      await server.close()
+    }
+  })
+
   test('rebinds shortcuts after server restart', async () => {
     const manualShortcutAction = vi.fn()
     const pluginShortcutActions: Array<Mock<any>> = []
