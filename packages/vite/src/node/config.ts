@@ -623,6 +623,17 @@ export interface ExperimentalOptions {
    */
   hmrPartialAccept?: boolean
   /**
+   * Preserve `import defer` during unbundled dev import analysis so module
+   * runner transforms can inspect the defer phase.
+   *
+   * A custom runner can receive the ESM output by setting
+   * `dev.moduleRunnerTransform` to `false` for its environment.
+   *
+   * @experimental
+   * @default false
+   */
+  preserveImportDefer?: boolean
+  /**
    * Enable import attribute support.
    *
    * @experimental
@@ -931,6 +942,7 @@ const configDefaults = Object.freeze({
     importGlobRestoreExtension: false,
     renderBuiltUrl: undefined,
     hmrPartialAccept: false,
+    preserveImportDefer: false,
     importAttributes: false,
     bundledDev: false,
   },

@@ -1152,6 +1152,8 @@ importers:
 
   playground/import-attribute/import-attribute-dep: {}
 
+  playground/import-defer: {}
+
   playground/js-sourcemap:
     dependencies:
       '@babel/core':
