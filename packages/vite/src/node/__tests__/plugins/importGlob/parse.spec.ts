@@ -403,6 +403,21 @@ describe('parse negatives', async () => {
     )
   })
 
+  it('options with', async () => {
+    expect(
+      await runError('import.meta.glob("./*.js", { with: null })'),
+    ).toHaveProperty('message', 'Expected glob option "with" to be an object')
+    expect(
+      await runError('import.meta.glob("./*.js", { with: [] })'),
+    ).toHaveProperty('message', 'Expected glob option "with" to be an object')
+    expect(
+      await runError('import.meta.glob("./*.js", { with: { type: 1 } })'),
+    ).toHaveProperty(
+      'message',
+      'Expected glob option "with.type" to be of type string, but got number',
+    )
+  })
+
   it('options query', async () => {
     expect(
       await runError('import.meta.glob("./*.js", { as: "raw", query: "hi" })'),
