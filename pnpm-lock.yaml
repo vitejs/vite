@@ -255,8 +255,8 @@ importers:
         specifier: ^1.66.1
         version: 1.66.1
       rolldown:
-        specifier: ~1.5.1
-        version: 1.5.1
+        specifier: ~1.6.0
+        version: 1.6.0
       rollup:
         specifier: ^4.59.0
         version: 4.64.9
@@ -333,8 +333,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
       tsdown:
-        specifier: ^0.23.11
-        version: 0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
+        specifier: ^0.23.12
+        version: 0.23.12(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.1.2)(unrun@0.3.1)(vue-tsc@3.4.3)
       unrun:
         specifier: ^0.3.1
         version: 0.3.1
@@ -385,8 +385,8 @@ importers:
         specifier: ^1.1.1
         version: 1.1.1
       tsdown:
-        specifier: ^0.23.11
-        version: 0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3)
+        specifier: ^0.23.12
+        version: 0.23.12(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.1.2)(unrun@0.3.1)(vue-tsc@3.4.3)
       unrun:
         specifier: ^0.3.1
         version: 0.3.1
@@ -406,8 +406,8 @@ importers:
         specifier: ^8.5.35
         version: 8.5.35
       rolldown:
-        specifier: ~1.5.1
-        version: 1.5.1
+        specifier: ~1.6.0
+        version: 1.6.0
       tinyglobby:
         specifier: ^0.2.17
         version: 0.2.17
@@ -497,8 +497,8 @@ importers:
         specifier: ^1.23.3
         version: 1.23.3(ms@2.1.3)
       launch-editor-middleware:
-        specifier: ^2.14.2
-        version: 2.14.2
+        specifier: ^3.0.0
+        version: 3.0.0
       magic-string:
         specifier: ^1.5.1
         version: 1.5.1
@@ -515,8 +515,8 @@ importers:
         specifier: ^1.0.2
         version: 1.0.2(ms@2.1.3)
       open:
-        specifier: ^10.2.0
-        version: 10.2.0
+        specifier: ^11.0.4
+        version: 11.0.4
       parse5:
         specifier: ^8.1.1
         version: 8.1.1
@@ -546,7 +546,7 @@ importers:
         version: 2.0.4
       rolldown-plugin-dts:
         specifier: ^0.31.3
-        version: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
+        version: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.6.0)(tsrs@7.1.0)(typescript@7.1.2)(vue-tsc@3.4.3)
       rollup:
         specifier: ^4.59.0
         version: 4.64.9
@@ -554,11 +554,11 @@ importers:
         specifier: ^3.8.0
         version: 3.8.0(picomatch@4.0.7)(rollup@4.64.9)
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
       sass-embedded:
-        specifier: ^1.109.0
-        version: 1.109.0(source-map-js@1.3.0)
+        specifier: ^2.3.0
+        version: 2.3.0
       sirv:
         specifier: ^3.0.2
         version: 3.0.2(patch_hash=bdff24dcf974e66c415307615e28db5fdf44c1b4aba389e84b0e094350655330)
@@ -758,8 +758,8 @@ importers:
         specifier: ^1.6.1
         version: 1.6.1
       rolldown:
-        specifier: ~1.5.1
-        version: 1.5.1
+        specifier: ~1.6.0
+        version: 1.6.0
       tinyexec:
         specifier: ^1.6.0
         version: 1.6.0
@@ -792,8 +792,8 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5(vite@packages+vite)
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -848,8 +848,8 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2(postcss@8.5.35)
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
       stylus:
         specifier: ^0.64.0
         version: 0.64.0(ms@2.1.3)
@@ -901,8 +901,8 @@ importers:
         specifier: ^1.5.1
         version: 1.5.1
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
       stylus:
         specifier: ^0.64.0
         version: 0.64.0(ms@2.1.3)
@@ -1142,7 +1142,17 @@ importers:
         specifier: file:./import-attribute-dep
         version: file:playground/import-attribute/import-attribute-dep
 
+  playground/import-attribute-false:
+    dependencies:
+      '@vitejs/test-import-attribute-false-dep':
+        specifier: file:./import-attribute-dep
+        version: file:playground/import-attribute-false/import-attribute-dep
+
+  playground/import-attribute-false/import-attribute-dep: {}
+
   playground/import-attribute/import-attribute-dep: {}
+
+  playground/import-defer: {}
 
   playground/js-sourcemap:
     dependencies:
@@ -1227,8 +1237,8 @@ importers:
   playground/multiple-entrypoints:
     devDependencies:
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
 
   playground/nested-deps:
     dependencies:
@@ -1344,6 +1354,9 @@ importers:
       '@vitejs/test-dep-esbuild-plugin-transform':
         specifier: file:./dep-esbuild-plugin-transform
         version: file:playground/optimize-deps/dep-esbuild-plugin-transform
+      '@vitejs/test-dep-import-attributes':
+        specifier: file:./import-attributes
+        version: file:playground/optimize-deps/import-attributes
       '@vitejs/test-dep-incompatible':
         specifier: file:./dep-incompatible
         version: file:playground/optimize-deps/dep-incompatible
@@ -1589,6 +1602,8 @@ importers:
 
   playground/optimize-deps/dep-with-subpath-imports: {}
 
+  playground/optimize-deps/import-attributes: {}
+
   playground/optimize-deps/longfilename: {}
 
   playground/optimize-deps/nested-exclude:
@@ -1727,8 +1742,8 @@ importers:
         specifier: ^4.9.1
         version: 4.9.1(ms@2.1.3)
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
 
   playground/resolve/browser-field:
     dependencies:
@@ -1842,8 +1857,8 @@ importers:
         specifier: ^4.9.1
         version: 4.9.1(ms@2.1.3)
       sass:
-        specifier: ^1.109.0
-        version: 1.109.0
+        specifier: ^2.3.0
+        version: 2.3.0
 
   playground/ssr-css/css-dep: {}
 
@@ -3400,8 +3415,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@oxc-project/types@0.163.0':
-    resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
+  '@oxc-project/types@0.164.0':
+    resolution: {integrity: sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g==}
 
   '@oxfmt/binding-android-arm-eabi@0.83.0':
     resolution: {integrity: sha512-4VohJpL1r/O4fGE1jMOQvyDIAw59BTcQP/Y2k4McA+3TuI0xLX8osXPm5q18+B6KrMJ7xhPWiVgcYKQbkCBfPA==}
@@ -3759,103 +3774,103 @@ packages:
   '@rive-app/canvas-lite@2.45.0':
     resolution: {integrity: sha512-zgJ2kGpEV32cMONDoOo3rUZmgxG8+Yo8k+4ro3lhtppsJFmYVSyyl8SIg21DWTY43cvS04oFtyboX3SX/+MnKg==}
 
-  '@rolldown/binding-android-arm-eabi@1.5.1':
-    resolution: {integrity: sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ==}
+  '@rolldown/binding-android-arm-eabi@1.6.0':
+    resolution: {integrity: sha512-YMjMgmqf/nk+tzo2uKPmggduG4Ep9PU55Q9neFpo1b22ptLEl0+Ojww4pPh9uFaI7En7ylfX/RUh9WU6RBGq6w==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [android]
 
-  '@rolldown/binding-android-arm64@1.5.1':
-    resolution: {integrity: sha512-ZGDeOW5VTJjqNGBccaRLQ2xCU8FmeZ/7uKLGt8ud2CrhCtOf77ejZvVqifZPfKDtVd3DLC+zRYuRj3VDpFcGbw==}
+  '@rolldown/binding-android-arm64@1.6.0':
+    resolution: {integrity: sha512-Arp/Q73KCgnKzor/mYxJe7+Ev3d6aO+hdkK18DdILNRANJ+13MuE5GW6b1msPa56Glselr+WIIMIgvWswbGuMg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [android]
 
-  '@rolldown/binding-darwin-arm64@1.5.1':
-    resolution: {integrity: sha512-rLXMSLD/YiQp+rvjB8lQZXILCLvt1fXTUkHF72tkCo0YaKA4zHD/L3KltDIWybiiFCixlfFeZxcC/wNnTNRzuA==}
+  '@rolldown/binding-darwin-arm64@1.6.0':
+    resolution: {integrity: sha512-kUcrlr6013TFzjkM4tcZfPFRERTn2RsGgrOjdxCCPrp1Qnx1DXN3fwAQDAtfO7i2KzpzcnVc90YSeI3/8KHGhQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [darwin]
 
-  '@rolldown/binding-darwin-x64@1.5.1':
-    resolution: {integrity: sha512-0jj1HVC0M+ofl/6/URm/LtD3YvOhyUsVjBtVvJyaNE4OAY8xLTz7M0+25YxHTPV/ryiAyEvGOSv1HTnUNd2DXQ==}
+  '@rolldown/binding-darwin-x64@1.6.0':
+    resolution: {integrity: sha512-3yNPT2FTwiEBdkevHdXKtP8a0Q6voIUrSQFPEoljKSPJYEUZybGKkWM1sOxbkpC7MxGKEfx7QjIZN0Fjd1KQWA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [darwin]
 
-  '@rolldown/binding-freebsd-x64@1.5.1':
-    resolution: {integrity: sha512-pkyga8EVQe6g6JlPm8Qsx1UQSPKKV56b3FsZi7Gwm6ojrZYgsuxiqLsFlFmTT3yy3IqIJKgG+NHfUwocCtODxg==}
+  '@rolldown/binding-freebsd-x64@1.6.0':
+    resolution: {integrity: sha512-76kz89+iJAc5BsCB9/l1+uD0/OcTAEs2sfYD5chqZzYI8Ndpt8omRYrh5PkXfx7ZGtdLj/0QAPOSvMEKiTnVYA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [freebsd]
 
-  '@rolldown/binding-linux-arm-gnueabihf@1.5.1':
-    resolution: {integrity: sha512-rZmS50ekyXBRBIiVCIV1PJT/JBnaON/5wTHJprgz1vXGo8c+MsFviaR0BV9oveelE+uc1pg3cW/nPBrTAk7lgQ==}
+  '@rolldown/binding-linux-arm-gnueabihf@1.6.0':
+    resolution: {integrity: sha512-8cKhSRoBx+lZlsSC2wLmxFYRZTdhFL9i2nbmX7X87yV3q0684LJuV/BGLXfegeLq5UDY4I4aaEiMkx3hRaZhlw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [linux]
 
-  '@rolldown/binding-linux-arm64-gnu@1.5.1':
-    resolution: {integrity: sha512-vvm+sVfYdnlvOS4dnwQcbb073UofKXT/zKkexXfOpo1JvYfLjQZypfQoKNLCmuft1+T4uvcNvmJKVAPox2gXbQ==}
+  '@rolldown/binding-linux-arm64-gnu@1.6.0':
+    resolution: {integrity: sha512-UqQU5+Sb1Pz69Owl0aOWPFy0d1n3HAKM5aVATw2nH3IpoZkfMi96p5vJRtjJxEPfPRaA3v5Kdku1ExbeM7lG0A==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@rolldown/binding-linux-arm64-musl@1.5.1':
-    resolution: {integrity: sha512-JSgb8j4QgWrgy7jAahyXi9rzDO7NBWVcUsuQXm+D7EDMii26mmUzPgHdEHkHuSioRPMr294zYw6lE7biBM70wQ==}
+  '@rolldown/binding-linux-arm64-musl@1.6.0':
+    resolution: {integrity: sha512-i1FzHA/zY03Ri01exOVOjfDEGn2agbJFWcVjUdr13dGHfoLk6L4O/sN/3eyBBhtFJkPamKYols5Z2fIFk7GonA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@rolldown/binding-linux-ppc64-gnu@1.5.1':
-    resolution: {integrity: sha512-czYIoOm19bvWk25s7SANOyC7qVQsOXY53jB9qS2T78cR01JtuK4L0XITSatoc+/35HnigrKFIA/aIhzhm/TvTA==}
+  '@rolldown/binding-linux-ppc64-gnu@1.6.0':
+    resolution: {integrity: sha512-2Yj9aJhXZUXjg832eLgdqx1MFqsLWLC0285bJOPDk8xywNaDMqUo+hDhglwDA0/sj25U0RzB7wGZBxbHGWKxug==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
 
-  '@rolldown/binding-linux-s390x-gnu@1.5.1':
-    resolution: {integrity: sha512-RIlcvgIY44YYm+BpfnMjA8q99+5mXB+ZCmD51hQgva4Hvly1sGxsMEvfYdW+dVlxlvw2xkW7u2LrxSK1MP/ofA==}
+  '@rolldown/binding-linux-s390x-gnu@1.6.0':
+    resolution: {integrity: sha512-t3ULUwmiMOnCY/g7FlqGJMbjiNZ0L0JcwD9LKQfo+UOVgC2EYStbptS7E0CkyquNAv1RuVISfLgjkLyNo9KIlw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
 
-  '@rolldown/binding-linux-x64-gnu@1.5.1':
-    resolution: {integrity: sha512-yzBS3zezW2JNz2r7yaMNafe5A6bJ+Tno/ZaKPsNDF6Kocor7Km+Hom+OBOw00FwtwfFT7d0uIlT+7S8yT+D45Q==}
+  '@rolldown/binding-linux-x64-gnu@1.6.0':
+    resolution: {integrity: sha512-Y9Re7e4aVfA/lfgVMbbMb9+D2d4kZzqnIz1EpfM38anIuz2fE1TkJt+143oXY7qvOk+lyVBxljBXWaWRdUZlCg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@rolldown/binding-linux-x64-musl@1.5.1':
-    resolution: {integrity: sha512-kdjVQjMca17YQINBABfgA8VTjD+T99DEtIqvRfb7RSOuzNu1L0X7SqPJ05uAVkMX9U3TddfWB4dGiBhNwZo1jg==}
+  '@rolldown/binding-linux-x64-musl@1.6.0':
+    resolution: {integrity: sha512-OxehJv+vK1JmD950aDJ60SdunzRWgXs3CEu0L7TSObEN9KLfK6ivszN2t7U+Yyd5oFK7ltkkfd3IAdio5triJw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@rolldown/binding-openharmony-arm64@1.5.1':
-    resolution: {integrity: sha512-MuRe65OibGqW1SaXKIZHnnVqMYlbXeSWZyHs5eKjCDVtY/iQGNsK8Tuz2DphcZI9XXBKccpEPQXw2tFwoPmgHQ==}
+  '@rolldown/binding-openharmony-arm64@1.6.0':
+    resolution: {integrity: sha512-RaxEZO6i52uiwpySyPtHtt+5piyxCGuK+3wKiR79rYpEa8S0/4ckQ4589m8yhRZuRWuZo8JsmfhT/LDF8GbLCA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [openharmony]
 
-  '@rolldown/binding-wasm32-wasi@1.5.1':
-    resolution: {integrity: sha512-Uo9BtMJVVStHrMSkvo2Q2vzPt5lfpUyQe1QYP9qBQhJP2uYmJNrCY+uZjoc79qSJS3b7zDZKgXAWjS0nbqrQqg==}
+  '@rolldown/binding-wasm32-wasi@1.6.0':
+    resolution: {integrity: sha512-YNbCfRtylAMEQkflmrQoUXmkmJ1lURu/Fm7SWHw3Pb3ZRhnFiOc4Ma+57/qHGF2tiQfOW/3J7gUk6xHpzw1Maw==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
     cpu: [wasm32]
 
-  '@rolldown/binding-win32-arm64-msvc@1.5.1':
-    resolution: {integrity: sha512-69FF2FOqQQRH/HOyqBmhYrjc9bm4nJC78xT4dd+CBtulJR7Srzo1wDAzonfR3aPR9F1BMINQPI4ktAZ9genu7A==}
+  '@rolldown/binding-win32-arm64-msvc@1.6.0':
+    resolution: {integrity: sha512-8sFFBSzh/1HOH31mK2lvjVKsWB/nWS8SpxV/WmaJEsvhr2xQ4umPknatY2vDVPlq/L8om65dGZyRDlnz5gwD1Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [win32]
 
-  '@rolldown/binding-win32-x64-msvc@1.5.1':
-    resolution: {integrity: sha512-I2xXFSIQL7tWyHfSSlDvzPH/wi9dF4vUNtMjKwQHQxCenDcRKeOjPNquunqPk6hbHDMkMp5nsz3laQ6WXU0Kig==}
+  '@rolldown/binding-win32-x64-msvc@1.6.0':
+    resolution: {integrity: sha512-LQWydeQypYkdXkFeOVqhzvqajAsiVGaUdwOSa4lojwYv17SNCpelIPhLeTiZt3suqe8SEk1toilbAw77g3pRAw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
@@ -4675,6 +4690,9 @@ packages:
   '@vitejs/test-dep-esm-external@file:playground/optimize-deps/dep-esm-external':
     resolution: {directory: playground/optimize-deps/dep-esm-external, type: directory}
 
+  '@vitejs/test-dep-import-attributes@file:playground/optimize-deps/import-attributes':
+    resolution: {directory: playground/optimize-deps/import-attributes, type: directory}
+
   '@vitejs/test-dep-including-a@file:playground/preload/dep-including-a':
     resolution: {directory: playground/preload/dep-including-a, type: directory}
 
@@ -4847,6 +4865,9 @@ packages:
 
   '@vitejs/test-import-attribute-dep@file:playground/import-attribute/import-attribute-dep':
     resolution: {directory: playground/import-attribute/import-attribute-dep, type: directory}
+
+  '@vitejs/test-import-attribute-false-dep@file:playground/import-attribute-false/import-attribute-dep':
+    resolution: {directory: playground/import-attribute-false/import-attribute-dep, type: directory}
 
   '@vitejs/test-import-builtin@file:playground/ssr-deps/import-builtin-cjs':
     resolution: {directory: playground/ssr-deps/import-builtin-cjs, type: directory}
@@ -6095,6 +6116,10 @@ packages:
     resolution: {integrity: sha512-xelSayHH36ZgE7ZWhli7pW34hNbNl8Ojv5KVmkJD4hBdD3th8Tfk9vYasLM+mXWOZhFkgZfxhLSnrwRr4elSSg==}
     engines: {node: '>=0.10.0'}
 
+  is-in-ssh@1.0.0:
+    resolution: {integrity: sha512-jYa6Q9rH90kR1vKB6NM7qqd1mge3Fx4Dhw5TVlK1MUBqhEOuCagrEHMevNuCcbECmXZ0ThXkRm+Ymr51HwEPAw==}
+    engines: {node: '>=20'}
+
   is-inside-container@1.0.0:
     resolution: {integrity: sha512-KIYLCCJghfHZxqjYBE7rEy0OBuTd5xCHS7tHVgvCLkx7StIoaxwNW3hCALgEUjFfeRk+MG/Qxmp/vtETEF3tRA==}
     engines: {node: '>=14.16'}
@@ -6192,11 +6217,13 @@ packages:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
 
-  launch-editor-middleware@2.14.2:
-    resolution: {integrity: sha512-yceI5e1zZgCNEfz20vTPOsNJ+J84vWt73EDprWXFscGnovJBo/wOW6RChrUAEO5hYBXA9q9k/8YmFtgEuTxYag==}
+  launch-editor-middleware@3.0.0:
+    resolution: {integrity: sha512-i5W2ZYRxkKWN20ryvjuAcZhdriskCOukVG0w9MbYn7sS1rYASZO3GiWsMRfQJe0/JaTaElq8XqxuOyfuu8xlJA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
-  launch-editor@2.14.2:
-    resolution: {integrity: sha512-NHJEb30MGBCkmZXLZwz25t37QR4aY03ZzPYUJXOJaOa92uWwExI9SBQUuIznBYc1xkD7cJNGX7oc3Nl3sq2kQQ==}
+  launch-editor@3.0.0:
+    resolution: {integrity: sha512-vGULaiDbZrzk9o6oGaCSmU15vrW+SLPY3RcchWb/XI+RV5t1jQDDirn7IsvvTFrR7yZkQypUn2dqt3b5hiTleA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
   less@4.9.1:
     resolution: {integrity: sha512-orp15PfJvvNDIqJdVWzMI9Sjpjp3VTiw3sfvbB+67LlISTEn8uVT2EdYSuyl02BLvaftv6sdk9Umnxmm5rckmg==}
@@ -6648,9 +6675,9 @@ packages:
   oniguruma-to-es@4.3.6:
     resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
 
-  open@10.2.0:
-    resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
-    engines: {node: '>=18'}
+  open@11.0.4:
+    resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
+    engines: {node: '>=20'}
 
   oxfmt@0.83.0:
     resolution: {integrity: sha512-adO1lpcbDm74FxJyBCbVUmYGP7I2mNYk+7nph3lcKVgmRklELS3x2dXVB0Os/tVN3DxY/13bWqGaXxRcKismSA==}
@@ -6870,6 +6897,10 @@ packages:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
     engines: {node: ^10 || ^12 || >=14}
 
+  powershell-utils@0.2.1:
+    resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
+    engines: {node: '>=20'}
+
   premove@4.0.0:
     resolution: {integrity: sha512-zim/Hr4+FVdCIM7zL9b9Z0Wfd5Ya3mnKtiuDv7L5lzYzanSq6cOcVJ7EFcgK4I0pt28l8H0jX/x3nyog380XgQ==}
     engines: {node: '>=6'}
@@ -7078,8 +7109,8 @@ packages:
       vue-tsc:
         optional: true
 
-  rolldown@1.5.1:
-    resolution: {integrity: sha512-KWyt0TfYKmhdnGQk1+fXT2KWrH6bwdBL3hbUk4or2hA5NO3pVaKSY4905CwzntZi1pXIp9tcKNazviqlm0JAwQ==}
+  rolldown@1.6.0:
+    resolution: {integrity: sha512-H0C5vEUKNnSf+RE2ZAx4VHMOX8taWVXwTaQTXVvluKxJyew/IBeyK+WzAIobk4CkV7RGkxb43SVnggpsk4O3MQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
@@ -7123,120 +7154,120 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  sass-embedded-all-unknown@1.109.0:
-    resolution: {integrity: sha512-lpxxGJcMLdWBPDS2nsQnq1fM3SB//hvKfCIz+EvHh9vSOURbGc0QjF3wAlz+/PwcjFG5IaE1agh6bnzToflr3Q==}
+  sass-embedded-all-unknown@2.3.0:
+    resolution: {integrity: sha512-C2uwy00vw9uL7Lfh3rvSFhZb8fY7kNoEuuv6aGvK+0Erh2mC3NRfMJkPb6DUbsYZ6IMa4s1BtxueJRIS6tANtw==}
     cpu: ['!arm', '!arm64', '!riscv64', '!x64']
 
-  sass-embedded-android-arm64@1.109.0:
-    resolution: {integrity: sha512-HfiWMZsiBtKdrm4z5j/z0zU7Wif7FOJazTnNHDkp/epgi7SthxCnQp/35p0cr002os0y9Ogl534WtGeTJUEGGA==}
+  sass-embedded-android-arm64@2.3.0:
+    resolution: {integrity: sha512-bdG87FxWEnhAYH/USpdAhr0w9kryK7GVI/cZeeMOBfiBwXPSxDdFca36/0k3sC/LsvYtrUawZG3aTEFRaM45cA==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [android]
 
-  sass-embedded-android-arm@1.109.0:
-    resolution: {integrity: sha512-JzS6TcnAAtQyeSqs55OZru1rUVdw4PaggkePV5x/cmAmS+ZwkjRLVla9jnDHyvJiIS3uXIMPo9eF0y9vqpQ/cg==}
+  sass-embedded-android-arm@2.3.0:
+    resolution: {integrity: sha512-uSB4Ot9oqwwQO28GhDPqC02cIptRF0+DpXJqSfUjQI2izTkTnZW+QkQBI4FsG7MbNamkIXi2RkWMzddHqMAIQA==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [android]
 
-  sass-embedded-android-riscv64@1.109.0:
-    resolution: {integrity: sha512-znpibmiYhnJpVFUu5OWnsLVaY8UhL9apDpVa9MhtBHPYO1uSAHUj2kdySWfM9vSo/VQIfgppsB+RvI+BU+H/Vw==}
+  sass-embedded-android-riscv64@2.3.0:
+    resolution: {integrity: sha512-7dUQARRrLzNg7rse3HcemUVdPGA5STPlYZTk0vCWeZJ0qQeIJN4WlZhY2y98xCI/XIks7JbNB0YD7Z1h+IPnBQ==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [android]
 
-  sass-embedded-android-x64@1.109.0:
-    resolution: {integrity: sha512-y04myEujNiid/UtTqKlJzKYtoc3Q1gsxn5qj9zmKwyEZahn9wYxvw/buvBAmZ84NL72aT4/BoF/bTc/raEXi5g==}
+  sass-embedded-android-x64@2.3.0:
+    resolution: {integrity: sha512-5N6woErBRRRtk8oBmcNm3LEeC1ERAWuU+FyL1nO7SNaXAb69WxZ41uqIpiW2dN2WgQuf9cCmhsl4Z3UAh4axZA==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [android]
 
-  sass-embedded-darwin-arm64@1.109.0:
-    resolution: {integrity: sha512-te+VQs0TeAWDyI6kPqVL5RJK39Aglvt6FgjTvKdp3lTYCJCvkDy28dxMFf8u6NXAomeXtFb40Nc4959H9wh0Zw==}
+  sass-embedded-darwin-arm64@2.3.0:
+    resolution: {integrity: sha512-ofyK4nKQw+ZRNIUP1Z95H9c0QFC+0/L99eMlVM+vnhQCROzBwg61B8jZ+FeWdrnAwu9KxL5A4Pc+w2Xvi/weWg==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [darwin]
 
-  sass-embedded-darwin-x64@1.109.0:
-    resolution: {integrity: sha512-86+qgh7nZM4hp8aqNd2QQ0ffWIq6q5mICQXxzalTlR2iIkugtu8nkURYab7sqlohNCtuSmNn7eorUVsWGGAE/A==}
+  sass-embedded-darwin-x64@2.3.0:
+    resolution: {integrity: sha512-gfkbpNkGrGPU25NNb/YE7S/KVcHoAe6fcfcwja/znVdH92qM1/TgsPy/GJ7LEeOjPyWdax/9BkenDK6kjwdgdg==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [darwin]
 
-  sass-embedded-linux-arm64@1.109.0:
-    resolution: {integrity: sha512-RtYH+oLqoPwhKewE/y5pAwwpOr6kSVlZr4/UF0EJ03A/NnS6vIq/lgVjUI6BKh+ggUS4a4hTPLEkRQQ0PPHXHA==}
+  sass-embedded-linux-arm64@2.3.0:
+    resolution: {integrity: sha512-iliabSc5bGvzdQzRpAGhN9xpgt+yfpR42c1h/ll7i8zxSjSK+slmB0pR1Z58+83q5dF2btXM6p8IqdfI49Na+g==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-arm@1.109.0:
-    resolution: {integrity: sha512-2oHX0wIeJCObHaYKVlouBSIrXS56t9MPGyThQyhlX9Q6Wuh1x/D++jsJN7Mz+GQUIMX+0z3EpsY6ZShly5nVSw==}
+  sass-embedded-linux-arm@2.3.0:
+    resolution: {integrity: sha512-bip4uVJlb38uWYFxl3lRiFbnIBQUwNB5lrW+2CQjoyhqJRV1mjPzQmBzmPMXzcHyBucqFN3yrwkVNoEwC5q7xw==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-musl-arm64@1.109.0:
-    resolution: {integrity: sha512-MLYK65DJmKSdiMLgw3ynPu48ReWhC0KaTb4hPCC6RMbC69KWQU9KFVlLQ2bjDKilxzvEnurYVRYFRcYJ4qAr2w==}
+  sass-embedded-linux-musl-arm64@2.3.0:
+    resolution: {integrity: sha512-tDY8BmRJoI/TzHai2fNqtfxyncqEX19GUwbeEIHwIE05eW8B95bpNEGLk6uEDx6TPp9cEIXlPV/htJqneCJ9fg==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-arm@1.109.0:
-    resolution: {integrity: sha512-gbbhvcPXpyHC9EWpcrmCwZDM9dMz2y9RjzQqmuLVAbtxsS+KbH/ruQy4cdZOyMJZ+tZqRpv+2dY65MjV36yMnA==}
+  sass-embedded-linux-musl-arm@2.3.0:
+    resolution: {integrity: sha512-Z5L/sWji/wwTtrqRywL3Fv+dbyYmbdGDOiJiOPfU5HdMHXkoPCJYOv/ExKQimTkDcQQuXrAqg7HvkhJHVLGLNA==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-riscv64@1.109.0:
-    resolution: {integrity: sha512-dHeebC4f2UQEPgTVguFkIH456P47lcmrI8F0leTQK0KCb9wdCyz+AWkbam4Jd/DxE0XeE9FS7YNlAKZTHHGWkA==}
+  sass-embedded-linux-musl-riscv64@2.3.0:
+    resolution: {integrity: sha512-S/fDzkrQq7ZVvdVKLrvxDeXx0X+Qp/lPNPZrivLjDKDwlVftD2zGwWEgBC7iEf9lKAMAJAPHwTtyi52JJlFqJA==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-x64@1.109.0:
-    resolution: {integrity: sha512-7MvyZgb6cWBKOhEwKQ5TWTSIwSdJH2a8aEyJdYkvjslDa4R9rhewgH0irbzblPdVnb4RE8mq7tBVe7xFZhl4qw==}
+  sass-embedded-linux-musl-x64@2.3.0:
+    resolution: {integrity: sha512-HDdW2MGW/Gg1J6QJdmzCEzc4KwxJq3+lu2oAKN1U7yNeqizrfaLr9gW4t6Nl9Wsv06TpYcctFJcOcaGMA3mvpw==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-riscv64@1.109.0:
-    resolution: {integrity: sha512-L7gamgvuMxti0BltOar2Dl3E/8hZkDYIgXstm2XpEXAdunkxFI1oAaW0XhKiSRpINycXfISQ3AMxTMamFA8cRg==}
+  sass-embedded-linux-riscv64@2.3.0:
+    resolution: {integrity: sha512-oWy+DklIIrNf8vJg3RQp0GKwan9ZwERM+W5F2xZbb2xG7CC0brXmVBq0n9guSZLCUKQakHie1My1J38DKit8OQ==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-x64@1.109.0:
-    resolution: {integrity: sha512-QZxw2a5tCcsq8Is8Fs2npdEFWI1fZHh35oK1QzsJbCIJclxJsZjYMNCCtsO8/t7aFO6YProZdEVvp0kRV0N8+A==}
+  sass-embedded-linux-x64@2.3.0:
+    resolution: {integrity: sha512-mM+MxIGlwKiGPk1ggyu1lxOhMiZ1bw5AhRmq30FAu0tjMRLDy+vgIgvbkFEjftUE9OLPtprzUkKQUT1ibXCCyA==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-unknown-all@1.109.0:
-    resolution: {integrity: sha512-sLtA+uPq1ojfyJz33Oel1qVMLMHsp8YUk7x8T4Zg75wYMRfTJaKaUe+LFIr1dH5+o/UhX730DSuxkZMMV7jv3Q==}
+  sass-embedded-unknown-all@2.3.0:
+    resolution: {integrity: sha512-l2pVRlmTe+mIjND98gqBcb0vQwokmiJTF6S75MU/g8eQv6+aoy3rCiAh5qHkCY9vBbfitjj3QpQLybpGoRSVOw==}
     os: ['!android', '!darwin', '!linux', '!win32']
 
-  sass-embedded-win32-arm64@1.109.0:
-    resolution: {integrity: sha512-n3Qole8+YRPWqSpix6KfMP6jQmXvP0xMgFl+UlkjFGXbxjdZqtaAyeF3HRf6uQFURiAI0WWdN2oxbZy/wX8EOg==}
+  sass-embedded-win32-arm64@2.3.0:
+    resolution: {integrity: sha512-ViXcqKD0kX6p84vOeGamjDz8DUOyESmJd53pbcHn6vlAla7CVf/EgocNUv5QHVyQ8klMzZR5ag62mApSHVBhNA==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [win32]
 
-  sass-embedded-win32-x64@1.109.0:
-    resolution: {integrity: sha512-EC9Wp+qtI1GQqL6jGq+v5iwUmrpX+WWvLoJsN1oUODld7N8vhxRai7PyrEuAghlcrvQb4l+oVrokVzoWAp3T7Q==}
+  sass-embedded-win32-x64@2.3.0:
+    resolution: {integrity: sha512-4/AobqreYzTw1GL9IzFbbOkyn1bPhWW+VuP8JSLl/2BWJEi2QyoI2ZXSeNhgOHRcap5kxNOuX7jmiioDfey8XQ==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [win32]
 
-  sass-embedded@1.109.0:
-    resolution: {integrity: sha512-BLjwxYEGU+NHztChPdJbIicO1Mf8eqmX0wCiB4U6zYqPf1qnEsU0PdLYRLvm1/1aYKOh/dlFTat+NU3wIHTs4Q==}
+  sass-embedded@2.3.0:
+    resolution: {integrity: sha512-iWKKPARUtdkxBVpMH+cQyXXUK1MYTMCfelsmUvpRyR9WCBiaCw+jGzJ1KuI2mUzMJIz8rDeQ1gGDtyhujvVFmA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -7245,8 +7276,8 @@ packages:
       source-map-js:
         optional: true
 
-  sass@1.109.0:
-    resolution: {integrity: sha512-tjCm9Z8mutJQqosjpjrupwdUNo47XyH7l4oqvURS/Gyz1WlBeEV+Jo0ZOyhlIZrmFi+2Zz196Sa/bkX8l1lPRw==}
+  sass@2.3.0:
+    resolution: {integrity: sha512-IGnEzj6u5vQjN/ns19Dafwesz8MuO3t4wXB4GkGKSP033LvGbO6k4ttG+0NUZnLsQCsvd6/S4+1pWL8sZguTtA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
 
@@ -7579,14 +7610,14 @@ packages:
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
 
-  tsdown@0.23.11:
-    resolution: {integrity: sha512-xxQ5u3Lnn0l32cQ34RvQOeY6TBpkTnNkYWaSE72tM8GsiO9I2qILBqanHJauJpTe9H5jzcLfAED0HSVoifRDXw==}
+  tsdown@0.23.12:
+    resolution: {integrity: sha512-WTzOcIIaQJtrJEgclNUz9pIzBrUZOtb5qjX+0cK+WibMETdwd5GybihvTJkWpqRwtRYB1E6vBs8jCCowKCMCIQ==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
       '@arethetypeswrong/core': ^0.18.1
-      '@tsdown/css': 0.23.11
-      '@tsdown/exe': 0.23.11
+      '@tsdown/css': 0.23.12
+      '@tsdown/exe': 0.23.12
       '@vitejs/devtools': '*'
       publint: ^0.3.8
       tsx: '*'
@@ -7946,9 +7977,9 @@ packages:
       utf-8-validate:
         optional: true
 
-  wsl-utils@0.1.0:
-    resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
-    engines: {node: '>=18'}
+  wsl-utils@1.0.1:
+    resolution: {integrity: sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ==}
+    engines: {node: '>=20'}
 
   xml-js@1.6.11:
     resolution: {integrity: sha512-7rVi2KMfwfWFl+GpPg6m80IVMWXLRjO+PxTq7V2CDhoGak0wzYzFgUY2m4XJ47OGdXd8eLE8EmwfAmdjw7lC1g==}
@@ -9221,7 +9252,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@oxc-project/types@0.163.0': {}
+  '@oxc-project/types@0.164.0': {}
 
   '@oxfmt/binding-android-arm-eabi@0.83.0':
     optional: true
@@ -9423,54 +9454,54 @@ snapshots:
 
   '@rive-app/canvas-lite@2.45.0': {}
 
-  '@rolldown/binding-android-arm-eabi@1.5.1':
+  '@rolldown/binding-android-arm-eabi@1.6.0':
     optional: true
 
-  '@rolldown/binding-android-arm64@1.5.1':
+  '@rolldown/binding-android-arm64@1.6.0':
     optional: true
 
-  '@rolldown/binding-darwin-arm64@1.5.1':
+  '@rolldown/binding-darwin-arm64@1.6.0':
     optional: true
 
-  '@rolldown/binding-darwin-x64@1.5.1':
+  '@rolldown/binding-darwin-x64@1.6.0':
     optional: true
 
-  '@rolldown/binding-freebsd-x64@1.5.1':
+  '@rolldown/binding-freebsd-x64@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-arm-gnueabihf@1.5.1':
+  '@rolldown/binding-linux-arm-gnueabihf@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-arm64-gnu@1.5.1':
+  '@rolldown/binding-linux-arm64-gnu@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-arm64-musl@1.5.1':
+  '@rolldown/binding-linux-arm64-musl@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-ppc64-gnu@1.5.1':
+  '@rolldown/binding-linux-ppc64-gnu@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-s390x-gnu@1.5.1':
+  '@rolldown/binding-linux-s390x-gnu@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-x64-gnu@1.5.1':
+  '@rolldown/binding-linux-x64-gnu@1.6.0':
     optional: true
 
-  '@rolldown/binding-linux-x64-musl@1.5.1':
+  '@rolldown/binding-linux-x64-musl@1.6.0':
     optional: true
 
-  '@rolldown/binding-openharmony-arm64@1.5.1':
+  '@rolldown/binding-openharmony-arm64@1.6.0':
     optional: true
 
-  '@rolldown/binding-wasm32-wasi@1.5.1':
+  '@rolldown/binding-wasm32-wasi@1.6.0':
     dependencies:
-      '@oxc-project/types': 0.163.0
+      '@oxc-project/types': 0.164.0
     optional: true
 
-  '@rolldown/binding-win32-arm64-msvc@1.5.1':
+  '@rolldown/binding-win32-arm64-msvc@1.6.0':
     optional: true
 
-  '@rolldown/binding-win32-x64-msvc@1.5.1':
+  '@rolldown/binding-win32-x64-msvc@1.6.0':
     optional: true
 
   '@rolldown/debug@1.5.0': {}
@@ -10179,6 +10210,8 @@ snapshots:
 
   '@vitejs/test-dep-esm-external@file:playground/optimize-deps/dep-esm-external': {}
 
+  '@vitejs/test-dep-import-attributes@file:playground/optimize-deps/import-attributes': {}
+
   '@vitejs/test-dep-including-a@file:playground/preload/dep-including-a':
     dependencies:
       '@vitejs/test-dep-a': file:playground/preload/dep-a
@@ -10302,6 +10335,8 @@ snapshots:
       object-assigned-exports: '@vitejs/test-object-assigned-exports@file:playground/ssr-deps/object-assigned-exports'
 
   '@vitejs/test-import-attribute-dep@file:playground/import-attribute/import-attribute-dep': {}
+
+  '@vitejs/test-import-attribute-false-dep@file:playground/import-attribute-false/import-attribute-dep': {}
 
   '@vitejs/test-import-builtin@file:playground/ssr-deps/import-builtin-cjs': {}
 
@@ -11563,6 +11598,8 @@ snapshots:
     dependencies:
       is-extglob: 2.1.1
 
+  is-in-ssh@1.0.0: {}
+
   is-inside-container@1.0.0:
     dependencies:
       is-docker: 3.0.0
@@ -11642,13 +11679,12 @@ snapshots:
 
   kleur@4.1.5: {}
 
-  launch-editor-middleware@2.14.2:
+  launch-editor-middleware@3.0.0:
     dependencies:
-      launch-editor: 2.14.2
+      launch-editor: 3.0.0
 
-  launch-editor@2.14.2:
+  launch-editor@3.0.0:
     dependencies:
-      picocolors: 1.1.1
       shell-quote: 1.12.0
 
   less@4.9.1(ms@2.1.3):
@@ -12225,12 +12261,14 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
-  open@10.2.0:
+  open@11.0.4:
     dependencies:
       default-browser: 5.5.1
       define-lazy-prop: 3.0.0
+      is-in-ssh: 1.0.0
       is-inside-container: 1.0.0
-      wsl-utils: 0.1.0
+      powershell-utils: 0.2.1
+      wsl-utils: 1.0.1
 
   oxfmt@0.83.0:
     dependencies:
@@ -12451,6 +12489,8 @@ snapshots:
       nanoid: 3.3.20
       picocolors: 1.1.1
       source-map-js: 1.3.0
+
+  powershell-utils@0.2.1: {}
 
   premove@4.0.0: {}
 
@@ -12693,11 +12733,11 @@ snapshots:
 
   reusify@1.1.0: {}
 
-  rolldown-plugin-dts@0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3):
+  rolldown-plugin-dts@0.31.3(@vue/language-core@3.4.3)(rolldown@1.6.0)(tsrs@7.1.0)(typescript@7.1.2)(vue-tsc@3.4.3):
     dependencies:
       get-tsconfig: 5.0.0-beta.7
       obug: 3.0.0
-      rolldown: 1.5.1
+      rolldown: 1.6.0
       yuku: 0.30.2
     optionalDependencies:
       '@vue/language-core': 3.4.3
@@ -12707,27 +12747,27 @@ snapshots:
     transitivePeerDependencies:
       - '@yuku-toolchain/wasm'
 
-  rolldown@1.5.1:
+  rolldown@1.6.0:
     dependencies:
-      '@oxc-project/types': 0.163.0
+      '@oxc-project/types': 0.164.0
       '@rolldown/pluginutils': 1.0.1
     optionalDependencies:
-      '@rolldown/binding-android-arm-eabi': 1.5.1
-      '@rolldown/binding-android-arm64': 1.5.1
-      '@rolldown/binding-darwin-arm64': 1.5.1
-      '@rolldown/binding-darwin-x64': 1.5.1
-      '@rolldown/binding-freebsd-x64': 1.5.1
-      '@rolldown/binding-linux-arm-gnueabihf': 1.5.1
-      '@rolldown/binding-linux-arm64-gnu': 1.5.1
-      '@rolldown/binding-linux-arm64-musl': 1.5.1
-      '@rolldown/binding-linux-ppc64-gnu': 1.5.1
-      '@rolldown/binding-linux-s390x-gnu': 1.5.1
-      '@rolldown/binding-linux-x64-gnu': 1.5.1
-      '@rolldown/binding-linux-x64-musl': 1.5.1
-      '@rolldown/binding-openharmony-arm64': 1.5.1
-      '@rolldown/binding-wasm32-wasi': 1.5.1
-      '@rolldown/binding-win32-arm64-msvc': 1.5.1
-      '@rolldown/binding-win32-x64-msvc': 1.5.1
+      '@rolldown/binding-android-arm-eabi': 1.6.0
+      '@rolldown/binding-android-arm64': 1.6.0
+      '@rolldown/binding-darwin-arm64': 1.6.0
+      '@rolldown/binding-darwin-x64': 1.6.0
+      '@rolldown/binding-freebsd-x64': 1.6.0
+      '@rolldown/binding-linux-arm-gnueabihf': 1.6.0
+      '@rolldown/binding-linux-arm64-gnu': 1.6.0
+      '@rolldown/binding-linux-arm64-musl': 1.6.0
+      '@rolldown/binding-linux-ppc64-gnu': 1.6.0
+      '@rolldown/binding-linux-s390x-gnu': 1.6.0
+      '@rolldown/binding-linux-x64-gnu': 1.6.0
+      '@rolldown/binding-linux-x64-musl': 1.6.0
+      '@rolldown/binding-openharmony-arm64': 1.6.0
+      '@rolldown/binding-wasm32-wasi': 1.6.0
+      '@rolldown/binding-win32-arm64-msvc': 1.6.0
+      '@rolldown/binding-win32-x64-msvc': 1.6.0
 
   rollup-plugin-license@3.8.0(picomatch@4.0.7)(rollup@4.64.9):
     dependencies:
@@ -12809,95 +12849,95 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  sass-embedded-all-unknown@1.109.0:
+  sass-embedded-all-unknown@2.3.0:
     dependencies:
-      sass: 1.109.0
+      sass: 2.3.0
     optional: true
 
-  sass-embedded-android-arm64@1.109.0:
+  sass-embedded-android-arm64@2.3.0:
     optional: true
 
-  sass-embedded-android-arm@1.109.0:
+  sass-embedded-android-arm@2.3.0:
     optional: true
 
-  sass-embedded-android-riscv64@1.109.0:
+  sass-embedded-android-riscv64@2.3.0:
     optional: true
 
-  sass-embedded-android-x64@1.109.0:
+  sass-embedded-android-x64@2.3.0:
     optional: true
 
-  sass-embedded-darwin-arm64@1.109.0:
+  sass-embedded-darwin-arm64@2.3.0:
     optional: true
 
-  sass-embedded-darwin-x64@1.109.0:
+  sass-embedded-darwin-x64@2.3.0:
     optional: true
 
-  sass-embedded-linux-arm64@1.109.0:
+  sass-embedded-linux-arm64@2.3.0:
     optional: true
 
-  sass-embedded-linux-arm@1.109.0:
+  sass-embedded-linux-arm@2.3.0:
     optional: true
 
-  sass-embedded-linux-musl-arm64@1.109.0:
+  sass-embedded-linux-musl-arm64@2.3.0:
     optional: true
 
-  sass-embedded-linux-musl-arm@1.109.0:
+  sass-embedded-linux-musl-arm@2.3.0:
     optional: true
 
-  sass-embedded-linux-musl-riscv64@1.109.0:
+  sass-embedded-linux-musl-riscv64@2.3.0:
     optional: true
 
-  sass-embedded-linux-musl-x64@1.109.0:
+  sass-embedded-linux-musl-x64@2.3.0:
     optional: true
 
-  sass-embedded-linux-riscv64@1.109.0:
+  sass-embedded-linux-riscv64@2.3.0:
     optional: true
 
-  sass-embedded-linux-x64@1.109.0:
+  sass-embedded-linux-x64@2.3.0:
     optional: true
 
-  sass-embedded-unknown-all@1.109.0:
+  sass-embedded-unknown-all@2.3.0:
     dependencies:
-      sass: 1.109.0
+      sass: 2.3.0
     optional: true
 
-  sass-embedded-win32-arm64@1.109.0:
+  sass-embedded-win32-arm64@2.3.0:
     optional: true
 
-  sass-embedded-win32-x64@1.109.0:
+  sass-embedded-win32-x64@2.3.0:
     optional: true
 
-  sass-embedded@1.109.0(source-map-js@1.3.0):
+  sass-embedded@2.3.0:
     dependencies:
       '@bufbuild/protobuf': 2.16.0
       colorjs.io: 0.7.1
       immutable: 5.1.9
       rxjs: 7.8.2
+      source-map-js: 1.3.0
       supports-color: 8.1.1
       sync-child-process: 1.1.0
       varint: 6.0.0
     optionalDependencies:
-      sass-embedded-all-unknown: 1.109.0
-      sass-embedded-android-arm: 1.109.0
-      sass-embedded-android-arm64: 1.109.0
-      sass-embedded-android-riscv64: 1.109.0
-      sass-embedded-android-x64: 1.109.0
-      sass-embedded-darwin-arm64: 1.109.0
-      sass-embedded-darwin-x64: 1.109.0
-      sass-embedded-linux-arm: 1.109.0
-      sass-embedded-linux-arm64: 1.109.0
-      sass-embedded-linux-musl-arm: 1.109.0
-      sass-embedded-linux-musl-arm64: 1.109.0
-      sass-embedded-linux-musl-riscv64: 1.109.0
-      sass-embedded-linux-musl-x64: 1.109.0
-      sass-embedded-linux-riscv64: 1.109.0
-      sass-embedded-linux-x64: 1.109.0
-      sass-embedded-unknown-all: 1.109.0
-      sass-embedded-win32-arm64: 1.109.0
-      sass-embedded-win32-x64: 1.109.0
-      source-map-js: 1.3.0
+      sass-embedded-all-unknown: 2.3.0
+      sass-embedded-android-arm: 2.3.0
+      sass-embedded-android-arm64: 2.3.0
+      sass-embedded-android-riscv64: 2.3.0
+      sass-embedded-android-x64: 2.3.0
+      sass-embedded-darwin-arm64: 2.3.0
+      sass-embedded-darwin-x64: 2.3.0
+      sass-embedded-linux-arm: 2.3.0
+      sass-embedded-linux-arm64: 2.3.0
+      sass-embedded-linux-musl-arm: 2.3.0
+      sass-embedded-linux-musl-arm64: 2.3.0
+      sass-embedded-linux-musl-riscv64: 2.3.0
+      sass-embedded-linux-musl-x64: 2.3.0
+      sass-embedded-linux-riscv64: 2.3.0
+      sass-embedded-linux-x64: 2.3.0
+      sass-embedded-unknown-all: 2.3.0
+      sass-embedded-win32-arm64: 2.3.0
+      sass-embedded-win32-x64: 2.3.0
 
-  sass@1.109.0:
+  sass@2.3.0:
     dependencies:
       chokidar: 5.0.0
       immutable: 5.1.9
@@ -13274,7 +13314,7 @@ snapshots:
 
   ts-interface-checker@0.1.13: {}
 
-  tsdown@0.23.11(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.0.2)(unrun@0.3.1)(vue-tsc@3.4.3):
+  tsdown@0.23.12(@vitejs/devtools@0.9.2)(@vue/language-core@3.4.3)(publint@0.3.25)(tsrs@7.1.0)(tsx@4.23.16)(typescript@7.1.2)(unrun@0.3.1)(vue-tsc@3.4.3):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
@@ -13283,8 +13323,8 @@ snapshots:
       import-without-cache: 0.4.1
       obug: 3.0.0
       picomatch: 4.0.7
-      rolldown: 1.5.1
-      rolldown-plugin-dts: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.5.1)(tsrs@7.1.0)(typescript@7.0.2)(vue-tsc@3.4.3)
+      rolldown: 1.6.0
+      rolldown-plugin-dts: 0.31.3(@vue/language-core@3.4.3)(rolldown@1.6.0)(tsrs@7.1.0)(typescript@7.1.2)(vue-tsc@3.4.3)
       tinyexec: 1.6.0
       tinyglobby: 0.2.17
       tinyps: 0.5.2
@@ -13442,7 +13482,7 @@ snapshots:
 
   unrun@0.3.1:
     dependencies:
-      rolldown: 1.5.1
+      rolldown: 1.6.0
 
   update-browserslist-db@1.4.0(browserslist@4.29.6):
     dependencies:
@@ -13689,9 +13729,10 @@ snapshots:
 
   ws@8.23.4: {}
 
-  wsl-utils@0.1.0:
+  wsl-utils@1.0.1:
     dependencies:
       is-wsl: 3.1.1
+      powershell-utils: 0.2.1
 
   xml-js@1.6.11:
     dependencies:

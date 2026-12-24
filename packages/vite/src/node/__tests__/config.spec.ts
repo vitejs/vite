@@ -670,6 +670,23 @@ describe('mergeConfig', () => {
     expect(mergeConfig(baseConfig, newConfig)).toStrictEqual(mergedConfig)
   })
 
+  test('handles preview.allowedHosts', () => {
+    const baseConfig = {
+      preview: { allowedHosts: ['example.com'] },
+    }
+
+    const newConfig = {
+      preview: { allowedHosts: true as const },
+    }
+
+    expect(mergeConfig(baseConfig, newConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
+    expect(mergeConfig(newConfig, baseConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
+  })
+
   test('throws error with functions', () => {
     const baseConfig = defineConfig(() => ({ base: 'base' }))
     const newConfig = defineConfig(() => ({ base: 'new' }))
@@ -1481,6 +1498,7 @@ describe('resolveConfig', () => {
       console: { warn } as unknown as Console,
     })
 
+    const renderBuiltUrl = vi.fn((url: object) => url)
     await resolveConfig(
       {
         configFile: false,
@@ -1495,19 +1513,20 @@ describe('resolveConfig', () => {
                 configEnvironment: () => undefined,
                 configureServer: () => undefined,
                 configResolved: () => undefined,
+                renderBuiltUrl,
                 resolveId: () => undefined,
               }
             },
           },
         ],
       },
-      'serve',
+      'build',
     )
 
     expect(warn).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
+        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved, renderBuiltUrl) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
       ),
     )
   })

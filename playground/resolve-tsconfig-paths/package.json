@@ -11,6 +11,6 @@
   },
   "devDependencies": {
     "less": "^4.9.1",
-    "sass": "^1.109.0"
+    "sass": "^2.3.0"
   }
 }
