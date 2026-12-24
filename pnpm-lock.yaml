@@ -497,8 +497,8 @@ importers:
         specifier: ^1.23.3
         version: 1.23.3(ms@2.1.3)
       launch-editor-middleware:
-        specifier: ^2.14.2
-        version: 2.14.2
+        specifier: ^3.0.0
+        version: 3.0.0
       magic-string:
         specifier: ^1.5.1
         version: 1.5.1
@@ -6217,11 +6217,13 @@ packages:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
 
-  launch-editor-middleware@2.14.2:
-    resolution: {integrity: sha512-yceI5e1zZgCNEfz20vTPOsNJ+J84vWt73EDprWXFscGnovJBo/wOW6RChrUAEO5hYBXA9q9k/8YmFtgEuTxYag==}
+  launch-editor-middleware@3.0.0:
+    resolution: {integrity: sha512-i5W2ZYRxkKWN20ryvjuAcZhdriskCOukVG0w9MbYn7sS1rYASZO3GiWsMRfQJe0/JaTaElq8XqxuOyfuu8xlJA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
-  launch-editor@2.14.2:
-    resolution: {integrity: sha512-NHJEb30MGBCkmZXLZwz25t37QR4aY03ZzPYUJXOJaOa92uWwExI9SBQUuIznBYc1xkD7cJNGX7oc3Nl3sq2kQQ==}
+  launch-editor@3.0.0:
+    resolution: {integrity: sha512-vGULaiDbZrzk9o6oGaCSmU15vrW+SLPY3RcchWb/XI+RV5t1jQDDirn7IsvvTFrR7yZkQypUn2dqt3b5hiTleA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
   less@4.9.1:
     resolution: {integrity: sha512-orp15PfJvvNDIqJdVWzMI9Sjpjp3VTiw3sfvbB+67LlISTEn8uVT2EdYSuyl02BLvaftv6sdk9Umnxmm5rckmg==}
@@ -11677,13 +11679,12 @@ snapshots:
 
   kleur@4.1.5: {}
 
-  launch-editor-middleware@2.14.2:
+  launch-editor-middleware@3.0.0:
     dependencies:
-      launch-editor: 2.14.2
+      launch-editor: 3.0.0
 
-  launch-editor@2.14.2:
+  launch-editor@3.0.0:
     dependencies:
-      picocolors: 1.1.1
       shell-quote: 1.12.0
 
   less@4.9.1(ms@2.1.3):
