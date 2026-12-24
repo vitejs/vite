@@ -205,12 +205,26 @@ export function nodeIsElement(
   return node.nodeName[0] !== '#'
 }
 
+// Nodes inside a declarative shadow DOM template are marked during traversal
+// so their stylesheets are not hoisted into the document's CSS bundle (#23981).
+const declarativeShadowRootNodes = new WeakSet<DefaultTreeAdapterMap['node']>()
+
 function traverseNodes(
   node: DefaultTreeAdapterMap['node'],
   visitor: (node: DefaultTreeAdapterMap['node']) => void,
+  inDeclarativeShadowRoot = false,
 ) {
+  const isShadowTemplate =
+    node.nodeName === 'template' &&
+    (node as DefaultTreeAdapterMap['template']).attrs.some(
+      (attr) => attr.name === 'shadowrootmode',
+    )
+  const nextInShadowRoot = inDeclarativeShadowRoot || isShadowTemplate
   if (node.nodeName === 'template') {
     node = (node as DefaultTreeAdapterMap['template']).content
+  }
+  if (nextInShadowRoot) {
+    declarativeShadowRootNodes.add(node)
   }
   visitor(node)
   if (
@@ -218,7 +232,9 @@ function traverseNodes(
     node.nodeName === '#document' ||
     node.nodeName === '#document-fragment'
   ) {
-    node.childNodes.forEach((childNode) => traverseNodes(childNode, visitor))
+    node.childNodes.forEach((childNode) =>
+      traverseNodes(childNode, visitor, nextInShadowRoot),
+    )
   }
 }
 
@@ -724,6 +740,9 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                 if (
                   node.nodeName === 'link' &&
                   isCSSRequest(url) &&
+                  // CSS inside a declarative shadow root must stay in its
+                  // template instead of being bundled into the document (#23981)
+                  !declarativeShadowRootNodes.has(node) &&
                   // should not be converted if following attributes are present (#6748)
                   !('media' in attr.attributes || 'disabled' in attr.attributes)
                 ) {

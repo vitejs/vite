@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
+import { assetPlugin } from '../plugins/asset'
 import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
 import { normalizePath } from '../utils'
 
@@ -30,6 +31,48 @@ test('buildHtmlPlugin escapes HTML proxy imports', async () => {
     `${id}?html-proxy&inline-css&style-attr&index=1.css`,
     `${id}?html-proxy&inline-css&index=2.css`,
   ])
+})
+
+test('buildHtmlPlugin keeps stylesheet links inside declarative shadow roots', async () => {
+  await initEsModuleLexer()
+
+  const config = await resolveConfig(
+    { configFile: false, build: { modulePreload: false } },
+    'build',
+  )
+  const plugin = buildHtmlPlugin(config)
+  const environment = new PartialEnvironment('client', config)
+  // @ts-expect-error buildStart may be an object hook
+  await assetPlugin(config).buildStart.call({ environment })
+  const id = normalizePath(`${config.root}/index.html`)
+
+  const html = `
+    <link rel="stylesheet" href="./document.css" />
+    <div id="host">
+      <template shadowrootmode="open">
+        <link rel="stylesheet" href="./shadow.css" />
+      </template>
+    </div>
+    <template>
+      <link rel="stylesheet" href="./plain.css" />
+    </template>
+  `
+  // @ts-expect-error transform.handler should exist
+  const result = await plugin.transform.handler.call(
+    {
+      environment,
+      getModuleInfo: () => undefined,
+      resolve: async (url: string) => ({ id: url }),
+    },
+    html,
+    id,
+  )
+  const [imports] = parseWithEsModuleLexer(result.code)
+  expect(imports.map((specifier) => specifier.specifier)).toStrictEqual([
+    './document.css',
+    './plain.css',
+  ])
+  expect(result.code).not.toContain('./shadow.css')
 })
 
 function createChunk(
