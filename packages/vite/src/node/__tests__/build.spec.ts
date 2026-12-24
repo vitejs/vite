@@ -44,6 +44,10 @@ const dirname = import.meta.dirname
 
 type FormatsToFileNames = [LibraryFormats, string][]
 
+function getPreloadTable(chunk: OutputChunk): string | undefined {
+  return chunk.code.match(/^const __vite__mapDeps\s*=[^[]*\[([^\]]*)\]/m)?.[1]
+}
+
 describe('build', () => {
   test('renderBundle receives the environment and metadata for rendered chunks', async () => {
     const result = (await build({
@@ -289,6 +293,67 @@ describe('build', () => {
     `)
     assertOutputHashContentChange(result[0], result[1])
   })
+
+  for (const chunkImportMap of [false, true]) {
+    test(`file hash should change when resolveDependencies changes preloads (chunkImportMap: ${chunkImportMap})`, async () => {
+      const modules: Record<string, string> = {
+        'entry.js': `
+          window.loadPage = () => import('page.js')
+          window.loadChart = () => import('chart.js')
+        `,
+        'page.js': `
+          import { chart } from 'chart.js'
+          import 'page.css'
+          export const page = () => 'page ' + chart()
+        `,
+        'chart.js': `export const chart = () => 'chart'`,
+        'page.css': '.page { color: red }',
+      }
+      const buildEntry = async (filterChart: boolean) => {
+        const result = (await build({
+          root: resolve(dirname, 'packages/build-project'),
+          input: 'entry.js',
+          logLevel: 'silent',
+          build: {
+            write: false,
+            minify: false,
+            chunkImportMap,
+            modulePreload: filterChart
+              ? {
+                  resolveDependencies: (_file, deps) =>
+                    deps.filter((dep) => !basename(dep).includes('chart-')),
+                }
+              : true,
+          },
+          plugins: [
+            {
+              name: 'preload-hash-fixture',
+              resolveId(id) {
+                if (id in modules) return '\0' + id
+              },
+              load(id) {
+                return modules[id.slice(1)]
+              },
+            },
+          ],
+        })) as RolldownOutput
+        const entry = result.output.find(
+          (output): output is OutputChunk =>
+            output.type === 'chunk' && output.isEntry,
+        )
+        assert(entry)
+        return entry
+      }
+
+      const before = await buildEntry(false)
+      const after = await buildEntry(true)
+      expect(getPreloadTable(before)).toContain('chart-')
+      expect(getPreloadTable(after)).toContain('page-')
+      expect(getPreloadTable(after)).not.toContain('chart-')
+      expect(getPreloadTable(after)).toMatch(/page-[-\w]+\.css/)
+      expect(after.fileName).not.toBe(before.fileName)
+    })
+  }
 
   test('file hash should change when chunk import map preload dependencies change', async () => {
     const buildProject = async (
@@ -638,6 +703,21 @@ describe('build', () => {
     expect(css?.source.toString()).toContain('?dpl=id&marker=other')
   })
 
+  test('renderBuiltUrl preserves unrelated percent escapes in emitted asset URLs', async () => {
+    const query = '?tag=!~%7bexample%7d~'
+    const result = await buildProjectWithRenderBuiltUrl(
+      (filename) => `/${filename}${query}`,
+    )
+    const asset = result.output.find((output) => output.type === 'asset')
+    const entry = result.output.find(
+      (output): output is OutputChunk =>
+        output.type === 'chunk' && output.isEntry,
+    )
+
+    assert(asset && entry)
+    expect(entry.code).toContain(`/${asset.fileName}${query}`)
+  })
+
   test('experimental.renderBuiltUrl takes precedence over the plugin hook', async () => {
     const hook = vi.fn()
     const result = (await build({
@@ -821,8 +901,8 @@ describe('build', () => {
       expect(String(html.source)).toContain(`href="${staticTarget}"`)
       expect(String(html.source)).toContain(`href="${base}assets/eager-`)
       expect(entry.code).not.toMatch(/import\s*["'][^"']*eager-/)
-      expect(entry.code).toContain(
-        JSON.stringify(mode === 'relative' ? dynamicImport : dynamicUrl),
+      expect(JSON.parse(`[${getPreloadTable(entry)}]`)).toContain(
+        mode === 'relative' ? dynamicImport : dynamicUrl,
       )
       expect(entry.code).toMatch(/\.css\?css-version=one/)
     })
@@ -902,6 +982,7 @@ describe('build', () => {
         expect(String(html.source)).toContain(`href="${destination}"`)
       } else {
         expect(entry.code).toContain(`import("${alias}")`)
+        expect(JSON.parse(`[${getPreloadTable(entry)}]`)).toContain(alias)
       }
     }
   })
@@ -1164,7 +1245,7 @@ describe('build', () => {
     })
   })
 
-  test('file hash should change when pure css chunk changes', async () => {
+  test('a pure CSS change updates the preload host hash and preserves its static importer hashes', async () => {
     const buildProject = async (cssColor: string) => {
       return (await build({
         root: resolve(dirname, 'packages/build-project'),
@@ -1213,11 +1294,11 @@ describe('build', () => {
       {
         "changed": [
           "index",
-          "_bar",
-          "_foo",
           "_baz.css",
         ],
         "unchanged": [
+          "_bar",
+          "_foo",
           "_bar.css",
           "_foo.css",
           "undefined",
@@ -2285,7 +2366,39 @@ test('chunkImportMap per environment with shared plugins', async () => {
   const cssSpecifier = Object.entries(importMap).find(
     ([, fileName]) => fileName === `/${css.fileName}`,
   )![0]
-  expect(entry.code).toContain(JSON.stringify(cssSpecifier.slice(1)))
+  expect(entry.code).toContain(cssSpecifier.slice(1))
+})
+
+test('resolves lowercase percent-encoded placeholders in preload URLs', async () => {
+  const result = (await build({
+    root: resolve(dirname, 'fixtures/shared-plugins/chunk-import-map'),
+    input: '/entry.js',
+    logLevel: 'silent',
+    build: { chunkImportMap: false, write: false },
+    experimental: {
+      renderBuiltUrl(filename, { hostType }) {
+        if (hostType === 'js') {
+          const url =
+            '/' + filename.split('/').map(encodeURIComponent).join('/')
+          return {
+            runtime: JSON.stringify(
+              url.replace(/%7[BD]/g, (escape) => escape.toLowerCase()),
+            ),
+          }
+        }
+      },
+    },
+  })) as RolldownOutput
+
+  const entry = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isEntry,
+  )!
+  const lazy = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isDynamicEntry,
+  )!
+  expect(entry.code).toContain(`/${lazy.fileName}`)
 })
 
 test('chunkImportMap with a non-root base', async () => {
@@ -2298,6 +2411,10 @@ test('chunkImportMap with a non-root base', async () => {
     build: {
       chunkImportMap: true,
       write: false,
+      modulePreload: {
+        resolveDependencies: (_file, deps) =>
+          deps.map((dep) => `${dep}?preload=1#js`),
+      },
       rolldownOptions: {
         input: '/entry.js',
       },
@@ -2321,7 +2438,18 @@ test('chunkImportMap with a non-root base', async () => {
     ([, fileName]) => fileName === `${base}${css.fileName}`,
   )![0]
   // The import map maps the specifier without the base to the actual URL.
-  expect(entry.code).toContain(JSON.stringify(cssSpecifier.slice(base.length)))
+  expect(entry.code).toContain(cssSpecifier.slice(base.length))
+  const lazy = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isDynamicEntry,
+  )!
+  const lazyUrl = base + lazy.fileName
+  const lazySpecifier = Object.keys(importMap).find(
+    (specifier) => importMap[specifier] === lazyUrl,
+  )!
+  const suffix = '?preload=1#js'
+  expect(importMap[lazySpecifier + suffix]).toBe(lazyUrl + suffix)
+  expect(entry.code).toContain(lazySpecifier.slice(base.length) + suffix)
 })
 
 test('chunkImportMap file names do not depend on the build folder', async () => {

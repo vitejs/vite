@@ -49,9 +49,17 @@ import { getImportMapFilename } from './html'
 export const assetUrlRE: RegExp =
   /__VITE_ASSET__([\w$]{22})(?:_([a-f\d]{24}))?__/g
 
-const encodedHashPlaceholderRE = /!~%7B([\w$]{1,17})%7D~/g
-function unescapeHashPlaceholders(uri: string): string {
-  return uri.replace(encodedHashPlaceholderRE, '!~{$1}~')
+const encodedHashPlaceholderRE = /!~%7[bB](?:[\w$]|%24){1,17}%7[dD]~/g
+export function unescapeHashPlaceholders(
+  uri: string,
+  shouldUnescape?: (placeholder: string) => boolean,
+): string {
+  return uri.replace(encodedHashPlaceholderRE, (encoded) => {
+    const placeholder = decodeURIComponent(encoded)
+    return !shouldUnescape || shouldUnescape(placeholder)
+      ? placeholder
+      : encoded
+  })
 }
 
 interface FileUrlMetadata {
@@ -351,7 +359,14 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
               format,
             )
             return typeof replacement === 'string'
-              ? JSON.stringify(unescapeHashPlaceholders(replacement))
+              ? JSON.stringify(
+                  unescapeHashPlaceholders(
+                    replacement,
+                    (placeholder) =>
+                      fileName.includes(placeholder) ||
+                      chunkId.includes(placeholder),
+                  ),
+                )
               : replacement.runtime
           },
 
