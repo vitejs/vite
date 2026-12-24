@@ -1,6 +1,6 @@
 import { extname } from 'node:path'
 import type { ModuleInfo, PartialResolvedId } from 'rolldown'
-import { parseModuleId, stringifyModuleId } from 'rolldown/utils'
+import { stringifyModuleId } from 'rolldown/utils'
 import { cleanUrl } from '../../shared/utils'
 import { FS_PREFIX } from '../constants'
 import { isDirectCSSRequest } from '../plugins/css'
@@ -10,6 +10,7 @@ import {
   removeImportQuery,
   removeTimestampQuery,
 } from '../utils'
+import { parseModuleUrl, withModuleUrlAttributes } from './moduleUrl'
 import type { TransformResult } from './transformRequest'
 
 export class EnvironmentModuleNode {
@@ -486,7 +487,7 @@ export class EnvironmentModuleGraph {
     moduleUrl: string,
   ): Promise<EnvironmentModuleNode> | EnvironmentModuleNode | undefined {
     const { unresolvedUrl, serializedAttributes } =
-      getUnresolvedUrlKey(moduleUrl)
+      this._getUnresolvedUrlKey(moduleUrl)
     return this._unresolvedUrlToModuleMap.get(unresolvedUrl)?.[
       serializedAttributes
     ]
@@ -500,7 +501,7 @@ export class EnvironmentModuleGraph {
     module: EnvironmentModuleNode | Promise<EnvironmentModuleNode>,
   ): void {
     const { unresolvedUrl, serializedAttributes } =
-      getUnresolvedUrlKey(moduleUrl)
+      this._getUnresolvedUrlKey(moduleUrl)
     const variants = this._unresolvedUrlToModuleMap.get(unresolvedUrl) ?? {}
     variants[serializedAttributes] = module
     this._unresolvedUrlToModuleMap.set(unresolvedUrl, variants)
@@ -513,16 +514,17 @@ export class EnvironmentModuleGraph {
     rawModuleUrl: string,
     alreadyResolved?: PartialResolvedId,
   ): Promise<ResolvedModuleUrl> {
-    const { rawId: rawUrl, attributes: requestAttributes } = parseModuleId(
-      removeImportQuery(rawModuleUrl),
-    )
+    rawModuleUrl = removeImportQuery(rawModuleUrl)
+    const { url: rawUrl, attributes: urlAttributes } = this.importAttributes
+      ? parseModuleUrl(rawModuleUrl)
+      : { url: rawModuleUrl, attributes: undefined }
     const resolved =
-      alreadyResolved ?? (await this._resolveId(rawUrl, requestAttributes))
+      alreadyResolved ?? (await this._resolveId(rawUrl, urlAttributes))
     const moduleRawId = resolved?.id || rawUrl
-    const urlAttributes = alreadyResolved
-      ? requestAttributes
-      : (resolved?.attributes ?? requestAttributes)
-    const attributes = this.importAttributes ? urlAttributes : {}
+    // The attributes in a generated URL are already the effective attributes.
+    const attributes = this.importAttributes
+      ? (urlAttributes ?? resolved?.attributes ?? {})
+      : {}
     const id = stringifyModuleId(moduleRawId, attributes)
     let url = rawUrl
     if (
@@ -539,16 +541,21 @@ export class EnvironmentModuleGraph {
       }
     }
     return {
-      moduleUrl: stringifyModuleId(url, urlAttributes),
+      moduleUrl: withModuleUrlAttributes(url, attributes),
       id,
       rawId: moduleRawId,
       attributes,
       meta: resolved?.meta,
     }
   }
-}
 
-function getUnresolvedUrlKey(moduleUrl: string) {
-  const { rawId: unresolvedUrl, attributes } = parseModuleId(moduleUrl)
-  return { unresolvedUrl, serializedAttributes: JSON.stringify(attributes) }
+  private _getUnresolvedUrlKey(moduleUrl: string) {
+    const { url: unresolvedUrl, attributes } = this.importAttributes
+      ? parseModuleUrl(moduleUrl)
+      : { url: moduleUrl, attributes: undefined }
+    return {
+      unresolvedUrl,
+      serializedAttributes: stringifyModuleId('', attributes),
+    }
+  }
 }
