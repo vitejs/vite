@@ -30,35 +30,35 @@ test.skipIf(isBundledDev)('normal', async () => {
     )
 })
 
-test.skipIf(isBundledDev)('named', async () => {
+test('named', async () => {
   await expect
     .poll(() => page.textContent('.pong-named'))
     .toMatch('namedWorker')
 })
 
-test.skipIf(isBundledDev)('TS output', async () => {
+test('TS output', async () => {
   await expect.poll(() => page.textContent('.pong-ts-output')).toMatch('pong')
 })
 
-test.skipIf(isBundledDev)('inlined', async () => {
+test('inlined', async () => {
   await expect.poll(() => page.textContent('.pong-inline')).toMatch('pong')
 })
 
-test.skipIf(isBundledDev)('named inlined', async () => {
+test('named inlined', async () => {
   await expect
     .poll(() => page.textContent('.pong-inline-named'))
     .toMatch('namedInlineWorker')
 })
 
-test.skipIf(isBundledDev)('shared worker', async () => {
+test('shared worker', async () => {
   await expect.poll(() => page.textContent('.tick-count')).toMatch('pong')
 })
 
-test.skipIf(isBundledDev)('named shared worker', async () => {
+test('named shared worker', async () => {
   await expect.poll(() => page.textContent('.tick-count-named')).toMatch('pong')
 })
 
-test.skipIf(isBundledDev)('inline shared worker', async () => {
+test('inline shared worker', async () => {
   await expect
     .poll(() => page.textContent('.pong-shared-inline'))
     .toMatch('pong')
@@ -139,7 +139,7 @@ describe.runIf(isBuild)('build', () => {
   })
 })
 
-test.skipIf(isBundledDev)('module worker', async () => {
+test('module worker', async () => {
   await expect
     .poll(async () => page.textContent('.worker-import-meta-url'))
     .toMatch(/A\sstring.*\/iife\/.+url-worker\.js.+url-worker\.js/)
@@ -168,13 +168,13 @@ test.skipIf(isBundledDev)('classic worker', async () => {
     .toMatch('A classic')
 })
 
-test.skipIf(isBundledDev)('url query worker', async () => {
+test('url query worker', async () => {
   await expect
     .poll(() => page.textContent('.simple-worker-url'))
     .toMatch('Hello from simple worker!')
 })
 
-test.skipIf(isBundledDev)('import.meta.glob eager in worker', async () => {
+test('import.meta.glob eager in worker', async () => {
   await expect
     .poll(() => page.textContent('.importMetaGlobEager-worker'))
     .toMatch('["')
@@ -186,26 +186,23 @@ test.runIf(isBuild)('require json in worker', async () => {
     .toMatch('[{"name":"a"},{"name":"b"}]')
 })
 
-test.skipIf(isBundledDev)('self reference worker', async () => {
+test('self reference worker', async () => {
   await expect
     .poll(() => page.textContent('.self-reference-worker'))
     .toBe('pong: main\npong: nested\n')
 })
 
-test.skipIf(isBundledDev)('self reference url worker', async () => {
+test('self reference url worker', async () => {
   await expect
     .poll(() => page.textContent('.self-reference-url-worker'))
     .toBe('pong: main\npong: nested\n')
 })
 
-test.skipIf(isBundledDev)(
-  'self reference url worker in dependency',
-  async () => {
-    await expect
-      .poll(() => page.textContent('.self-reference-url-worker-dep'))
-      .toBe('pong: main\npong: nested\n')
-  },
-)
+test('self reference url worker in dependency', async () => {
+  await expect
+    .poll(() => page.textContent('.self-reference-url-worker-dep'))
+    .toBe('pong: main\npong: nested\n')
+})
 
 test.runIf(isServe && !isBundledDev)(
   'sourcemap is correct after env is injected',
