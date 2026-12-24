@@ -8,6 +8,7 @@ import {
   findAssetFile,
   isBuild,
   page,
+  readFile,
   removeFile,
 } from '~utils'
 
@@ -106,6 +107,19 @@ test('import glob raw', async () => {
   expect(await page.textContent('.globraw')).toBe(
     JSON.stringify(rawResult, null, 2),
   )
+})
+
+test('imports a JSON file as text with an eager glob', async () => {
+  await expect
+    .poll(() => page.textContent('.glob-with-eager'))
+    .toBe(readFile('root/dir/baz.json'))
+})
+
+test('imports a JSON file as text with a lazy glob', async () => {
+  await page.locator('.load-glob-with-lazy').click()
+  await expect
+    .poll(() => page.textContent('.glob-with-lazy'))
+    .toBe(readFile('root/dir/baz.json'))
 })
 
 test('import property access', async () => {

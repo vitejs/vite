@@ -1,5 +1,6 @@
 import { extname } from 'node:path'
 import type { ModuleInfo, PartialResolvedId } from 'rolldown'
+import { stringifyModuleId } from 'rolldown/utils'
 import { cleanUrl } from '../../shared/utils'
 import { FS_PREFIX } from '../constants'
 import { isDirectCSSRequest } from '../plugins/css'
@@ -9,6 +10,7 @@ import {
   removeImportQuery,
   removeTimestampQuery,
 } from '../utils'
+import { parseModuleUrl, withModuleUrlAttributes } from './moduleUrl'
 import type { TransformResult } from './transformRequest'
 
 export class EnvironmentModuleNode {
@@ -18,9 +20,12 @@ export class EnvironmentModuleNode {
    */
   url: string
   /**
-   * Resolved file system path + query
+   * Resolved module identity, including import attributes when enabled.
    */
   id: string | null = null
+  /** Resolved ID with the original query. */
+  rawId: string | null = null
+  attributes: Record<string, string> = {}
   file: string | null = null
   type: 'js' | 'css' | 'asset'
   info?: ModuleInfo
@@ -87,51 +92,66 @@ export type ResolvedUrl = [
   meta: object | null | undefined,
 ]
 
+export interface ResolvedModuleUrl {
+  moduleUrl: string
+  id: string
+  rawId: string
+  attributes: Record<string, string>
+  meta?: object | null
+}
+
+type ResolveModuleUrl = (
+  url: string,
+  attributes?: Record<string, string>,
+) => Promise<PartialResolvedId | null>
+
 export class EnvironmentModuleGraph {
   environment: string
 
   urlToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
   idToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
   etagToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
-  // a single file may corresponds to multiple modules with different queries
+  // a single file may correspond to multiple modules with different queries or attributes.
   fileToModulesMap: Map<string, Set<EnvironmentModuleNode>> = new Map()
 
   /**
+   * Unresolved URLs grouped by serialized request attributes.
    * @internal
    */
-  _unresolvedUrlToModuleMap: Map<
+  private _unresolvedUrlToModuleMap: Map<
     string,
-    EnvironmentModuleNode | Promise<EnvironmentModuleNode>
+    Record<string, EnvironmentModuleNode | Promise<EnvironmentModuleNode>>
   > = new Map()
 
   /**
    * @internal
    */
-  _resolveId: (url: string) => Promise<PartialResolvedId | null>
+  _resolveId: ResolveModuleUrl
 
   /** @internal */
   _hasResolveFailedErrorModules: Set<EnvironmentModuleNode> = new Set()
 
   constructor(
     environment: string,
-    resolveId: (url: string) => Promise<PartialResolvedId | null>,
+    resolveId: ResolveModuleUrl,
+    private importAttributes = false,
   ) {
     this.environment = environment
     this._resolveId = resolveId
   }
 
   async getModuleByUrl(
-    rawUrl: string,
+    rawModuleUrl: string,
   ): Promise<EnvironmentModuleNode | undefined> {
-    // Quick path, if we already have a module for this rawUrl (even without extension)
-    rawUrl = removeImportQuery(removeTimestampQuery(rawUrl))
-    const mod = this._getUnresolvedUrlToModule(rawUrl)
+    // Quick path for a known URL, including one without an extension.
+    rawModuleUrl = removeImportQuery(removeTimestampQuery(rawModuleUrl))
+    const mod = this._getUnresolvedUrlToModule(rawModuleUrl)
     if (mod) {
       return mod
     }
 
-    const [url] = await this._resolveUrl(rawUrl)
-    return this.urlToModuleMap.get(url)
+    const { moduleUrl, id } = await this._resolveUrl(rawModuleUrl)
+    return this.urlToModuleMap.get(moduleUrl) ?? this.getModuleById(id)
   }
 
   getModuleById(id: string): EnvironmentModuleNode | undefined {
@@ -350,44 +370,57 @@ export class EnvironmentModuleGraph {
   ): Promise<EnvironmentModuleNode> {
     // Quick path, if we already have a module for this rawUrl (even without extension)
     rawUrl = removeImportQuery(removeTimestampQuery(rawUrl))
-    let mod = this._getUnresolvedUrlToModule(rawUrl)
+    if (this.importAttributes && resolved) {
+      return this._ensureEntryFromResolvedUrl(
+        rawUrl,
+        await this._resolveUrl(rawUrl, resolved),
+        setIsSelfAccepting,
+      )
+    }
+    const mod = this._getUnresolvedUrlToModule(rawUrl)
     if (mod) {
       return mod
     }
     const modPromise = (async () => {
-      const [url, resolvedId, meta] = await this._resolveUrl(rawUrl, resolved)
-      mod = this.idToModuleMap.get(resolvedId)
-      if (!mod) {
-        mod = new EnvironmentModuleNode(
-          url,
-          this.environment,
-          setIsSelfAccepting,
-        )
-        if (meta) mod.meta = meta
-        this.urlToModuleMap.set(url, mod)
-        mod.id = resolvedId
-        this.idToModuleMap.set(resolvedId, mod)
-        const file = (mod.file = cleanUrl(resolvedId))
-        let fileMappedModules = this.fileToModulesMap.get(file)
-        if (!fileMappedModules) {
-          fileMappedModules = new Set()
-          this.fileToModulesMap.set(file, fileMappedModules)
-        }
-        fileMappedModules.add(mod)
-      }
-      // multiple urls can map to the same module and id, make sure we register
-      // the url to the existing module in that case
-      else if (!this.urlToModuleMap.has(url)) {
-        this.urlToModuleMap.set(url, mod)
-      }
-      this._setUnresolvedUrlToModule(rawUrl, mod)
-      return mod
+      const entry = await this._resolveUrl(rawUrl, resolved)
+      return this._ensureEntryFromResolvedUrl(rawUrl, entry, setIsSelfAccepting)
     })()
 
     // Also register the clean url to the module, so that we can short-circuit
     // resolving the same url twice
     this._setUnresolvedUrlToModule(rawUrl, modPromise)
     return modPromise
+  }
+
+  /** @internal */
+  _ensureEntryFromResolvedUrl(
+    rawModuleUrl: string,
+    { moduleUrl, id, rawId, attributes, meta }: ResolvedModuleUrl,
+    setIsSelfAccepting = true,
+  ): EnvironmentModuleNode {
+    let mod = this.idToModuleMap.get(id)
+    if (!mod) {
+      mod = new EnvironmentModuleNode(
+        moduleUrl,
+        this.environment,
+        setIsSelfAccepting,
+      )
+      mod.id = id
+      mod.rawId = rawId
+      mod.attributes = attributes
+      if (meta) mod.meta = meta
+      this.idToModuleMap.set(id, mod)
+      const file = (mod.file = cleanUrl(rawId))
+      let fileMappedModules = this.fileToModulesMap.get(file)
+      if (!fileMappedModules) {
+        fileMappedModules = new Set()
+        this.fileToModulesMap.set(file, fileMappedModules)
+      }
+      fileMappedModules.add(mod)
+    }
+    this.urlToModuleMap.set(moduleUrl, mod)
+    this._setUnresolvedUrlToModule(rawModuleUrl, mod)
+    return mod
   }
 
   // some deps, like a css file referenced via @import, don't have its own
@@ -404,7 +437,7 @@ export class EnvironmentModuleGraph {
 
     const url = `${FS_PREFIX}${file}`
     for (const m of fileMappedModules) {
-      if ((m.url === url || m.id === file) && m.type === 'asset') {
+      if ((m.url === url || m.rawId === file) && m.type === 'asset') {
         return m
       }
     }
@@ -426,7 +459,8 @@ export class EnvironmentModuleGraph {
     if (mod?.id) {
       return [mod.url, mod.id, mod.meta]
     }
-    return this._resolveUrl(url)
+    const resolved = await this._resolveUrl(url)
+    return [resolved.moduleUrl, resolved.id, resolved.meta]
   }
 
   updateModuleTransformResult(
@@ -450,35 +484,55 @@ export class EnvironmentModuleGraph {
    * @internal
    */
   _getUnresolvedUrlToModule(
-    url: string,
+    moduleUrl: string,
   ): Promise<EnvironmentModuleNode> | EnvironmentModuleNode | undefined {
-    return this._unresolvedUrlToModuleMap.get(url)
+    const { unresolvedUrl, serializedAttributes } =
+      this._getUnresolvedUrlKey(moduleUrl)
+    return this._unresolvedUrlToModuleMap.get(unresolvedUrl)?.[
+      serializedAttributes
+    ]
   }
+
   /**
    * @internal
    */
-  _setUnresolvedUrlToModule(
-    url: string,
-    mod: Promise<EnvironmentModuleNode> | EnvironmentModuleNode,
+  private _setUnresolvedUrlToModule(
+    moduleUrl: string,
+    module: EnvironmentModuleNode | Promise<EnvironmentModuleNode>,
   ): void {
-    this._unresolvedUrlToModuleMap.set(url, mod)
+    const { unresolvedUrl, serializedAttributes } =
+      this._getUnresolvedUrlKey(moduleUrl)
+    const variants = this._unresolvedUrlToModuleMap.get(unresolvedUrl) ?? {}
+    variants[serializedAttributes] = module
+    this._unresolvedUrlToModuleMap.set(unresolvedUrl, variants)
   }
 
   /**
    * @internal
    */
   async _resolveUrl(
-    url: string,
+    rawModuleUrl: string,
     alreadyResolved?: PartialResolvedId,
-  ): Promise<ResolvedUrl> {
-    const resolved = alreadyResolved ?? (await this._resolveId(url))
-    const resolvedId = resolved?.id || url
+  ): Promise<ResolvedModuleUrl> {
+    rawModuleUrl = removeImportQuery(rawModuleUrl)
+    const { url: rawUrl, attributes: urlAttributes } = this.importAttributes
+      ? parseModuleUrl(rawModuleUrl)
+      : { url: rawModuleUrl, attributes: undefined }
+    const resolved =
+      alreadyResolved ?? (await this._resolveId(rawUrl, urlAttributes))
+    const moduleRawId = resolved?.id || rawUrl
+    // The attributes in a generated URL are already the effective attributes.
+    const attributes = this.importAttributes
+      ? (urlAttributes ?? resolved?.attributes ?? {})
+      : {}
+    const id = stringifyModuleId(moduleRawId, attributes)
+    let url = rawUrl
     if (
-      url !== resolvedId &&
+      url !== moduleRawId &&
       !url.includes('\0') &&
       !url.startsWith(`virtual:`)
     ) {
-      const ext = extname(cleanUrl(resolvedId))
+      const ext = extname(cleanUrl(moduleRawId))
       if (ext) {
         const pathname = cleanUrl(url)
         if (!pathname.endsWith(ext)) {
@@ -486,6 +540,22 @@ export class EnvironmentModuleGraph {
         }
       }
     }
-    return [url, resolvedId, resolved?.meta]
+    return {
+      moduleUrl: withModuleUrlAttributes(url, attributes),
+      id,
+      rawId: moduleRawId,
+      attributes,
+      meta: resolved?.meta,
+    }
+  }
+
+  private _getUnresolvedUrlKey(moduleUrl: string) {
+    const { url: unresolvedUrl, attributes } = this.importAttributes
+      ? parseModuleUrl(moduleUrl)
+      : { url: moduleUrl, attributes: undefined }
+    return {
+      unresolvedUrl,
+      serializedAttributes: stringifyModuleId('', attributes),
+    }
   }
 }

@@ -1,4 +1,4 @@
-import type { HotPayload } from '#types/hmrPayload'
+import type { ErrorPayload, HotPayload } from '#types/hmrPayload'
 import { ERR_OUTDATED_OPTIMIZED_DEP } from '../shared/constants'
 import { createHMRHandler } from '../shared/hmrHandler'
 import { slash } from '../shared/utils'
@@ -10,6 +10,13 @@ export function createHMRHandlerForRunner(
   return createHMRHandler(async (payload) => {
     const hmrClient = runner.hmrClient
     if (!hmrClient || runner.isClosed()) return
+    const handleError = async (payload: ErrorPayload) => {
+      await hmrClient.notifyListeners('vite:error', payload)
+      const err = payload.err
+      hmrClient.logger.error(
+        `Internal Server Error\n${err.message}\n${err.stack}`,
+      )
+    }
     switch (payload.type) {
       case 'connected':
         hmrClient.logger.debug(`connected.`)
@@ -32,6 +39,10 @@ export function createHMRHandlerForRunner(
         break
       }
       case 'full-reload': {
+        // only the browser's bundling-fallback page acts on these (see
+        // `client.ts`). A runner never shows that page, and resetting it here
+        // would break requests that are running.
+        if (payload.ifFallback) break
         const { triggeredBy } = payload
         const clearEntrypointUrls = triggeredBy
           ? getModulesEntrypoints(
@@ -51,18 +62,19 @@ export function createHMRHandlerForRunner(
         await hmrClient.notifyListeners('vite:beforePrune', payload)
         await hmrClient.prunePaths(payload.paths)
         break
-      case 'error': {
-        await hmrClient.notifyListeners('vite:error', payload)
-        const err = payload.err
-        hmrClient.logger.error(
-          `Internal Server Error\n${err.message}\n${err.stack}`,
-        )
+      case 'error':
+        await handleError(payload)
         break
-      }
       case 'ping': // noop
         break
       case 'bundled-dev-update':
         runner._bundledDevHmrClient?.handlePush(payload)
+        break
+      case 'bundled-dev-state':
+        runner._bundledDevHmrClient?.handleState(payload)
+        if (runner._bundledDevHmrClient?.isNewStateError(payload.err)) {
+          await handleError({ type: 'error', err: payload.err! })
+        }
         break
       default: {
         const check: never = payload

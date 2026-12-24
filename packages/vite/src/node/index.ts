@@ -42,6 +42,7 @@ export { optimizeDeps } from './optimizer'
 export { createIdResolver } from './idResolver'
 
 export { formatPostcssSourceMap, preprocessCSS } from './plugins/css'
+export { renderBuiltUrlForHtml } from './plugins/html'
 export { transformWithEsbuild } from './plugins/esbuild'
 export { transformWithOxc } from './plugins/oxc'
 export { buildErrorMessage } from './server/middlewares/error'
@@ -128,6 +129,7 @@ export type {
   KnownEnvironment,
   KnownEnvironmentNames,
   ResolvedDevToolsConfig,
+  ResolvedEnvironmentOptions,
 } from './config'
 export type { HtmlAssetSource } from './assetSource'
 export type {
@@ -138,6 +140,14 @@ export type {
   MinimalPluginContextWithoutEnvironment,
 } from './plugin'
 export type { Environment } from './environment'
+export type {
+  BuiltAssetSpecifier,
+  PartialUrl,
+  RenderBuiltUrlHook,
+  RenderBuiltUrlInfo,
+  RenderBuiltUrlType,
+  UrlComponents,
+} from './builtUrl'
 export type { FilterPattern } from './utils'
 export type { CorsOptions, CorsOrigin, CommonServerOptions } from './http'
 export type {

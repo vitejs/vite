@@ -1,10 +1,16 @@
 <link rel="stylesheet" href="./linked.css" />
+<!-- The query supplies the language, as it does for Vue SFC style requests. -->
+<link
+  rel="stylesheet"
+  href="./linked-query.scss-source?vue&type=style&index=0&lang.scss"
+/>
 
 <div class="wrapper">
   <h1>CSS</h1>
 
   <p class="linked">&lt;link&gt;: This should be blue</p>
   <p class="linked-at-import">@import in &lt;link&gt;: This should be red</p>
+  <p class="linked-query">Stylesheet with bare query flags</p>
 
   <p class="imported">import from js: This should be green</p>
   <p class="imported-at-import">
@@ -137,6 +143,10 @@
 
   <p class="modules-treeshake">CSS modules should treeshake in build</p>
 
+  <p class="modules-keyword">
+    CSS modules with JS keyword class name: this should be tomato
+  </p>
+
   <p>Imported compose/from CSS/SASS module:</p>
   <p class="path-resolved-modules-css">
     CSS modules composes path resolving: this should be turquoise
@@ -230,6 +240,7 @@
   <pre class="inlined-code"></pre>
 
   <p class="url-imported-css">URL Support</p>
+  <p class="url-import-dependency">CSS imported by URL stylesheet</p>
 
   <p>Raw Support</p>
   <pre class="raw-imported-css"></pre>
