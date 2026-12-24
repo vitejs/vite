@@ -112,6 +112,7 @@ const createInvokeableTransport = (
     },
     disconnect() {
       rpcPromises.forEach((promise) => {
+        if (promise.timeoutId) clearTimeout(promise.timeoutId)
         promise.reject(
           new Error(
             `transport was disconnected, cannot call ${JSON.stringify(promise.name)}`,
@@ -211,8 +212,11 @@ export const normalizeModuleRunnerTransport = (
             })
             if (maybePromise) {
               connectingPromise = maybePromise
-              await connectingPromise
-              connectingPromise = undefined
+              try {
+                await connectingPromise
+              } finally {
+                connectingPromise = undefined
+              }
             }
             isConnected = true
           },
@@ -221,10 +225,14 @@ export const normalizeModuleRunnerTransport = (
     ...(invokeableTransport.disconnect
       ? {
           async disconnect() {
-            if (!isConnected) return
             if (connectingPromise) {
-              await connectingPromise
+              try {
+                await connectingPromise
+              } catch {
+                return
+              }
             }
+            if (!isConnected) return
             isConnected = false
             await invokeableTransport.disconnect!()
           },
@@ -282,6 +290,15 @@ export const createWebSocketModuleRunnerTransport = (options: {
       })
 
       let isOpened = socket.readyState === socket.OPEN
+      const onClose = () => {
+        clearInterval(pingIntervalId)
+        onMessage({
+          type: 'custom',
+          event: 'vite:ws:disconnect',
+          data: { webSocket: socket },
+        })
+        onDisconnection()
+      }
       if (!isOpened) {
         await new Promise<void>((resolve, reject) => {
           socket.addEventListener(
@@ -292,20 +309,20 @@ export const createWebSocketModuleRunnerTransport = (options: {
             },
             { once: true },
           )
-          socket.addEventListener('close', () => {
-            if (!isOpened) {
-              reject(new Error('WebSocket closed without opened.'))
-              return
-            }
-
-            onMessage({
-              type: 'custom',
-              event: 'vite:ws:disconnect',
-              data: { webSocket: socket },
-            })
-            onDisconnection()
-          })
+          socket.addEventListener(
+            'close',
+            () => {
+              if (!isOpened) {
+                reject(new Error('WebSocket closed without opened.'))
+                return
+              }
+              onClose()
+            },
+            { once: true },
+          )
         })
+      } else {
+        socket.addEventListener('close', onClose, { once: true })
       }
 
       onMessage({
