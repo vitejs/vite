@@ -404,6 +404,8 @@ import 'vite/client'
 import InlineWorker from './worker.js?worker&inline'
 ```
 
+With `experimental.importAttributes` enabled, you can also import the contents of an asset as a UTF-8 string with `with { type: 'text' }` or as a `Uint8Array` with `with { type: 'bytes' }`.
+
 More details in [Static Asset Handling](./assets).
 
 ## JSON
@@ -595,6 +597,19 @@ const modules = import.meta.glob('./dir/*.js', {
 })
 ```
 
+#### Import Attributes
+
+With `experimental.importAttributes` enabled, use the `with` option to pass attributes to each generated import.
+
+```js
+const loadMessages = import.meta.glob('./messages/*.txt', {
+  import: 'default',
+  with: { type: 'text' },
+})
+
+const english = await loadMessages['./messages/en.txt']()
+```
+
 #### Base Path
 
 You can also use the `base` option to provide base path for the imports:
@@ -649,7 +664,7 @@ Note that:
 Similar to [glob import](#glob-import), Vite also supports dynamic import with variables.
 
 ```ts
-const module = await import(`./dir/${file}.js`)
+const module = await import(`./dir/${file}.js`, { with: { type: 'bytes' } })
 ```
 
 Note that variables only represent file names one level deep. If `file` is `'foo/bar'`, the import would fail. For more advanced usage, you can use the [glob import](#glob-import) feature.
@@ -659,6 +674,7 @@ Also note that the dynamic import must match the following rules to be bundled:
 - Imports must start with `./` or `../` or `#`: ``import(`./dir/${foo}.js`)`` is valid, but ``import(`${foo}.js`)`` is not.
 - Imports must end with a file extension: ``import(`./dir/${foo}.js`)`` is valid, but ``import(`./dir/${foo}`)`` is not.
 - Imports to the own directory must specify a file name pattern: ``import(`./prefix-${foo}.js`)`` is valid, but ``import(`./${foo}.js`)`` is not.
+- The `with` option is an object literal only containing string literal values
 
 These rules are enforced to prevent accidentally importing files that are not intended to be bundled. For example, without these rules, `import(foo)` would bundle everything in the file system.
 

@@ -2,13 +2,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { moduleUrlToBrowserUrl } from '../../../shared/utils'
-import { normalizePath } from '../../utils'
+import { injectQuery, normalizePath, removeTimestampQuery } from '../../utils'
 import type { DevEnvironment } from '../environment'
 import {
   browserUrlToModuleUrl,
   fileToModuleUrl,
   moduleUrlToFilePath,
+  parseModuleUrl,
   resolvedIdToModuleUrl,
+  withModuleUrlAttributes,
 } from '../moduleUrl'
 
 describe('ModuleURL and BrowserURL conversions', () => {
@@ -111,5 +113,37 @@ describe('ModuleURL and BrowserURL conversions', () => {
         path.posix.join('/@fs/', id),
       )
     }
+  })
+
+  it('round-trips attributes separately from ordinary queries and timestamps', () => {
+    const attributes = { lang: `a&b?#=% '" 日本語`, kind: 'variant' }
+    const query = '?plugin=a%26b?value&attributes=ordinary'
+    for (const path of ['/src/main.js', '\0virtual:demo']) {
+      const rawUrl = path + query
+      const moduleUrl = withModuleUrlAttributes(rawUrl, attributes)
+      expect(moduleUrl).toMatch(/\?attributes=[\w-]+&/)
+      const browserUrl = moduleUrlToBrowserUrl(moduleUrl, '/base/')
+      const requestUrl = decodeURI(injectQuery(browserUrl, 't=1234567890123'))
+      expect(
+        parseModuleUrl(
+          browserUrlToModuleUrl(removeTimestampQuery(requestUrl), '/base/'),
+        ),
+      ).toStrictEqual({
+        url: rawUrl,
+        attributes,
+      })
+      expect(parseModuleUrl(rawUrl)).toStrictEqual({ url: rawUrl })
+      expect(
+        withModuleUrlAttributes(rawUrl, {
+          kind: 'variant',
+          lang: attributes.lang,
+        }),
+      ).toBe(moduleUrl)
+    }
+    const queryWithRolldownAttributes =
+      '/src/main.js?attributes=%7B%22type%22%3A%22json%22%7D'
+    expect(parseModuleUrl(queryWithRolldownAttributes)).toStrictEqual({
+      url: queryWithRolldownAttributes,
+    })
   })
 })
