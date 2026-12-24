@@ -1,3 +1,125 @@
+## [8.5.0-beta.0](https://github.com/vitejs/vite/compare/v8.4.6...v8.5.0-beta.0) (2026-12-24)
+### Features
+
+* add `experimental.importAttributes` ([#24466](https://github.com/vitejs/vite/issues/24466)) ([bc4e364](https://github.com/vitejs/vite/commit/bc4e364204405dba647256d709f79010c4708e8c))
+* add `renderBundle` hook support ([#24461](https://github.com/vitejs/vite/issues/24461)) ([0554df9](https://github.com/vitejs/vite/commit/0554df9e4b702796e17ced5a6218c59524aa54ff))
+* add import attributes support in build and optimize deps ([#24467](https://github.com/vitejs/vite/issues/24467)) ([3197086](https://github.com/vitejs/vite/commit/3197086f129c9a4220704010dcf256fc81e8c58b))
+* **build:** implement `renderBuiltUrl` hook ([#24443](https://github.com/vitejs/vite/issues/24443)) ([59c950e](https://github.com/vitejs/vite/commit/59c950eda6208a157e054b9df2838661e081b5e4))
+* **client:** add copy error button to overlay ([#22980](https://github.com/vitejs/vite/issues/22980)) ([#22981](https://github.com/vitejs/vite/issues/22981)) ([1bfb74f](https://github.com/vitejs/vite/commit/1bfb74f93b5c48ae44e5eddb4c6d5e91529ba028))
+* **css:** emit named exports for JS keyword class names in CSS modules ([#22393](https://github.com/vitejs/vite/issues/22393)) ([1adaf58](https://github.com/vitejs/vite/commit/1adaf58864d409e424698bc4d3b8ac622be6b56f))
+* **deps:** support sass v2 ([#24491](https://github.com/vitejs/vite/issues/24491)) ([df0641d](https://github.com/vitejs/vite/commit/df0641d1bc39c5d510719596d33c49130a04e226))
+* **dev:** introduce `rawId` / `attributes` to unbundled-dev ([#24468](https://github.com/vitejs/vite/issues/24468)) ([75fd97c](https://github.com/vitejs/vite/commit/75fd97c9369847c43fc9d621bcd1ee99ed78f6e8))
+* **dev:** route static import attributes through the dev server ([#24469](https://github.com/vitejs/vite/issues/24469)) ([b5bf94b](https://github.com/vitejs/vite/commit/b5bf94b4075766d231ec480c44a2e6f4fa2cbc11))
+* **dev:** support built-in import attribute loaders ([#24470](https://github.com/vitejs/vite/issues/24470)) ([c8a32be](https://github.com/vitejs/vite/commit/c8a32be972153599a8fecef7db15b0bd4ecde007))
+* **dev:** support dynamic import attributes in unbundled dev ([#24471](https://github.com/vitejs/vite/issues/24471)) ([42ad324](https://github.com/vitejs/vite/commit/42ad3246ea08eba17ead61d0cd038fdb58ff2d2a))
+* **dynamicImportVars:** support import attributes ([#24473](https://github.com/vitejs/vite/issues/24473)) ([8f1fd91](https://github.com/vitejs/vite/commit/8f1fd916efba827799b40b3b4e5bf0267d03eac4))
+* **glob:** add `with` option for import attributes ([#24472](https://github.com/vitejs/vite/issues/24472)) ([7cdc5ec](https://github.com/vitejs/vite/commit/7cdc5ece07adb2c9a25315db878a1d359f5b4375))
+* **optimizer:** tag cache dir with `CACHEDIR.TAG` ([#23932](https://github.com/vitejs/vite/issues/23932)) ([5cda9ec](https://github.com/vitejs/vite/commit/5cda9eca141c08d60e039bd022621e1b13306a58))
+* strip `defer` from `import defer` until browsers support them ([#24380](https://github.com/vitejs/vite/issues/24380)) ([fa4884d](https://github.com/vitejs/vite/commit/fa4884de4fdc7eb3b3e72c8e5b7a120f980051c0))
+* **wasm:** recommend source phase imports and deprecate `.wasm?init` ([#24224](https://github.com/vitejs/vite/issues/24224)) ([2431bec](https://github.com/vitejs/vite/commit/2431bec4189b3d5fa62db7aad32158d1d6e9484f))
+
+### Bug Fixes
+
+* **build:** render dynamic import preloads before chunk hashing ([#24462](https://github.com/vitejs/vite/issues/24462)) ([fff0efb](https://github.com/vitejs/vite/commit/fff0efbe30d667aa3ee799b1166078365b27eb99))
+* **bundled-dev:** respect `server.hmr` config ([#23784](https://github.com/vitejs/vite/issues/23784)) ([690cb74](https://github.com/vitejs/vite/commit/690cb74d7eb0e8fef467e9064998681091e39a45))
+* **manifest:** key virtual entries by their id instead of resolving them against the cwd ([#24233](https://github.com/vitejs/vite/issues/24233)) ([2475ec6](https://github.com/vitejs/vite/commit/2475ec6d0395afc5b5ae6e2b334f7bdec1cf52a2))
+
+### Performance Improvements
+
+* **build:** skip JS the importer already loads in preload lists ([#24212](https://github.com/vitejs/vite/issues/24212)) ([8dc913a](https://github.com/vitejs/vite/commit/8dc913a50b70e5464efd7dc7ed6a1331e88277dd))
+* **ssr:** pre-transform static imports by default ([#24094](https://github.com/vitejs/vite/issues/24094)) ([c8c84b2](https://github.com/vitejs/vite/commit/c8c84b27c2a0c4fbedc6f376aac24da41815b1b3))
+
+### Miscellaneous Chores
+
+* **deps:** update dependency launch-editor-middleware to v3 ([#24591](https://github.com/vitejs/vite/issues/24591)) ([c3b829a](https://github.com/vitejs/vite/commit/c3b829a00a81dae5e3bdaf76ac55692b25c22492))
+* **deps:** update dependency open to v11 ([#21492](https://github.com/vitejs/vite/issues/21492)) ([3186fb2](https://github.com/vitejs/vite/commit/3186fb27a91103929aed3c8cd8a504a5996cc705))
+
+### Tests
+
+* fix merge conflict error ([#24596](https://github.com/vitejs/vite/issues/24596)) ([b96439a](https://github.com/vitejs/vite/commit/b96439aacc84011b01de174a98930dd298886f89))
+* remove unsupported `filter` option from `renderBundle` test ([#24599](https://github.com/vitejs/vite/issues/24599)) ([17d82fb](https://github.com/vitejs/vite/commit/17d82fb24ce125e67ef358fc81afe89096503274))
+
+## <small>[8.4.6](https://github.com/vitejs/vite/compare/v8.4.5...v8.4.6) (2026-12-24)</small>
+### Bug Fixes
+
+* **asset:** cache built URLs by inlining policy ([#24384](https://github.com/vitejs/vite/issues/24384)) ([e2abf05](https://github.com/vitejs/vite/commit/e2abf053df53b730d45fc763ce84a24589a34a6f))
+* **asset:** check the loaded module when deciding whether to inline an entry asset ([#24278](https://github.com/vitejs/vite/issues/24278)) ([46e06b1](https://github.com/vitejs/vite/commit/46e06b19a2c4052e51b7a40f60644c0a1e2eccda))
+* **bundled-dev:** don't lose an update when a page connects after it ([#24560](https://github.com/vitejs/vite/issues/24560)) ([d36ac00](https://github.com/vitejs/vite/commit/d36ac00297d4a52420d3e6c19b62656422ff0529))
+* **config:** preserve `true` when merging `preview.allowedHosts` ([#24589](https://github.com/vitejs/vite/issues/24589)) ([4ad9d18](https://github.com/vitejs/vite/commit/4ad9d1814565a4238e6d4096c097e224074b86a1))
+* **css:** hit the same-dir fast path in rebaseUrls on Windows ([#24510](https://github.com/vitejs/vite/issues/24510)) ([3a69deb](https://github.com/vitejs/vite/commit/3a69deb7a5901cf89840f162af8829bdc556e839))
+* **deps:** update rolldown-related dependencies ([#24590](https://github.com/vitejs/vite/issues/24590)) ([e4ab1de](https://github.com/vitejs/vite/commit/e4ab1de14b3ebcdf5c8de68c64635295c165b9a1))
+* **dev:** don't inject `require()` into files without import or export ([#24555](https://github.com/vitejs/vite/issues/24555)) ([e911e79](https://github.com/vitejs/vite/commit/e911e790d353f6849e5861cdea657f1ced694362))
+* **dev:** lower standard decorators by default ([#24557](https://github.com/vitejs/vite/issues/24557)) ([f123b1d](https://github.com/vitejs/vite/commit/f123b1dcfd4c7a2c18c0e3a317f330989190c4ea))
+* **wasm:** handle reserved export names ([#24549](https://github.com/vitejs/vite/issues/24549)) ([52ae00d](https://github.com/vitejs/vite/commit/52ae00d49dfed4435783c44792503f85e5b84f6a))
+
+### Code Refactoring
+
+* **bundled-dev:** remove client IDs from HMR ([#24579](https://github.com/vitejs/vite/issues/24579)) ([290ee08](https://github.com/vitejs/vite/commit/290ee08d0669e6f06d74998b7c5676d4c24e5a86))
+
+### Tests
+
+* **build:** fix flaky watch mode `closeBundle` test ([#24574](https://github.com/vitejs/vite/issues/24574)) ([073b941](https://github.com/vitejs/vite/commit/073b941dd08ccbc0c4211bd43e5b3f6c2c47de76))
+* **resolve:** cover link targets with 8.3 short names ([#24256](https://github.com/vitejs/vite/issues/24256)) ([615bd3b](https://github.com/vitejs/vite/commit/615bd3b3586c1f5fe4d7f32cda7837577e1735af))
+
+## <small>[8.4.5](https://github.com/vitejs/vite/compare/v8.4.4...v8.4.5) (2026-12-21)</small>
+### Features
+
+* **css:** support es2026 build target for lightningcss ([#24533](https://github.com/vitejs/vite/issues/24533)) ([530dcb2](https://github.com/vitejs/vite/commit/530dcb2e2bd25f641d058c73b4bf23c0693d7b54))
+
+### Bug Fixes
+
+* **build:** close result on watch errors ([#24226](https://github.com/vitejs/vite/issues/24226)) ([3626087](https://github.com/vitejs/vite/commit/362608769eb5e89c004b333cdbabcd31b1d4a32f))
+* **build:** skip directories when locating license files (fix [#24526](https://github.com/vitejs/vite/issues/24526)) ([#24530](https://github.com/vitejs/vite/issues/24530)) ([e7606b8](https://github.com/vitejs/vite/commit/e7606b866480ee91a45ffa1945b3ee1fabba80a1))
+* **css:** preserve bare query flags during stylesheet HMR ([#24496](https://github.com/vitejs/vite/issues/24496)) ([ad574d1](https://github.com/vitejs/vite/commit/ad574d13e4fefa0f88694468a82ab565dd7ce5ac))
+* **deps:** update all non-major dependencies ([#24529](https://github.com/vitejs/vite/issues/24529)) ([034c7fc](https://github.com/vitejs/vite/commit/034c7fc2648c9d7a4fa3eb38fab4839cb53a2655))
+* **deps:** update rolldown-related dependencies ([#24490](https://github.com/vitejs/vite/issues/24490)) ([331f6e0](https://github.com/vitejs/vite/commit/331f6e00fa69ac73d62162a3086bd30fdf55b9d9))
+* **dev:** enable sourcemap for native dynamic import vars plugin in dev ([#24538](https://github.com/vitejs/vite/issues/24538)) ([7cd712c](https://github.com/vitejs/vite/commit/7cd712cd3aefdfa731c233ca54ef103551557d3f))
+* **dev:** forward `moduleType` to transform hooks from `this.load()` ([#24459](https://github.com/vitejs/vite/issues/24459)) ([7a9c074](https://github.com/vitejs/vite/commit/7a9c074fb4904d3da95be163f2fa3415350c2782))
+* **glob:** only clear the current environment's glob matchers on buildStart ([#24367](https://github.com/vitejs/vite/issues/24367)) ([b4f527e](https://github.com/vitejs/vite/commit/b4f527e05879fa5c817e4969901593998dac1161))
+* **resolve:** handle browser field false exclusion in resolvePackageEntry ([#24522](https://github.com/vitejs/vite/issues/24522)) ([4fb505c](https://github.com/vitejs/vite/commit/4fb505c78b5c95281fa25f1300155fb5e6fd2ad1))
+* **scanner:** don't scan a file twice on Windows when it is also an entry ([#24481](https://github.com/vitejs/vite/issues/24481)) ([b59eb2e](https://github.com/vitejs/vite/commit/b59eb2e6a9d6296c934d781aac9a9b6bc0e7fc22))
+* **server:** ignore directories in isFileReadable ([#24414](https://github.com/vitejs/vite/issues/24414)) ([2ac12eb](https://github.com/vitejs/vite/commit/2ac12eba2a23c2424092156227db8e1bef7a2c46))
+
+### Performance Improvements
+
+* **build:** avoid cloning hook options in `injectSsrFlag` ([#24512](https://github.com/vitejs/vite/issues/24512)) ([13e0aba](https://github.com/vitejs/vite/commit/13e0abace379572f8549dadff48dd02875c27f74))
+* **build:** avoid quadratic entry chunk lookup in `vite:build-html` ([#24478](https://github.com/vitejs/vite/issues/24478)) ([9ec2b96](https://github.com/vitejs/vite/commit/9ec2b96c4844ed00171f19021079bff9fa7b0856))
+
+### Miscellaneous Chores
+
+* **deps:** update rolldown-related dependencies ([#24528](https://github.com/vitejs/vite/issues/24528)) ([6b1b977](https://github.com/vitejs/vite/commit/6b1b9770f7c99de3742e80e382eae2f5958a376a))
+
+### Code Refactoring
+
+* remove unused resolver functions / parameters ([#24537](https://github.com/vitejs/vite/issues/24537)) ([ca567c5](https://github.com/vitejs/vite/commit/ca567c5eb3afef7faabd194297367c060891c298))
+* use `inlineChunks` instead of deprecated `experimentalInlineCommonChunks` ([#24493](https://github.com/vitejs/vite/issues/24493)) ([e0f3ec9](https://github.com/vitejs/vite/commit/e0f3ec9b32fbea0d86f9053f9bd06691fd4b0737))
+
+### Tests
+
+* **build:** add CSS reference assertions ([#24460](https://github.com/vitejs/vite/issues/24460)) ([25517bc](https://github.com/vitejs/vite/commit/25517bc10862ddcf6e72a56c4ad48d6d8e1ec3b8))
+* pass timeout as number to `vi.waitFor` ([#24502](https://github.com/vitejs/vite/issues/24502)) ([e89f649](https://github.com/vitejs/vite/commit/e89f649086e1fe3b5a8fa73185bffafdae01ed41))
+
+## <small>[8.4.4](https://github.com/vitejs/vite/compare/v8.4.3...v8.4.4) (2026-12-15)</small>
+### Features
+
+* point worker options and /public import errors at the source position ([#24451](https://github.com/vitejs/vite/issues/24451)) ([6a8f984](https://github.com/vitejs/vite/commit/6a8f984ec731699cf80df0c96f860bcc90f2ab90))
+
+### Bug Fixes
+
+* **asset:** watch imported assets in bundled mode ([#23944](https://github.com/vitejs/vite/issues/23944)) ([82f8375](https://github.com/vitejs/vite/commit/82f837530346f6525f562197c915a5af3b8cee44))
+* **bundled-dev:** fallback page races ([#24365](https://github.com/vitejs/vite/issues/24365)) ([14b916a](https://github.com/vitejs/vite/commit/14b916a0e8bb6076b9852fc8cc45164fe317fb60))
+* **deps:** update rolldown-related dependencies ([#24432](https://github.com/vitejs/vite/issues/24432)) ([9a95c18](https://github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))
+* **glob:** enable sourcemap for native import glob plugin in dev ([#24441](https://github.com/vitejs/vite/issues/24441)) ([7394ece](https://github.com/vitejs/vite/commit/7394eced5cd0d543f6682fe66091a8931b7e8e1f))
+* **server:** also apply `server.sourcemapIgnoreList` to `ignoreList` ([#24444](https://github.com/vitejs/vite/issues/24444)) ([bd5e13e](https://github.com/vitejs/vite/commit/bd5e13e2ef244921c6c5b4677dd6dc9e68be9d01))
+
+### Code Refactoring
+
+* **server:** use `environment.warmupRequest` in HTML pre-transform ([#24388](https://github.com/vitejs/vite/issues/24388)) ([d8e6228](https://github.com/vitejs/vite/commit/d8e6228a91303d3dcbf9e259fb6af7c1a487e9b3))
+
+### Tests
+
+* use for-loop consistently over `describe.for` and `describe.each` ([#24439](https://github.com/vitejs/vite/issues/24439)) ([c271288](https://github.com/vitejs/vite/commit/c271288a5bde1c9231fd65d1ebc4ee38f1709c8f))
+
 ## <small>[8.4.3](https://github.com/vitejs/vite/compare/v8.4.2...v8.4.3) (2026-12-14)</small>
 ### Features
 

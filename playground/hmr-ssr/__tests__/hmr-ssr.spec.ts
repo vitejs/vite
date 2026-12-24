@@ -856,8 +856,12 @@ test('delete file should not break hmr', async () => {
     .toMatch('count is 2')
 
   // update import, hmr works
-  editFile('intermediate-file-delete/index.js', (code) =>
-    code.replace("from './re-export.js'", "from './display.js'"),
+  await untilConsoleLogAfter(
+    () =>
+      editFile('intermediate-file-delete/index.js', (code) =>
+        code.replace("from './re-export.js'", "from './display.js'"),
+      ),
+    updated('/intermediate-file-delete/index.js'),
   )
   editFile('intermediate-file-delete/display.js', (code) =>
     code.replace('count is ${count}', 'count is ${count}!'),
@@ -866,12 +870,13 @@ test('delete file should not break hmr', async () => {
     .poll(() => hmr('.intermediate-file-delete-display'))
     .toMatch('count is 2!')
 
-  // remove unused file
+  // remove unused file. Since re-export.js is not imported,
+  // deleting does not reload the page, leaving 'count is 2!'.
   removeFile('intermediate-file-delete/re-export.js')
   globalThis.__HMR__['.intermediate-file-delete-increment'] = '1' // reset state
   await expect
     .poll(() => hmr('.intermediate-file-delete-display'))
-    .toMatch('count is 1!')
+    .toMatch('count is 2!')
 
   // re-add state
   globalThis.__HMR__['.delete-intermediate-file']()

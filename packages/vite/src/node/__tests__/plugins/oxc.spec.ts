@@ -9,6 +9,56 @@ import {
 } from '../../plugins/oxc'
 
 describe('oxcPlugin', () => {
+  test('lowers standard decorators and auto-accessors by default', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const id = path.resolve(
+      import.meta.dirname,
+      './fixtures/oxc-tsconfigs/empty/bar.ts',
+    )
+    const result = await transform.call(
+      { environment },
+      `
+        function decorate() {}
+        export class Example {
+          @decorate method() {}
+          accessor value = 1
+        }
+      `,
+      id,
+      { rawId: id, attributes: {} },
+    )
+
+    expect(result.code).not.toContain('@decorate')
+    expect(result.code).not.toContain('accessor value')
+  })
+
+  test('uses legacy decorators when tsconfig enables experimentalDecorators', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const id = path.resolve(
+      import.meta.dirname,
+      './fixtures/oxc-tsconfigs/decorator-metadata/bar.ts',
+    )
+    const result = await transform.call(
+      { environment },
+      `
+        function decorate() {}
+        export class Example {
+          method(@decorate value: string) { return value }
+        }
+      `,
+      id,
+      { rawId: id, attributes: {} },
+    )
+
+    expect(result.code).toContain('_decorateParam(0, decorate)')
+  })
+
   test('preserves the language of modules with extensions in queries', async () => {
     const config = await resolveConfig(
       {
@@ -20,16 +70,42 @@ describe('oxcPlugin', () => {
     const plugin = oxcPlugin(config)
     const environment = new PartialEnvironment('client', config)
     const transform = plugin.transform as any
+    const id = '/project/App.vue?vue&type=script&setup=true&lang.tsx'
     const result = await transform.call(
       { environment },
       'const value: string = "hello"',
-      '/project/App.vue?vue&type=script&setup=true&lang.tsx',
+      id,
+      { rawId: id, attributes: {}, moduleType: 'tsx' },
     )
 
     expect(result.code).toMatchInlineSnapshot(`
       "const value = "hello";
       "
     `)
+  })
+
+  test('imports dev helpers for files without import or export', async () => {
+    const config = await resolveConfig(
+      { configFile: false, oxc: { target: 'es2021' } },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = {
+      mode: 'dev',
+      config: config.environments.client,
+    }
+    const transform = plugin.transform as any
+    const id = '/project/counter.ts'
+    const result = await transform.call(
+      { environment },
+      'class Counter { #value = 1 }',
+      id,
+      { rawId: id, attributes: {} },
+    )
+
+    expect(result.code).toMatch(
+      /^import .* from "@oxc-project\/runtime\/helpers\//m,
+    )
   })
 })
 

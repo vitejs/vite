@@ -178,7 +178,8 @@ export const wasmHelperPlugin = (): Plugin => {
             wasmInstanceRE,
           ],
         },
-        async handler(id) {
+        async handler(id, { attributes }) {
+          if (attributes.type !== undefined) return
           const ssr = this.environment.config.consumer === 'server'
 
           if (id === wasmHelperId) {
@@ -430,6 +431,8 @@ const VALID_JS_IDENTIFIER = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u
 
 const RESERVED_WORDS = new Set([
   'abstract',
+  'arguments',
+  'await',
   'boolean',
   'break',
   'byte',
@@ -446,6 +449,7 @@ const RESERVED_WORDS = new Set([
   'double',
   'else',
   'enum',
+  'eval',
   'export',
   'extends',
   'false',

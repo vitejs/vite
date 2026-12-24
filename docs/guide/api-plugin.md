@@ -564,7 +564,7 @@ During build, Vite augments Rolldown's build output objects with a Vite-specific
 
 This is available through:
 
-- `RenderedChunk` (for example in `renderChunk` and `augmentChunkHash`)
+- `RenderedChunk` (for example in `renderChunk`, `renderBundle`, and `augmentChunkHash`)
 - `OutputChunk` and `OutputAsset` (for example in `generateBundle` and `writeBundle`)
 
 `viteMetadata` provides:
