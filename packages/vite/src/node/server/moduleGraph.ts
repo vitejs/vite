@@ -65,6 +65,13 @@ export class EnvironmentModuleNode {
    * @internal
    */
   invalidationState: TransformResult | 'HARD_INVALIDATED' | undefined
+  /** @internal */
+  invalidationCount = 0
+  /**
+   * The `invalidationCount` of the code last sent to a module runner.
+   * @internal
+   */
+  fetchedInvalidationCount: number | undefined
   /**
    * The module urls that are statically imported in the code. This information is separated
    * out from `importedModules` as only importers that statically import the module can be
@@ -226,6 +233,7 @@ export class EnvironmentModuleGraph {
     if (etag) this.etagToModuleMap.delete(etag)
 
     mod.transformResult = null
+    mod.invalidationCount++
 
     mod.ssrModule = null
     mod.ssrError = null

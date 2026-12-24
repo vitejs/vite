@@ -103,7 +103,9 @@ export async function fetchModule(
   }
 
   const mod = await environment.moduleGraph.ensureEntryFromUrl(url)
-  const cached = !!mod.transformResult
+  const { invalidationCount } = mod
+  const cached =
+    !!mod.transformResult && mod.fetchedInvalidationCount === invalidationCount
 
   // if url is already cached, we can just confirm it's also cached on the server
   if (options.cached && cached) {
@@ -119,6 +121,7 @@ export async function fetchModule(
       }.`,
     )
   }
+  mod.fetchedInvalidationCount = invalidationCount
 
   if (options.inlineSourceMap !== false) {
     result = inlineSourceMap(mod.id!, result, options.startOffset)
