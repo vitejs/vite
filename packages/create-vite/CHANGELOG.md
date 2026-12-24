@@ -1,3 +1,17 @@
+## <small>[9.4.2](https://github.com/vitejs/vite/compare/create-vite%409.4.1...create-vite%409.4.2) (2026-12-21)</small>
+### Features
+
+* **create-vite:** update to TypeScript 7.1 ([#24542](https://github.com/vitejs/vite/issues/24542)) ([3c8690f](https://github.com/vitejs/vite/commit/3c8690f784171d4627e567d5f4718788c54389f5))
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#24529](https://github.com/vitejs/vite/issues/24529)) ([034c7fc](https://github.com/vitejs/vite/commit/034c7fc2648c9d7a4fa3eb38fab4839cb53a2655))
+* **deps:** update rolldown-related dependencies ([#24432](https://github.com/vitejs/vite/issues/24432)) ([9a95c18](https://github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))
+
+### Miscellaneous Chores
+
+* **deps:** update rolldown-related dependencies ([#24528](https://github.com/vitejs/vite/issues/24528)) ([6b1b977](https://github.com/vitejs/vite/commit/6b1b9770f7c99de3742e80e382eae2f5958a376a))
+
 ## <small>[9.4.1](https://github.com/vitejs/vite/compare/create-vite%409.4.0...create-vite%409.4.1) (2026-12-14)</small>
 ### Bug Fixes
 

@@ -212,7 +212,7 @@ export interface DevEnvironmentOptions {
   warmup?: string[]
   /**
    * Pre-transform known direct imports
-   * defaults to true for the client environment, false for the rest
+   * @default true
    */
   preTransformRequests?: boolean
   /**
@@ -623,6 +623,24 @@ export interface ExperimentalOptions {
    */
   hmrPartialAccept?: boolean
   /**
+   * Preserve `import defer` during unbundled dev import analysis so module
+   * runner transforms can inspect the defer phase.
+   *
+   * A custom runner can receive the ESM output by setting
+   * `dev.moduleRunnerTransform` to `false` for its environment.
+   *
+   * @experimental
+   * @default false
+   */
+  preserveImportDefer?: boolean
+  /**
+   * Enable import attribute support.
+   *
+   * @experimental
+   * @default false
+   */
+  importAttributes?: boolean
+  /**
    * Enable full bundle mode during `serve`.
    *
    * This seeds the default for the client environment's `isBundled` option.
@@ -924,6 +942,8 @@ const configDefaults = Object.freeze({
     importGlobRestoreExtension: false,
     renderBuiltUrl: undefined,
     hmrPartialAccept: false,
+    preserveImportDefer: false,
+    importAttributes: false,
     bundledDev: false,
   },
   future: {
@@ -984,7 +1004,7 @@ export function resolveDevEnvironmentOptions(
     {
       ...configDefaults.dev,
       sourcemapIgnoreList: isInNodeModules,
-      preTransformRequests: preTransformRequest ?? consumer === 'client',
+      preTransformRequests: preTransformRequest ?? true,
       createEnvironment:
         environmentName === 'client'
           ? defaultCreateClientDevEnvironment
@@ -1018,6 +1038,7 @@ function resolveEnvironmentOptions(
   alias: Alias[],
   preserveSymlinks: boolean,
   forceOptimizeDeps: boolean | undefined,
+  importAttributes: boolean | undefined,
   logger: Logger,
   environmentName: string,
   isBuild: boolean,
@@ -1076,6 +1097,7 @@ function resolveEnvironmentOptions(
       options.optimizeDeps,
       resolve.preserveSymlinks,
       forceOptimizeDeps,
+      importAttributes,
       consumer,
       logger,
     ),
@@ -1288,6 +1310,7 @@ function resolveDepOptimizationOptions(
   optimizeDeps: DepOptimizationOptions | undefined,
   preserveSymlinks: boolean,
   forceOptimizeDeps: boolean | undefined,
+  importAttributes: boolean | undefined,
   consumer: 'client' | 'server' | undefined,
   logger: Logger,
 ): DepOptimizationOptions {
@@ -1431,6 +1454,13 @@ function resolveDepOptimizationOptions(
   rolldownOptions.resolve.symlinks ??= !preserveSymlinks
   rolldownOptions.output ??= {}
   rolldownOptions.output.topLevelVar ??= true
+
+  if (importAttributes) {
+    rolldownOptions.experimental = {
+      ...rolldownOptions.experimental,
+      importAttributes: true,
+    }
+  }
 
   return merged
 }
@@ -1785,6 +1815,7 @@ export async function resolveConfig(
       resolvedDefaultResolve.alias,
       resolvedDefaultResolve.preserveSymlinks,
       inlineConfig.forceOptimizeDeps,
+      config.experimental?.importAttributes,
       logger,
       environmentName,
       isBuild,
