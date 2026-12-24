@@ -876,6 +876,69 @@ describe('build', () => {
     })
   })
 
+  describe('html entry that is a symlink to a file outside root', () => {
+    const root = resolve(dirname, 'fixtures/symlinked-html-entry/root')
+
+    test('emits the html at its path in root', async () => {
+      const result = (await build({
+        root,
+        logLevel: 'silent',
+        build: { write: false },
+      })) as RolldownOutput
+
+      const html = result.output.find(
+        (o): o is OutputAsset =>
+          o.type === 'asset' && o.fileName.endsWith('.html'),
+      )
+      expect(html?.fileName).toBe('index.html')
+      expect(html?.source).toMatch(
+        /<script type="module" crossorigin src="\/assets\/index-[\w-]+\.js"><\/script>/,
+      )
+    })
+
+    test('uses the path in root for nested entries and relative base', async () => {
+      const htmlPaths: string[] = []
+      const result = (await build({
+        root,
+        base: './',
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'test:html-path',
+            transformIndexHtml: {
+              order: 'pre',
+              handler(_, ctx) {
+                htmlPaths.push(ctx.path)
+              },
+            },
+          },
+        ],
+        build: {
+          write: false,
+          rolldownOptions: {
+            input: {
+              index: resolve(root, 'index.html'),
+              nested: resolve(root, 'nested/index.html'),
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      expect(htmlPaths.sort()).toStrictEqual([
+        '/index.html',
+        '/nested/index.html',
+      ])
+      const nested = result.output.find(
+        (o): o is OutputAsset =>
+          o.type === 'asset' && o.fileName === 'nested/index.html',
+      )
+      expect(nested?.source).toMatch(
+        /<script type="module" crossorigin src="\.\.\/assets\/nested-[\w-]+\.js"><\/script>/,
+      )
+      expect(result.output.some((o) => o.fileName === 'index.html')).toBe(true)
+    })
+  })
+
   for (const suffix of ['?dpl=test', '#fragment']) {
     describe(`dynamic imports with ${suffix}`, () => {
       async function buildProject(library = false) {
