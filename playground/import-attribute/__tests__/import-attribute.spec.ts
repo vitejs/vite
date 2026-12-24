@@ -16,3 +16,7 @@ test('imports a file as bytes', async () => {
   expect(await page.textContent('.bytes')).toBe('91,34,207,128,34,93,10')
   expect(await page.getAttribute('.bytes', 'data-type')).toBe('Uint8Array')
 })
+
+test('imports a stylesheet as text', async () => {
+  expect(await page.textContent('.css')).toBe('.test {\n  color: red;\n}')
+})
