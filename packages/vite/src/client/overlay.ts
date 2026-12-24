@@ -214,8 +214,8 @@ kbd {
 
 .copy-button {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 2.5vh;
+  right: 4vw;
   z-index: 1;
   display: flex;
   align-items: center;
