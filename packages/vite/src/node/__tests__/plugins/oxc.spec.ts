@@ -14,6 +14,10 @@ describe('oxcPlugin', () => {
     const plugin = oxcPlugin(config)
     const environment = new PartialEnvironment('client', config)
     const transform = plugin.transform as any
+    const id = path.resolve(
+      import.meta.dirname,
+      './fixtures/oxc-tsconfigs/empty/bar.ts',
+    )
     const result = await transform.call(
       { environment },
       `
@@ -23,10 +27,8 @@ describe('oxcPlugin', () => {
           accessor value = 1
         }
       `,
-      path.resolve(
-        import.meta.dirname,
-        './fixtures/oxc-tsconfigs/empty/bar.ts',
-      ),
+      id,
+      { rawId: id, attributes: {} },
     )
 
     expect(result.code).not.toContain('@decorate')
@@ -38,6 +40,10 @@ describe('oxcPlugin', () => {
     const plugin = oxcPlugin(config)
     const environment = new PartialEnvironment('client', config)
     const transform = plugin.transform as any
+    const id = path.resolve(
+      import.meta.dirname,
+      './fixtures/oxc-tsconfigs/decorator-metadata/bar.ts',
+    )
     const result = await transform.call(
       { environment },
       `
@@ -46,10 +52,8 @@ describe('oxcPlugin', () => {
           method(@decorate value: string) { return value }
         }
       `,
-      path.resolve(
-        import.meta.dirname,
-        './fixtures/oxc-tsconfigs/decorator-metadata/bar.ts',
-      ),
+      id,
+      { rawId: id, attributes: {} },
     )
 
     expect(result.code).toContain('_decorateParam(0, decorate)')
