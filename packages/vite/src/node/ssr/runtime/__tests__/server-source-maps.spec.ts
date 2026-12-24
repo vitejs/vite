@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInThisContext } from 'node:vm'
 import { describe, expect, vi } from 'vitest'
@@ -374,7 +375,9 @@ describe('module runner with dev.sourcemapForDebugger disabled', () => {
     const id = resolvePath(import.meta.url, './fixtures/has-error-deep.ts')
     const meta = runner.evaluatedModules.getModuleById(id)!
       .meta as ViteFetchResult
-    expect(JSON.parse(meta.sourceMap!)).toHaveProperty('version', 3)
+    const sourceMap = JSON.parse(meta.sourceMap!)
+    expect(sourceMap).toHaveProperty('version', 3)
+    expect(sourceMap).not.toHaveProperty('sourcesContent')
     expect(meta.code).toContain('//# sourceURL=')
     expect(evaluator.evaluated.get(id)).not.toContain(SOURCEMAPPING_URL)
   })
@@ -426,8 +429,16 @@ describe('module runner with dev.sourcemapForDebugger disabled', () => {
     const url = '/fixtures/throws-error-method.ts'
     const options = { separateSourceMap: true }
     const first = await environment.fetchModule(url, undefined, options)
-    await environment.fetchModule(url)
+    const inlined = await environment.fetchModule(url)
     const afterInline = await environment.fetchModule(url, undefined, options)
+
+    // debuggers show the sources from the inlined map
+    const [, inlinedMap] = (inlined as ViteFetchResult).code.split(
+      inlineMapComment,
+    )
+    expect(
+      JSON.parse(Buffer.from(inlinedMap, 'base64').toString()).sourcesContent,
+    ).toStrictEqual([readFileSync(throwsErrorMethod, 'utf-8')])
 
     expect(afterInline).toHaveProperty('code', (first as ViteFetchResult).code)
     expect(afterInline).toHaveProperty(

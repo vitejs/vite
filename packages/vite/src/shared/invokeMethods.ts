@@ -75,7 +75,8 @@ export interface ViteFetchResult {
   /**
    * Source map of `code` as a JSON string. Set when the runner asked for
    * `separateSourceMap` and the environment's `dev.sourcemapForDebugger` is
-   * disabled, in which case `code` has no inline source map.
+   * disabled, in which case `code` has no inline source map. It has no
+   * `sourcesContent`.
    */
   sourceMap?: string
 }

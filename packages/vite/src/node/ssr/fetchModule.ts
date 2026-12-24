@@ -359,7 +359,11 @@ function separateSourceMap(
   const separated = {
     startOffset,
     code: isInlined ? code.slice(0, trailer) : withSourceURL(id, code),
-    sourceMap: JSON.stringify(offsetSourceMap(map, startOffset)),
+    // runners only map positions, so they don't need a copy of the sources
+    sourceMap: JSON.stringify({
+      ...offsetSourceMap(map, startOffset),
+      sourcesContent: undefined,
+    }),
   }
   separatedSourceMaps.set(result, separated)
   return separated
