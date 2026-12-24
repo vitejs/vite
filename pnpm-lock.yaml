@@ -1142,6 +1142,14 @@ importers:
         specifier: file:./import-attribute-dep
         version: file:playground/import-attribute/import-attribute-dep
 
+  playground/import-attribute-false:
+    dependencies:
+      '@vitejs/test-import-attribute-false-dep':
+        specifier: file:./import-attribute-dep
+        version: file:playground/import-attribute-false/import-attribute-dep
+
+  playground/import-attribute-false/import-attribute-dep: {}
+
   playground/import-attribute/import-attribute-dep: {}
 
   playground/js-sourcemap:
@@ -4847,6 +4855,9 @@ packages:
 
   '@vitejs/test-import-attribute-dep@file:playground/import-attribute/import-attribute-dep':
     resolution: {directory: playground/import-attribute/import-attribute-dep, type: directory}
+
+  '@vitejs/test-import-attribute-false-dep@file:playground/import-attribute-false/import-attribute-dep':
+    resolution: {directory: playground/import-attribute-false/import-attribute-dep, type: directory}
 
   '@vitejs/test-import-builtin@file:playground/ssr-deps/import-builtin-cjs':
     resolution: {directory: playground/ssr-deps/import-builtin-cjs, type: directory}
@@ -10302,6 +10313,8 @@ snapshots:
       object-assigned-exports: '@vitejs/test-object-assigned-exports@file:playground/ssr-deps/object-assigned-exports'
 
   '@vitejs/test-import-attribute-dep@file:playground/import-attribute/import-attribute-dep': {}
+
+  '@vitejs/test-import-attribute-false-dep@file:playground/import-attribute-false/import-attribute-dep': {}
 
   '@vitejs/test-import-builtin@file:playground/ssr-deps/import-builtin-cjs': {}
 

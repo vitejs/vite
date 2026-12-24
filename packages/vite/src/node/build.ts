@@ -694,6 +694,9 @@ export function resolveRolldownOptions(
     experimental: {
       ...options.rolldownOptions.experimental,
       viteMode: true,
+      importAttributes:
+        environment.config.experimental.importAttributes ||
+        options.rolldownOptions.experimental?.importAttributes,
       chunkImportMap: options.chunkImportMap
         ? {
             ...(typeof options.rolldownOptions.experimental?.chunkImportMap ===
