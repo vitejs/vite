@@ -23,6 +23,7 @@ import {
 import type { PartialEnvironment } from '../baseEnvironment'
 import {
   createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   toOutputFilePathInJS,
 } from '../build'
 import type { ResolvedConfig } from '../config'
@@ -130,10 +131,6 @@ export function renderAssetUrlInJS(
   code: string,
 ): MagicString | undefined {
   const { environment } = pluginContext
-  const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-    opts.format,
-    environment.config.isWorker,
-  )
 
   let match: RegExpExecArray | null
   let s: MagicString | undefined
@@ -152,17 +149,17 @@ export function renderAssetUrlInJS(
     const [full, referenceId, urlId] = match
     const file = pluginContext.getFileName(referenceId)
     chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
-    const replacement = toOutputFilePathInJS(
-      environment,
-      file + getAssetUrlPostfix(environment, urlId),
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      getAssetUrlPostfix(environment, urlId),
       'asset',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -177,17 +174,18 @@ export function renderAssetUrlInJS(
     s ||= new MagicString(code)
     const [full, hash] = match
     const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-    const replacement = toOutputFilePathInJS(
-      environment,
-      publicUrl,
+    const { file, postfix } = splitFileAndPostfix(publicUrl)
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      postfix,
       'public',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -335,28 +333,25 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
             }
             files.add(cleanUrl(fileName))
 
-            const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-              format,
-              environment.config.isWorker,
-            )
             const metadata = urlId
               ? fileUrlMetadata.get(environment)?.get(urlId)
               : undefined
             if (metadata?.asFileUrl) {
-              return toRelativeRuntime(fileName, chunkId).runtime
+              return createToImportMetaURLBasedRelativeRuntime(
+                format,
+                environment.config.isWorker,
+              )(fileName, chunkId).runtime
             }
-            const replacement = toOutputFilePathInJS(
-              environment,
-              fileName + (metadata?.postfix ?? ''),
+            const replacement = renderAssetOutputUrlInJS(
+              this,
+              fileName,
+              metadata?.postfix ?? '',
               'asset',
               chunkId,
-              'js',
-              toRelativeRuntime,
+              format,
             )
             return typeof replacement === 'string'
-              ? JSON.stringify(
-                  unescapeHashPlaceholders(encodeURIPath(replacement)),
-                )
+              ? JSON.stringify(unescapeHashPlaceholders(replacement))
               : replacement.runtime
           },
 

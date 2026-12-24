@@ -64,7 +64,7 @@ modulePreload: {
 }
 ```
 
-The resolved dependency paths can be further modified using [`experimental.renderBuiltUrl`](../guide/build.md#advanced-base-options).
+The resolved dependency paths can be further modified using the [`renderBuiltUrl` plugin hook or `experimental.renderBuiltUrl` config option](../guide/build.md#advanced-base-options).
 
 ## build.polyfillModulePreload
 

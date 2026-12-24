@@ -38,15 +38,21 @@ import type { LightningCSSOptions } from '#types/internal/lightningcssOptions'
 import type { CustomPluginOptionsVite } from '#types/metadata'
 import { type DevEnvironment } from '..'
 import { NULL_BYTE_PLACEHOLDER } from '../../shared/constants'
-import { cleanUrl, isWindows, joinUrlSegments, slash } from '../../shared/utils'
+import {
+  cleanUrl,
+  isWindows,
+  joinUrlSegments,
+  slash,
+  splitFileAndPostfix,
+} from '../../shared/utils'
 import { PartialEnvironment } from '../baseEnvironment'
 import {
-  createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   resolveUserExternal,
   toOutputFilePathInCss,
-  toOutputFilePathInJS,
 } from '../build'
 import type { LibraryOptions } from '../build'
+import { renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,
@@ -113,6 +119,7 @@ import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
 import { getChunkOriginalFileName } from './manifest'
 import { IIFE_BEGIN_RE, UMD_BEGIN_RE } from './oxc'
+import { getBuiltImportRewrites } from './renderBuiltImports'
 
 const decoder = new TextDecoder()
 // const debug = createDebugger('vite:css')
@@ -840,19 +847,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
               // replace asset url references with resolved url.
               chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
-                const filename =
-                  this.getFileName(fileHash) +
-                  getAssetUrlPostfix(this.environment, urlId)
-                chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                return encodeURIPath(
-                  toOutputFilePathInCss(
+                const filename = this.getFileName(fileHash)
+                const postfix = getAssetUrlPostfix(this.environment, urlId)
+                chunk.viteMetadata!.importedAssets.add(filename)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
                     filename,
-                    'asset',
-                    cssAssetName,
-                    'css',
-                    config,
+                    postfix,
+                    { type: 'asset', hostId: cssAssetName, hostType: 'css' },
                     toRelative,
-                  ),
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      filename + postfix,
+                      'asset',
+                      cssAssetName,
+                      'css',
+                      config,
+                      toRelative,
+                    ),
+                  )
                 )
               })
               // resolve public URL from CSS paths
@@ -861,15 +876,25 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               )
               chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
                 const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-                return encodeURIPath(
-                  toOutputFilePathInCss(
-                    publicUrl,
-                    'public',
-                    cssAssetName,
-                    'css',
-                    config,
-                    () => `${relativePathToPublicFromCSS}/${publicUrl}`,
-                  ),
+                const { file, postfix } = splitFileAndPostfix(publicUrl)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
+                    file,
+                    postfix,
+                    { type: 'public', hostId: cssAssetName, hostType: 'css' },
+                    toRelative,
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      publicUrl,
+                      'public',
+                      cssAssetName,
+                      'css',
+                      config,
+                      () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+                    ),
+                  )
                 )
               })
               return chunkCSS
@@ -934,11 +959,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               ),
             )
             if (urlEmitTasks.length > 0) {
-              const toRelativeRuntime =
-                createToImportMetaURLBasedRelativeRuntime(
-                  opts.format,
-                  config.isWorker,
-                )
               s ||= new MagicString(code)
 
               for (const {
@@ -957,17 +977,17 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
                 const filename = this.getFileName(referenceId)
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                const replacement = toOutputFilePathInJS(
-                  this.environment,
+                const replacement = renderAssetOutputUrlInJS(
+                  this,
                   filename,
+                  '',
                   'asset',
                   chunk.fileName,
-                  'js',
-                  toRelativeRuntime,
+                  opts.format,
                 )
                 const replacementString =
                   typeof replacement === 'string'
-                    ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+                    ? JSON.stringify(replacement).slice(1, -1)
                     : `"+${replacement.runtime}+"`
                 s.update(start, end, replacementString)
               }
@@ -1258,6 +1278,14 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
         let importMapReverseMapping: Record<string, string> | undefined
         if (importMap) {
+          for (const [key, file] of Object.entries(importMap.mapping)) {
+            if (pureCssChunkNameSet.has(file)) {
+              delete importMap.content.imports[
+                this.environment.config.base + key
+              ]
+            }
+          }
+          importMap.asset.source = JSON.stringify(importMap.content)
           importMapReverseMapping = Object.fromEntries(
             Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
           )
@@ -1266,6 +1294,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           const chunk = bundle[file]
           if (chunk.type === 'chunk') {
             const importedPureCssChunkNames: string[] = []
+            const rewrittenSpecifiers: string[] = []
+            const rewrites = getBuiltImportRewrites(this, chunk.fileName)
             // remove pure css chunk from other chunk's imports,
             // and also register the emitted CSS files under the importer
             // chunks instead.
@@ -1280,17 +1310,29 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 importedAssets.forEach((file) =>
                   chunk.viteMetadata!.importedAssets.add(file),
                 )
-                importedPureCssChunkNames.push(
-                  importMapReverseMapping?.[file] ?? file,
-                )
+                const specifier = rewrites.find(
+                  (rewrite) =>
+                    rewrite.type === 'static-import' && rewrite.target === file,
+                )?.rendered
+                if (specifier === undefined) {
+                  importedPureCssChunkNames.push(
+                    importMapReverseMapping?.[file] ?? file,
+                  )
+                } else {
+                  rewrittenSpecifiers.push(specifier)
+                }
                 return false
               }
               return true
             })
-            if (importedPureCssChunkNames.length) {
+            if (
+              importedPureCssChunkNames.length ||
+              rewrittenSpecifiers.length
+            ) {
               chunk.code = getEmptyChunkReplacer(
                 importedPureCssChunkNames,
                 opts.format,
+                rewrittenSpecifiers,
               )(chunk.code, chunk.fileName)
             }
           }
@@ -1317,6 +1359,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           }
 
           removedPureCssFiles.set(fileName, emptyJsPlaceholder)
+          // The emitted import can still use the stable name after its map entry is removed.
+          const stableName = importMapReverseMapping?.[fileName]
+          if (stableName)
+            removedPureCssFiles.set(stableName, emptyJsPlaceholder)
           delete bundle[fileName]
           delete bundle[`${fileName}.map`]
         })
@@ -1446,6 +1492,7 @@ function isCssScopeToRendered(
 export function getEmptyChunkReplacer(
   pureCssChunkNames: string[],
   outputFormat: InternalModuleFormat,
+  rewrittenSpecifiers: string[] = [],
 ): (code: string, chunkFileName: string) => string {
   return (code, chunkFileName) => {
     // match the path of each pure css chunk relative to this chunk, so that
@@ -1458,6 +1505,11 @@ export function getEmptyChunkReplacer(
           ? escapeRegex(importPath)
           : `(?:\\./)?${escapeRegex(importPath)}`
       })
+      .concat(
+        rewrittenSpecifiers.map((specifier) =>
+          escapeRegex(JSON.stringify(specifier).slice(1, -1)),
+        ),
+      )
       .join('|')
 
     // for cjs, require calls might be chained by minifier using the comma operator.
