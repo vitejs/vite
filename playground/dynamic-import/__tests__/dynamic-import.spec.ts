@@ -6,6 +6,7 @@ import {
   isBuild,
   isBundled,
   page,
+  readFile,
   serverLogs,
 } from '~utils'
 
@@ -111,6 +112,22 @@ test('should load dynamic import with vars raw', async () => {
   await expect
     .poll(() => page.textContent('.dynamic-import-with-vars-raw'))
     .toMatch('export function hello()')
+})
+
+test('should load dynamic import with vars and import attributes', async () => {
+  const source = readFile('alias/hello.js')
+  await expect
+    .poll(async () => {
+      const output = await page.textContent('.dynamic-import-with-attributes')
+      return output ? JSON.parse(output) : undefined
+    })
+    .toStrictEqual({
+      relative: source,
+      alias: source,
+      legacy: source,
+      repeated: 'hello',
+      withAndAssert: source,
+    })
 })
 
 test('should load dynamic import with vars url', async () => {
