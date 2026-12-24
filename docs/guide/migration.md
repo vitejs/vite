@@ -108,13 +108,11 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   oxc: {
     include: /\.m?[jt]sx?$/,
-    // Skip .js and .mjs files in node_modules, as Vite does by default
+    // Still skip .js and .mjs files in node_modules
     exclude: /\/node_modules\/.*\.m?js$/,
   },
 })
 ```
-
-With [`build.target: 'esnext'`](/config/build-options#build-target), the build output keeps the decorators unless you set `oxc.decorator.lower: true`. `.js` and `.mjs` files then need the `include` and `exclude` above for the build too.
 
 :::
 
