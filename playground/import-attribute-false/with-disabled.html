@@ -1,0 +1,16 @@
+<h1>Import attributes disabled</h1>
+
+<p class="glob-result"></p>
+<p class="vars-result"></p>
+
+<script type="module">
+  const globbed = import.meta.glob('./data.json', { with: { type: 'text' } })
+  const globModule = await globbed['./data.json']()
+  document.querySelector('.glob-result').textContent = globModule.foo
+
+  const name = 'data'
+  const varsModule = await import(`./dir/${name}.json`, {
+    with: { type: 'json' },
+  })
+  document.querySelector('.vars-result').textContent = varsModule.foo
+</script>

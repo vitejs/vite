@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Logger } from '../../../logger'
 import { transformGlobImport } from '../../../plugins/importMetaGlob'
 import { transformWithOxc } from '../../../plugins/oxc'
 
@@ -23,8 +24,34 @@ describe('fixture', async () => {
     const code = await fs.readFile(id, 'utf-8')
 
     expect(
-      (await transformGlobImport(code, id, root, resolveId))?.s.toString(),
+      (
+        await transformGlobImport(
+          code,
+          id,
+          root,
+          resolveId,
+          false,
+          undefined,
+          true,
+        )
+      )?.s.toString(),
     ).toMatchSnapshot()
+  })
+
+  it('ignores import attributes when `experimental.importAttributes` is disabled', async () => {
+    const id = resolve(root, './fixture-a/import-attributes.js')
+    const code = await fs.readFile(id, 'utf-8')
+    const logger = { warn: vi.fn() } as unknown as Logger
+
+    expect(
+      (
+        await transformGlobImport(code, id, root, resolveId, false, logger)
+      )?.s.toString(),
+    ).toMatchSnapshot()
+    expect(logger.warn).toHaveBeenCalledTimes(2)
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('experimental.importAttributes'),
+    )
   })
 
   it('preserve line count', async () => {
