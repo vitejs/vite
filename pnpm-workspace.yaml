@@ -77,7 +77,6 @@ trustPolicyExclude:
   - semver@6.3.1
 lockfile:
   format: v13
-dedupePeers: true
 permissions:
   tsdown:
     skills: false
