@@ -235,7 +235,12 @@ export class ErrorOverlay extends HTMLElement {
 
     const [file] = (err.loc?.file || err.id || 'unknown file').split(`?`)
     if (err.loc) {
-      this.text('.file', `${file}:${err.loc.line}:${err.loc.column}`, links)
+      this.text(
+        '.file',
+        // loc.column is 0-based, convert to 1-based for editors
+        `${file}:${err.loc.line}:${err.loc.column + 1}`,
+        links,
+      )
     } else if (err.id) {
       this.text('.file', file)
     }

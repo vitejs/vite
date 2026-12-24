@@ -28,7 +28,9 @@ export function buildErrorMessage(
   includeStack = true,
 ): string {
   if (err.plugin) args.push(`  Plugin: ${colors.magenta(err.plugin)}`)
-  const loc = err.loc ? `:${err.loc.line}:${err.loc.column}` : ''
+  // loc.column is 0-based, convert to 1-based so file:line:column links
+  // are interpreted correctly by terminals and editors
+  const loc = err.loc ? `:${err.loc.line}:${err.loc.column + 1}` : ''
   if (err.id) args.push(`  File: ${colors.cyan(err.id)}${loc}`)
   if (err.frame) args.push(colors.yellow(pad(err.frame)))
   if (includeStack && err.stack) args.push(pad(cleanStack(err.stack)))
