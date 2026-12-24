@@ -74,26 +74,6 @@ minimumReleaseAgeExclude:
   # other
   - '@vitejs/devtools'
   - '@vitejs/devtools-*'
-  - sass-embedded-all-unknown@2.0.0
-  - sass-embedded-android-arm64@2.0.0
-  - sass-embedded-android-arm@2.0.0
-  - sass-embedded-android-riscv64@2.0.0
-  - sass-embedded-android-x64@2.0.0
-  - sass-embedded-darwin-arm64@2.0.0
-  - sass-embedded-darwin-x64@2.0.0
-  - sass-embedded-linux-arm64@2.0.0
-  - sass-embedded-linux-arm@2.0.0
-  - sass-embedded-linux-musl-arm64@2.0.0
-  - sass-embedded-linux-musl-arm@2.0.0
-  - sass-embedded-linux-musl-riscv64@2.0.0
-  - sass-embedded-linux-musl-x64@2.0.0
-  - sass-embedded-linux-riscv64@2.0.0
-  - sass-embedded-linux-x64@2.0.0
-  - sass-embedded-unknown-all@2.0.0
-  - sass-embedded-win32-arm64@2.0.0
-  - sass-embedded-win32-x64@2.0.0
-  - sass-embedded@2.0.0
-  - sass@2.0.0
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
