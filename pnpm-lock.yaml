@@ -183,7 +183,6 @@ snapshots:
 		"autoInstallPeers": false,
 		"dedupeInjectedDeps": false,
 		"dedupePeerDependents": true,
-		"dedupePeers": true,
 		"excludeLinksFromLockfile": false,
 		"linkWorkspacePackages": false,
 		"overrides": {
