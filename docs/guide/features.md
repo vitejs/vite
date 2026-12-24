@@ -950,3 +950,8 @@ By utilizing the import maps feature, this issue can be avoided. When this optim
 Note that this optimization currently does not apply to CSS and assets. If you update an asset, the chunks that reference it will be invalidated. That said, the invalidation would not cascade and the chunk importing the invalidated chunk would not be invalidated.
 
 To enable this feature, set [`build.chunkImportMap`](/config/build-options.md#build-chunkimportmap) to `true`.
+
+To include only selected chunks in the import map, configure
+[`experimental.chunkImportMap.include`](https://rolldown.rs/reference/InputOptions.experimental#chunkimportmap)
+through `build.rolldownOptions`. This requires `build.chunkImportMap` to be
+enabled. Chunks not included continue to use content-hashed filenames.
