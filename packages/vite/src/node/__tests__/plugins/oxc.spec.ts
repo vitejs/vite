@@ -9,6 +9,52 @@ import {
 } from '../../plugins/oxc'
 
 describe('oxcPlugin', () => {
+  test('lowers standard decorators and auto-accessors by default', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      `
+        function decorate() {}
+        export class Example {
+          @decorate method() {}
+          accessor value = 1
+        }
+      `,
+      path.resolve(
+        import.meta.dirname,
+        './fixtures/oxc-tsconfigs/empty/bar.ts',
+      ),
+    )
+
+    expect(result.code).not.toContain('@decorate')
+    expect(result.code).not.toContain('accessor value')
+  })
+
+  test('uses legacy decorators when tsconfig enables experimentalDecorators', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment },
+      `
+        function decorate() {}
+        export class Example {
+          method(@decorate value: string) { return value }
+        }
+      `,
+      path.resolve(
+        import.meta.dirname,
+        './fixtures/oxc-tsconfigs/decorator-metadata/bar.ts',
+      ),
+    )
+
+    expect(result.code).toContain('_decorateParam(0, decorate)')
+  })
+
   test('preserves the language of modules with extensions in queries', async () => {
     const config = await resolveConfig(
       {

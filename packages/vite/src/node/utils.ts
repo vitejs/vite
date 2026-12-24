@@ -1743,7 +1743,8 @@ function mergeConfigRecursively(
     } else if (
       (((key === 'noExternal' || key === 'external') &&
         (rootPath === 'ssr' || rootPath === 'resolve')) ||
-        (key === 'allowedHosts' && rootPath === 'server')) &&
+        (key === 'allowedHosts' &&
+          (rootPath === 'server' || rootPath === 'preview'))) &&
       (existing === true || value === true)
     ) {
       merged[key] = true
