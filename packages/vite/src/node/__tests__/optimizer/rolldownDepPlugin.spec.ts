@@ -20,7 +20,7 @@ function createRolldownDepPlugins(cacheDir: string) {
     getTopLevelConfig: () => baseConfig,
   } as any
 
-  return rolldownDepPlugin(mockEnvironment, {}, [])
+  return rolldownDepPlugin(mockEnvironment, {}, [], 'browser')
 }
 
 async function createRolldownDepPluginTransform(cacheDir: string) {

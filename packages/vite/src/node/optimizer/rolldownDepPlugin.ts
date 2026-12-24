@@ -7,7 +7,7 @@ import { cleanUrl, isWindows } from '../../shared/utils'
 import { JS_TYPES_RE, KNOWN_ASSET_TYPES } from '../constants'
 import type { Environment } from '../environment'
 import { createBackCompatIdResolver } from '../idResolver'
-import type { PackageCache } from '../packages'
+import { type PackageCache, findNearestPackageData } from '../packages'
 import { assetImportMetaUrlRE } from '../plugins/assetImportMetaUrl'
 import { isModuleCSSRequest } from '../plugins/css'
 import { hasViteIgnoreRE } from '../plugins/importAnalysis'
@@ -19,6 +19,7 @@ import {
   isCSSRequest,
   isDataUrl,
   isExternalUrl,
+  isInNodeModules,
   isNodeBuiltin,
   moduleListContains,
   normalizePath,
@@ -62,6 +63,7 @@ export function rolldownDepPlugin(
   environment: Environment,
   qualified: Record<string, string>,
   external: string[],
+  platform: 'node' | 'browser' | 'neutral',
 ): RolldownPlugin[] {
   const { isProduction } = environment.config
   const { extensions } = environment.config.optimizeDeps
@@ -75,6 +77,18 @@ export function rolldownDepPlugin(
   // and it's unlikely for the core Vite process to traverse into node_modules again
   const esmPackageCache: PackageCache = new Map()
   const cjsPackageCache: PackageCache = new Map()
+
+  const esmServableExtensions = new Set(['.mjs', '.mts', '.ts', '.tsx', '.jsx'])
+  const isServableAsEsm = (id: string): boolean => {
+    const ext = path.extname(cleanUrl(id))
+    if (ext === '.js') {
+      return (
+        findNearestPackageData(path.dirname(id), esmPackageCache)?.data.type ===
+        'module'
+      )
+    }
+    return esmServableExtensions.has(ext)
+  }
 
   const resolveAssets = (resolved: string, kind: ImportKind) => {
     if (kind === 'require-call') {
@@ -252,6 +266,20 @@ export function rolldownDepPlugin(
           // use vite's own resolver
           const resolved = await resolve(id, importer, kind)
           if (resolved) {
+            // externalize linked packages instead of inlining them, otherwise
+            // they'd be duplicated with the copy served by the dev server (#18947)
+            if (
+              path.isAbsolute(resolved) &&
+              !isInNodeModules(resolved) &&
+              !(flattenId(id) in qualified) &&
+              isServableAsEsm(resolved)
+            ) {
+              if (kind === 'require-call' && platform === 'browser') {
+                // convert require to an import via the CJS external facade
+                return { id: cjsExternalFacadeNamespace + resolved }
+              }
+              return { id: resolved, external: 'absolute' }
+            }
             return resolveResult(id, resolved, kind)
           }
         },
@@ -408,7 +436,10 @@ export function rolldownCjsExternalPlugin(
   // converting to `import` would be necessary to make the code work
   platform satisfies 'browser'
 
-  const filter = new RegExp(externals.map(matchesEntireLine).join('|'))
+  const filters = [prefixRegex(nonFacadePrefix)]
+  if (externals.length) {
+    filters.push(new RegExp(externals.map(matchesEntireLine).join('|')))
+  }
 
   const packageCache: PackageCache = new Map()
   const resolveRequire = createBackCompatIdResolver(
@@ -419,7 +450,7 @@ export function rolldownCjsExternalPlugin(
   return {
     name: 'cjs-external',
     resolveId: {
-      filter: { id: [prefixRegex(nonFacadePrefix), filter] },
+      filter: { id: filters },
       async handler(id, importer, options) {
         if (id.startsWith(nonFacadePrefix)) {
           return {
