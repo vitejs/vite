@@ -85,11 +85,7 @@ export interface BundledDevControl {
    * no queued update and no pull of dropped factories left
    */
   settle: (runner?: ModuleRunner) => Promise<void>
-  /**
-   * Starts another runner. Its client registers now, so it gets only the
-   * pushes from now on. Close the fixture runner first: all runners get the
-   * pushes of every client, as they share the HMR channel.
-   */
+  /** Starts another runner, which connects now */
   openRunner: () => ModuleRunner
 }
 

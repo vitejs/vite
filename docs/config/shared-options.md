@@ -463,6 +463,8 @@ Configures Lightning CSS. Full transform options can be found in [the Lightning 
 
 Whether to support named imports from `.json` files.
 
+When import attributes are enabled, imports with `with { type: 'json' }` only expose the default export, regardless of this setting.
+
 ## json.stringify
 
 - **Type:** `boolean | 'auto'`

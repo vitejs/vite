@@ -18,6 +18,7 @@ import type {
 import type { ESTree } from 'rolldown/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import type { BuildAppEndHook, BuildAppHook, BuildAppStartHook } from './build'
+import type { RenderBuiltUrlHook, RenderBuiltUrlType } from './builtUrl'
 import type {
   ConfigEnv,
   EnvironmentOptions,
@@ -359,6 +360,16 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
    */
   transformIndexHtml?: IndexHtmlTransform
   /**
+   * Transform the specifier for a built URL. Each handler receives the
+   * specifier returned by the preceding handler in hook order.
+   *
+   * @experimental
+   */
+  renderBuiltUrl?: ObjectHook<
+    RenderBuiltUrlHook,
+    { filter?: { type?: RenderBuiltUrlType[] } }
+  >
+  /**
    * Build Environments
    *
    * @experimental
@@ -441,6 +452,7 @@ const ignoredEnvironmentPluginHooks = [
   'configEnvironment',
   'configureServer',
   'configResolved',
+  'renderBuiltUrl',
 ] as const
 
 export async function resolveEnvironmentPlugins(

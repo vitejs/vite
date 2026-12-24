@@ -13,6 +13,7 @@ import type {
   OutputChunk,
   OutputOptions,
   PluginContext,
+  RenderedBundle,
   RenderedChunk,
   RolldownBuild,
   RolldownOptions,
@@ -31,6 +32,11 @@ import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
 import { joinUrlSegments } from '../shared/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import { BaseEnvironment } from './baseEnvironment'
+import {
+  isRelativeBuiltUrl,
+  relativeBuiltUrl,
+  renderBuiltAssetUrl,
+} from './builtUrl'
 import type {
   EnvironmentOptions,
   InlineConfig,
@@ -61,6 +67,7 @@ import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
 import { type LicenseOptions, licensePlugin } from './plugins/license'
 import { type Manifest, manifestPlugin } from './plugins/manifest'
 import { prepareOutDirPlugin } from './plugins/prepareOutDir'
+import { renderBuiltImportsPlugin } from './plugins/renderBuiltImports'
 import { buildReporterPlugin } from './plugins/reporter'
 import { type TerserOptions, terserPlugin } from './plugins/terser'
 import { webWorkerPostPlugin } from './plugins/worker'
@@ -75,6 +82,7 @@ import {
   asyncFlatten,
   createDebugger,
   displayTime,
+  encodeURIPath,
   getPkgName,
   mergeConfig,
   mergeWithDefaults,
@@ -534,6 +542,7 @@ export function resolveBuildPlugins(config: ResolvedConfig): {
   return {
     pre: [
       ...(isBuild && !config.isWorker ? [prepareOutDirPlugin()] : []),
+      ...(isBuild ? [renderBuiltImportsPlugin()] : []),
       perEnvironmentPlugin(
         'vite:rollup-options-plugins',
         async (environment) => {
@@ -694,6 +703,9 @@ export function resolveRolldownOptions(
     experimental: {
       ...options.rolldownOptions.experimental,
       viteMode: true,
+      importAttributes:
+        environment.config.experimental.importAttributes ||
+        options.rolldownOptions.experimental?.importAttributes,
       chunkImportMap: options.chunkImportMap
         ? {
             ...(typeof options.rolldownOptions.experimental?.chunkImportMap ===
@@ -1515,8 +1527,12 @@ function wrapEnvironmentHook<HookName extends keyof Plugin>(
     if (hookName === 'augmentChunkHash') {
       injectChunkMetadata(chunkMetadataMap, args[0])
     }
-    if (hookName === 'generateBundle' || hookName === 'writeBundle') {
-      const bundle = args[1] as OutputBundle
+    if (
+      hookName === 'renderBundle' ||
+      hookName === 'generateBundle' ||
+      hookName === 'writeBundle'
+    ) {
+      const bundle = args[1] as RenderedBundle | OutputBundle
       for (const chunk of Object.values(bundle)) {
         injectChunkMetadata(chunkMetadataMap, chunk)
       }
@@ -1681,9 +1697,9 @@ function escapeId(id: string): string {
 
 const getResolveUrl = (path: string, URL = 'URL') => `new ${URL}(${path}).href`
 
-const getRelativeUrlFromDocument = (relativePath: string, umd = false) =>
+const getRelativeUrlFromDocument = (relativeUrl: string, umd = false) =>
   getResolveUrl(
-    `'${escapeId(partialEncodeURIPath(relativePath))}', ${
+    `'${escapeId(relativeUrl)}', ${
       umd ? `typeof document === 'undefined' ? location.href : ` : ''
     }document.currentScript && document.currentScript.tagName.toUpperCase() === 'SCRIPT' && document.currentScript.src || document.baseURI`,
   )
@@ -1694,9 +1710,12 @@ const getFileUrlFromFullPath = (path: string) =>
 const getFileUrlFromRelativePath = (path: string) =>
   getFileUrlFromFullPath(`__dirname + '/${escapeId(path)}'`)
 
+const getFileUrlFromRelativeUrl = (url: string) =>
+  getResolveUrl(`'${escapeId(url)}', ${getFileUrlFromFullPath('__filename')}`)
+
 const relativeUrlMechanisms: Record<
   InternalModuleFormat,
-  (relativePath: string) => string
+  (relativePath: string, encoded?: boolean) => string
 > = {
   // amd: (relativePath) => {
   //   if (relativePath[0] !== '.') relativePath = './' + relativePath
@@ -1704,34 +1723,44 @@ const relativeUrlMechanisms: Record<
   //     `require.toUrl('${escapeId(relativePath)}'), document.baseURI`,
   //   )
   // },
-  cjs: (relativePath) =>
-    `(typeof document === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath)})`,
-  es: (relativePath) =>
+  cjs: (relativePath, encoded) =>
+    `(typeof document === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath))})`,
+  es: (relativePath, encoded) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', import.meta.url`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', import.meta.url`,
     ),
-  iife: (relativePath) => getRelativeUrlFromDocument(relativePath),
+  iife: (relativePath, encoded) =>
+    getRelativeUrlFromDocument(
+      encoded ? relativePath : partialEncodeURIPath(relativePath),
+    ),
   // NOTE: make sure rollup generate `module` params
   // system: (relativePath) =>
   //   getResolveUrl(
   //     `'${escapeId(partialEncodeURIPath(relativePath))}', module.meta.url`,
   //   ),
-  umd: (relativePath) =>
-    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath, true)})`,
+  umd: (relativePath, encoded) =>
+    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath), true)})`,
 }
 /* end of copy */
 
 const customRelativeUrlMechanisms = {
   ...relativeUrlMechanisms,
-  'worker-iife': (relativePath) =>
+  'worker-iife': (relativePath, encoded = false) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', self.location.href`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', self.location.href`,
     ),
-} as const satisfies Record<string, (relativePath: string) => string>
+} as const satisfies Record<
+  string,
+  (relativePath: string, encoded?: boolean) => string
+>
 
 export type RenderBuiltAssetUrl = (
   filename: string,
@@ -1780,6 +1809,39 @@ export function toOutputFilePathInJS(
     return toRelative(filename, hostId)
   }
   return joinUrlSegments(decodedBase, filename)
+}
+
+export function renderAssetOutputUrlInJS(
+  context: PluginContext,
+  filename: string,
+  postfix: string,
+  type: 'asset' | 'public',
+  hostId: string,
+  format: InternalModuleFormat,
+): string | { runtime: string } {
+  const { environment } = context
+  const isWorker = environment.config.isWorker
+  const rendered = renderBuiltAssetUrl(
+    context,
+    filename,
+    postfix,
+    { type, hostId, hostType: 'js' },
+    relativeBuiltUrl,
+  )
+  if (rendered !== undefined) {
+    if (!isRelativeBuiltUrl(rendered)) return rendered
+    const formatKey = isWorker && format === 'iife' ? 'worker-iife' : format
+    return { runtime: customRelativeUrlMechanisms[formatKey](rendered, true) }
+  }
+  const url = toOutputFilePathInJS(
+    environment,
+    filename + postfix,
+    type,
+    hostId,
+    'js',
+    createToImportMetaURLBasedRelativeRuntime(format, isWorker),
+  )
+  return typeof url === 'string' ? encodeURIPath(url) : url
 }
 
 export function createToImportMetaURLBasedRelativeRuntime(
