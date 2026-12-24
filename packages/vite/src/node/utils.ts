@@ -1152,13 +1152,14 @@ export function resolveServerUrls(
       ;(nInterface ?? [])
         .filter((detail) => detail.address && detail.family === 'IPv4')
         .forEach((detail) => {
-          let host = detail.address.replace('127.0.0.1', hostname.name)
+          let host =
+            detail.address === '127.0.0.1' ? hostname.name : detail.address
           // ipv6 host
           if (host.includes(':')) {
             host = `[${host}]`
           }
           const url = `${protocol}://${host}:${port}${base}`
-          if (detail.address.includes('127.0.0.1')) {
+          if (detail.address.startsWith('127.')) {
             local.push(url)
           } else {
             network.push(url)
