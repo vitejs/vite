@@ -123,7 +123,7 @@
     "rolldown-plugin-dts": "^0.31.3",
     "rollup": "^4.59.0",
     "rollup-plugin-license": "^3.8.0",
-    "sass": "^1.109.0",
+    "sass": "^2.3.0",
     "sass-embedded": "^1.109.0",
     "sirv": "^3.0.2",
     "std-env": "^4.3.0",
