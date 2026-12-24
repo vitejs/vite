@@ -641,8 +641,8 @@ snapshots:
 					"version": "1.1.1",
 				},
 				"postcss-import": {
-					"specifier": "^16.2.0",
-					"version": "16.2.0",
+					"specifier": "^17.0.1",
+					"version": "17.0.1",
 				},
 				"postcss-load-config": {
 					"specifier": "^6.0.1",
@@ -11772,9 +11772,9 @@ snapshots:
 			},
 		},
 
-		"postcss-import@16.2.0": {
-			"integrity": "sha512-0mQUGlSp87Zl70K58RNwQAN1WS9plFE6KWGui9nyK6ninduMyjW/Khaoy/BpBoFTBh7ndAvAKrSKVbwy6vd/BA==",
-			"engines": {"node": ">=18.0.0"},
+		"postcss-import@17.0.1": {
+			"integrity": "sha512-lthLZRa+sMc/xo+lG7TMUvOviwP9ngR0VULnvfXTyOE3JIc0mFrbjcubI6Jx52X+B3IKt9yfp6wwVWE768JezA==",
+			"engines": {"node": ">=22.0.0"},
 			"peerDependencies": {
 				"postcss": {
 					"specifier": "^8.0.0",

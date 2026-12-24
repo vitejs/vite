@@ -16,7 +16,7 @@ import {
 } from '~utils'
 import { sassModuleTests, sassOtherTests, sassTest } from './sass-tests'
 
-export function tests() {
+export function tests({ lightningcss = false } = {}) {
   // note: tests should retrieve the element at the beginning of test and reuse it
   // in later assertions to ensure CSS HMR doesn't reload the page
   test('imported css', async () => {
@@ -77,6 +77,16 @@ export function tests() {
 
     expect(await getBg(importedWithSpace)).toMatch(/.*\/ok.*\.png/)
   })
+
+  // lightningcss keeps only one of the identical rules
+  test.skipIf(lightningcss)(
+    '@import files with the same content from different paths',
+    async () => {
+      const sameContent = await page.$('.same-content')
+
+      expect(await getBg(sameContent)).toMatch(/green/)
+    },
+  )
 
   test('postcss config', async () => {
     const imported = await page.$('.postcss .nesting')
