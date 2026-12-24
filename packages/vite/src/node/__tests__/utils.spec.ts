@@ -1314,6 +1314,8 @@ describe('resolveServerUrls', () => {
       .mockReturnValue({
         lo: [
           { address: '127.0.0.1', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+          { address: '127.0.0.10', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+          { address: '127.0.0.2', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
         ],
         eth0: [
           {
@@ -1337,14 +1339,17 @@ describe('resolveServerUrls', () => {
       { rawBase: '/' } as any,
     )
 
+    expect(result.local).toStrictEqual([
+      'http://localhost:3000/',
+      'http://127.0.0.10:3000/',
+      'http://127.0.0.2:3000/',
+    ])
     expect(result.network).toStrictEqual([
       'http://192.168.1.10:3000/',
       'http://10.0.0.5:3000/',
     ])
     expect(result.networkInterfaceNames).toStrictEqual(['eth0', 'wlan0'])
     expect(result.networkInterfaceNames).toHaveLength(result.network.length)
-    // The loopback interface is reported as a local URL, not a network one.
-    expect(result.local).toContain('http://localhost:3000/')
   })
 
   test('uses an undefined interface name for an explicit network host', () => {
