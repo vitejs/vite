@@ -96,11 +96,13 @@ const plugin = {
 }
 ```
 
-Oxc lowers native decorators, so you don't need Babel or SWC for them anymore.
+::: info Standard Decorators support
 
-In dev, Vite only transforms `.ts`, `.jsx` and `.tsx` files by default. To use decorators in `.js` files, set both [`oxc.include` and `oxc.exclude`](/config/shared-options#oxc).
+Before Oxc 0.164.0 / Rolldown 1.6.0 / Vite 8.4.6, standard decorators were not supported and this page suggested to use Babel or SWC plugins. Now it is supported and you can remove those plugins.
 
-If a plugin that runs after Oxc, such as `@rollup/plugin-swc`, should handle decorators instead, set `oxc.decorator.lower: false`.
+To transform standard decorators in dev in JS files, make sure to set [`oxc.exclude: []`](/config/shared-options#oxc) like before.
+
+:::
 
 #### esbuild Fallbacks
 
