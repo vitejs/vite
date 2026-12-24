@@ -415,6 +415,7 @@ async function createCssPluginTransform(inlineConfig: InlineConfig = {}) {
         },
         code,
         id,
+        { attributes: {} },
       )
     },
   }

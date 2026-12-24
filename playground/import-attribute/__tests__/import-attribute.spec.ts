@@ -1,10 +1,11 @@
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 import {
   editFile,
   findAssetFile,
   isBuild,
   isBundled,
   page,
+  readFile,
   untilBrowserLogAfter,
   viteTestUrl,
 } from '~utils'
@@ -28,6 +29,61 @@ test('imports a file as bytes', async () => {
 test('imports a stylesheet as text', async () => {
   expect(await page.textContent('.css')).toBe('.test {\n  color: red;\n}')
 })
+
+test('loads app-local modules by their effective type', async () => {
+  const output = page.locator('.local')
+  await expect.poll(() => output.textContent()).toBeTruthy()
+  const { jsonExports, ...values } = JSON.parse((await output.textContent())!)
+  expect(values).toStrictEqual({
+    module: 'local module',
+    text: "export default 'local module'\n",
+    json: { message: 'π' },
+    plainJsonMessage: 'configured',
+    configuredJson: ['default'],
+    jsonText: '{ "message": "configured" }\n',
+    css: "@import './missing.css';\n.local-text {\n  color: rebeccapurple;\n}\n",
+    bytes: [0, 97, 115, 109, 1, 0, 0, 0, 255, 128, 10],
+    bytesType: 'Uint8Array',
+    effectiveText: '{"message":"π"}\n',
+    customType: 'local module',
+  })
+  // TODO: Check non-.json exports in bundled environments once https://github.com/rolldown/rolldown/issues/12330 is fixed.
+  if (!isBundled) expect(jsonExports).toStrictEqual(['default'])
+})
+
+test('preserves JSON values on the default export', async () => {
+  const output = page.locator('.json-values')
+  await expect.poll(() => output.textContent()).toBeTruthy()
+  expect(JSON.parse((await output.textContent())!)).toStrictEqual({
+    hasObjectPrototype: true,
+    protoProperty: { value: 1 },
+    hasNegativeZero: true,
+    defaultProperty: 2,
+    surrogateProperty: 'value',
+    exports: ['default'],
+  })
+})
+
+test.runIf(!isBundled)(
+  'reloads a stylesheet imported as text after an edit',
+  async () => {
+    await untilBrowserLogAfter(
+      () => page.goto(viteTestUrl),
+      '[vite] connected.',
+    )
+    const cssText = async () => {
+      const output = await page.textContent('.local')
+      return output && JSON.parse(output).css
+    }
+    const original = readFile('local-style.css')
+    await expect.poll(cssText).toBe(original)
+
+    const updated = original.replace('rebeccapurple', 'blue')
+    editFile('local-style.css', () => updated)
+    onTestFinished(() => editFile('local-style.css', () => original))
+    await expect.poll(cssText).toBe(updated)
+  },
+)
 
 const lang = 'a&b?#=% 日本語'
 const attributeQuery = 'attributes'

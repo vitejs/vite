@@ -9,6 +9,7 @@ const selfImportFile = normalizePath(
 const selfImporterId = selfImportFile + '?v=entry'
 const virtualVariantId =
   '\0virtual:attribute-variant.js?plugin=a%26b&attributes=ordinary'
+const jsonValuesId = '\0virtual:json-values.json'
 const attributeDep = '@vitejs/test-import-attribute-dep'
 const attributeDepAlias = 'attribute-dep-alias'
 
@@ -20,7 +21,28 @@ export default defineConfig(({ command }) => ({
   experimental: {
     importAttributes: true,
   },
+  json: {
+    stringify: true,
+  },
   plugins: [
+    {
+      name: 'local-loaders',
+      enforce: 'pre',
+      resolveId(source, _importer, { attributes }) {
+        if (source === 'virtual:json-values') return jsonValuesId
+        if (source === './local-text') {
+          return {
+            id: normalizePath(resolve(import.meta.dirname, 'local-json.data')),
+            attributes: { ...attributes, type: 'text' },
+          }
+        }
+      },
+      load(_id, { rawId }) {
+        if (rawId === jsonValuesId) {
+          return '\uFEFF{"__proto__":{"value":1},"x-y":-0,"default":2,"\\ud800":"value"}'
+        }
+      },
+    },
     {
       name: 'attribute-variants',
       apply: 'serve',
