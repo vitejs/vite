@@ -311,6 +311,18 @@ export function tests(fsStrict: true | 'extended' = true) {
         status: '403',
       },
       {
+        name: 'denied .env imported as text',
+        testId: 'unsafe-dotenv-import-text',
+        content: /403 Restricted/,
+        status: '403',
+      },
+      {
+        name: 'denied .env imported as bytes',
+        testId: 'unsafe-dotenv-import-bytes',
+        content: /403 Restricted/,
+        status: '403',
+      },
+      {
         name: 'denied .env with vite wasm instance query',
         testId: 'unsafe-dotenv-vite-wasm-instance',
         content: /403 Restricted/,
