@@ -40,6 +40,48 @@ export interface ProxyOptions extends httpProxy.ServerOptions {
   rewriteWsOrigin?: boolean | undefined
 }
 
+function isBareIpv6(host: string): boolean {
+  return host.indexOf(':') !== host.lastIndexOf(':') && !host.startsWith('[')
+}
+
+function resolveTargetOrigin(
+  target: NonNullable<ProxyOptions['target']>,
+): string | undefined {
+  if (typeof target === 'string') {
+    try {
+      const url = new URL(target)
+      return url.origin === 'null' ? target : url.origin
+    } catch {
+      return target
+    }
+  }
+  const protocol = target.protocol ?? 'http:'
+  if (target.host) {
+    const bareIpv6 = isBareIpv6(target.host)
+    const hasPort =
+      !bareIpv6 &&
+      (target.host.includes(']:') ||
+        (!target.host.startsWith('[') && target.host.includes(':')))
+    const host = bareIpv6 ? `[${target.host}]` : target.host
+    return `${protocol}//${!hasPort && target.port ? `${host}:${target.port}` : host}`
+  }
+  if ('hostname' in target && target.hostname) {
+    const hostname = isBareIpv6(target.hostname)
+      ? `[${target.hostname}]`
+      : target.hostname
+    return `${protocol}//${hostname}${target.port ? `:${target.port}` : ''}`
+  }
+  return undefined
+}
+
+function isWsTarget(target: ProxyOptions['target']): boolean {
+  if (!target) return false
+  if (typeof target === 'object') {
+    return target.protocol === 'ws:' || target.protocol === 'wss:'
+  }
+  return target.startsWith('ws:') || target.startsWith('wss:')
+}
+
 const rewriteOriginHeader = (
   proxyReq: http.ClientRequest,
   options: ProxyOptions,
@@ -62,12 +104,10 @@ const rewriteOriginHeader = (
     }
 
     if (proxyReq.getHeader('origin') && target) {
-      const changedOrigin =
-        typeof target === 'object'
-          ? `${target.protocol ?? 'http:'}//${target.host}`
-          : target
-
-      proxyReq.setHeader('origin', changedOrigin)
+      const changedOrigin = resolveTargetOrigin(target)
+      if (changedOrigin) {
+        proxyReq.setHeader('origin', changedOrigin)
+      }
     }
   }
 }
@@ -164,11 +204,7 @@ export function proxyMiddleware(
       for (const context in proxies) {
         const { proxy, options: opts, match } = proxies[context]
         if (match(url)) {
-          if (
-            opts.ws ||
-            opts.target?.toString().startsWith('ws:') ||
-            opts.target?.toString().startsWith('wss:')
-          ) {
+          if (opts.ws || isWsTarget(opts.target)) {
             if (opts.bypass) {
               try {
                 const bypassResult = await opts.bypass(req, undefined, opts)
