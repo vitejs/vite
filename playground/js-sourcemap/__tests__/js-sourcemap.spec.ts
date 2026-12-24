@@ -78,17 +78,14 @@ function expectConsoleLogArgumentMapsToOriginalX(
 }
 
 async function getServedEntryChunk() {
-  const srcMatches = await vi.waitFor(
-    async () => {
-      const html = await (await page.request.get(page.url())).text()
-      const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
-        // the server also injects its client runtime as a script tag (vitejs/vite#23161)
-        .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
-      expect(matches.length).toBeGreaterThan(0)
-      return matches
-    },
-    { timeout: 10_000 },
-  )
+  const srcMatches = await vi.waitFor(async () => {
+    const html = await (await page.request.get(page.url())).text()
+    const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
+      // the server also injects its client runtime as a script tag (vitejs/vite#23161)
+      .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
+    expect(matches.length).toBeGreaterThan(0)
+    return matches
+  }, 10_000)
   // every bundled-dev check reads the map of this one chunk. Fail here and now
   // if the dev bundle ever starts splitting the entry into more chunks.
   expect(srcMatches).toHaveLength(1)
@@ -365,7 +362,7 @@ describe.runIf(isBuild)('build tests', () => {
         SourceMap {
           content: {
             "debugId": "00000000-0000-0000-0000-000000000000",
-            "mappings": ";sqDAAAA,MAAA,OAAO,qDAEP,QAAQ,IAAI,uBAAuB,E",
+            "mappings": ";snDAAAA,MAAA,OAAO,qDAEP,QAAQ,IAAI,uBAAuB,E",
             "names": [
               "__vitePreload",
             ],
@@ -380,7 +377,7 @@ describe.runIf(isBuild)('build tests', () => {
             ],
             "version": 3,
           },
-          visualization: "https://evanw.github.io/source-map-visualization/#MjA3MwBjb25zdCBfX3ZpdGVfX21hcERlcHM9KGksbT1fX3ZpdGVfX21hcERlcHMsZD0obS5mfHwobS5mPVsiYXNzZXRzL2R5bmFtaWMtZm9vLUN5Nmx5c2xmLmpzIiwiYXNzZXRzL2R5bmFtaWMtZm9vLURzcUtSckV5LmNzcyJdKSkpPT5pLm1hcChpPT5kW2ldKTsKdmFyIGU9ZnVuY3Rpb24oZSl7cmV0dXJuYC9gK2V9LHQ9e30sbj17fSxyPWZ1bmN0aW9uKGUpe3JldHVybiBlLnBhdGhuYW1lLmVuZHNXaXRoKGAuY3NzYCl9LGk9ZnVuY3Rpb24oZSx0LG4pe2lmKHQgaW4gZSlyZXR1cm4gZVt0XTtsZXQgcj1uKCk7aWYoIXIpe2VbdF09dm9pZCAwO3JldHVybn1sZXQgaT1yLnRoZW4oKCk9PntlW3RdPXZvaWQgMH0sbj0+e3Rocm93IGRlbGV0ZSBlW3RdLG59KTtyZXR1cm4gZVt0XT1pLGl9LGE9ZnVuY3Rpb24oYSxvLHMpe2xldCBjPVByb21pc2UucmVzb2x2ZSgpO2lmKG8mJm8ubGVuZ3RoPjApe2xldCBhLGw9ZG9jdW1lbnQucXVlcnlTZWxlY3RvcihgbWV0YVtwcm9wZXJ0eT1jc3Atbm9uY2VdYCksdT1sPy5ub25jZXx8bD8uZ2V0QXR0cmlidXRlKGBub25jZWApO2Z1bmN0aW9uIGQoZSl7cmV0dXJuIFByb21pc2UuYWxsKGUubWFwKGU9PlByb21pc2UucmVzb2x2ZShlKS50aGVuKGU9Pih7c3RhdHVzOmBmdWxmaWxsZWRgLHZhbHVlOmV9KSxlPT4oe3N0YXR1czpgcmVqZWN0ZWRgLHJlYXNvbjplfSkpKSl9ZnVuY3Rpb24gZihlKXtyZXR1cm4gaW1wb3J0Lm1ldGEucmVzb2x2ZT9uZXcgVVJMKGltcG9ydC5tZXRhLnJlc29sdmUoZSkpOm5ldyBVUkwoZSxpbXBvcnQubWV0YS51cmwpfWM9ZChvLm1hcChvPT57bz1lKG8scyk7bGV0IGM9ZihvKSxsPXIoYyk7cmV0dXJuIGkodCxjLmhyZWYsKCk9PntpZihhPT09dm9pZCAwKXthPXthbGw6bmV3IFNldCxzdHlsZXM6bmV3IFNldH07bGV0IGU9ZG9jdW1lbnQuZ2V0RWxlbWVudHNCeVRhZ05hbWUoYGxpbmtgKTtmb3IobGV0IHQ9ZS5sZW5ndGgtMTt0Pj0wO3QtLSl7bGV0IG49ZVt0XTthLmFsbC5hZGQobi5ocmVmKSxuLnJlbD09PWBzdHlsZXNoZWV0YCYmYS5zdHlsZXMuYWRkKG4uaHJlZil9fWxldCBlPWw/YS5zdHlsZXM6YS5hbGwsdD1sP25bYy5ocmVmXTp2b2lkIDA7aWYoIXQmJmUuaGFzKGMuaHJlZikpcmV0dXJuO2xldCByPWRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoYGxpbmtgKTtpZihyLnJlbD1sP2BzdHlsZXNoZWV0YDpgbW9kdWxlcHJlbG9hZGAsbHx8KHIuYXM9YHNjcmlwdGApLHIuY3Jvc3NPcmlnaW49YGAsci5ocmVmPWMuaHJlZix1JiZyLnNldEF0dHJpYnV0ZShgbm9uY2VgLHUpLHQmJmRlbGV0ZSBuW2MuaHJlZl0sdD8uaXNDb25uZWN0ZWQ/dC5yZXBsYWNlV2l0aChyKTpkb2N1bWVudC5oZWFkLmFwcGVuZENoaWxkKHIpLGwpcmV0dXJuIG5ldyBQcm9taXNlKChlLHQpPT57bGV0IGk9YT0+e3IucmVtb3ZlRXZlbnRMaXN0ZW5lcihgbG9hZGAsaSksci5yZW1vdmVFdmVudExpc3RlbmVyKGBlcnJvcmAsaSksYS50eXBlPT09YGVycm9yYD8obltjLmhyZWZdPXIsdChFcnJvcihgVW5hYmxlIHRvIHByZWxvYWQgQ1NTIGZvciAke2N9YCkpKTplKGEpfTtyLmFkZEV2ZW50TGlzdGVuZXIoYGxvYWRgLGkpLHIuYWRkRXZlbnRMaXN0ZW5lcihgZXJyb3JgLGkpfSl9KX0pLmZpbHRlcihlPT5lIT09dm9pZCAwKSl9ZnVuY3Rpb24gbChlKXtsZXQgdD1uZXcgRXZlbnQoYHZpdGU6cHJlbG9hZEVycm9yYCx7Y2FuY2VsYWJsZTohMH0pO2lmKHQucGF5bG9hZD1lLHdpbmRvdy5kaXNwYXRjaEV2ZW50KHQpLCF0LmRlZmF1bHRQcmV2ZW50ZWQpdGhyb3cgZX1yZXR1cm4gYy50aGVuKGU9Pntmb3IobGV0IHQgb2YgZXx8W10pdC5zdGF0dXM9PT1gcmVqZWN0ZWRgJiZsKHQucmVhc29uKTtyZXR1cm4gYSgpLmNhdGNoKGwpfSl9O2EoKCk9PmltcG9ydChgLi9keW5hbWljLWZvby1DeTZseXNsZi5qc2ApLF9fdml0ZV9fbWFwRGVwcyhbMCwxXSkpLGNvbnNvbGUubG9nKGBhZnRlciBwcmVsb2FkIGR5bmFtaWNgKTtleHBvcnR7YSBhcyB0fTsKLy8jIGRlYnVnSWQ9ZTA2OGQ1OWItYmJlOC00NjA1LTk0ODMtNWMwZDkyYzllN2IyCi8vIyBzb3VyY2VNYXBwaW5nVVJMPWFmdGVyLXByZWxvYWQtZHluYW1pYy1EZ2FOV2J1LS5qcy5tYXAyODUAeyJkZWJ1Z0lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibWFwcGluZ3MiOiI7c3FEQUFBQSxNQUFBLE9BQU8scURBRVAsUUFBUSxJQUFJLHVCQUF1QixFIiwibmFtZXMiOlsiX192aXRlUHJlbG9hZCJdLCJzb3VyY2VzIjpbIi4uLy4uL2FmdGVyLXByZWxvYWQtZHluYW1pYy5qcyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQoJy4vZHluYW1pYy9keW5hbWljLWZvbycpXG5cbmNvbnNvbGUubG9nKCdhZnRlciBwcmVsb2FkIGR5bmFtaWMnKVxuIl0sInZlcnNpb24iOjN9"
+          visualization: "https://evanw.github.io/source-map-visualization/#MjAyNQBjb25zdCBfX3ZpdGVfX21hcERlcHM9KGksbT1fX3ZpdGVfX21hcERlcHMsZD0obS5mfHwobS5mPVsiYXNzZXRzL2R5bmFtaWMtZm9vLUN5Nmx5c2xmLmpzIiwiYXNzZXRzL2R5bmFtaWMtZm9vLURzcUtSckV5LmNzcyJdKSkpPT5pLm1hcChpPT5kW2ldKTsKdmFyIGU9e30sdD17fSxuPWZ1bmN0aW9uKGUsdCxuKXtpZih0IGluIGUpcmV0dXJuIGVbdF07bGV0IHI9bigpO2lmKCFyKXtlW3RdPXZvaWQgMDtyZXR1cm59bGV0IGk9ci50aGVuKCgpPT57ZVt0XT12b2lkIDB9LG49Pnt0aHJvdyBkZWxldGUgZVt0XSxufSk7cmV0dXJuIGVbdF09aSxpfSxyPWZ1bmN0aW9uKHIsaSxhKXtsZXQgbz1Qcm9taXNlLnJlc29sdmUoKTtpZihpJiZpLmxlbmd0aD4wKXtsZXQgcixzPWRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYG1ldGFbcHJvcGVydHk9Y3NwLW5vbmNlXWApLGM9cz8ubm9uY2V8fHM/LmdldEF0dHJpYnV0ZShgbm9uY2VgKTtvPWZ1bmN0aW9uKGUpe3JldHVybiBQcm9taXNlLmFsbChlLm1hcChlPT5Qcm9taXNlLnJlc29sdmUoZSkudGhlbihlPT4oe3N0YXR1czpgZnVsZmlsbGVkYCx2YWx1ZTplfSksZT0+KHtzdGF0dXM6YHJlamVjdGVkYCxyZWFzb246ZX0pKSkpfShpLm1hcChpPT57dmFyIG87aT1mdW5jdGlvbihlKXtyZXR1cm5gL2ArZX0oaSxhKTtsZXQgcz0obz1pLGltcG9ydC5tZXRhLnJlc29sdmU/bmV3IFVSTChpbXBvcnQubWV0YS5yZXNvbHZlKG8pKTpuZXcgVVJMKG8saW1wb3J0Lm1ldGEudXJsKSksbD1zLnBhdGhuYW1lLmVuZHNXaXRoKGAuY3NzYCk7cmV0dXJuIG4oZSxzLmhyZWYsKCk9PntpZihyPT09dm9pZCAwKXtyPXthbGw6bmV3IFNldCxzdHlsZXM6bmV3IFNldH07bGV0IGU9ZG9jdW1lbnQuZ2V0RWxlbWVudHNCeVRhZ05hbWUoYGxpbmtgKTtmb3IobGV0IHQ9ZS5sZW5ndGgtMTt0Pj0wO3QtLSl7bGV0IG49ZVt0XTtyLmFsbC5hZGQobi5ocmVmKSxuLnJlbD09PWBzdHlsZXNoZWV0YCYmci5zdHlsZXMuYWRkKG4uaHJlZil9fWxldCBlPWw/ci5zdHlsZXM6ci5hbGwsbj1sP3Rbcy5ocmVmXTp2b2lkIDA7aWYoIW4mJmUuaGFzKHMuaHJlZikpcmV0dXJuO2xldCBpPWRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoYGxpbmtgKTtpZihpLnJlbD1sP2BzdHlsZXNoZWV0YDpgbW9kdWxlcHJlbG9hZGAsbHx8KGkuYXM9YHNjcmlwdGApLGkuY3Jvc3NPcmlnaW49YGAsaS5ocmVmPXMuaHJlZixjJiZpLnNldEF0dHJpYnV0ZShgbm9uY2VgLGMpLG4mJmRlbGV0ZSB0W3MuaHJlZl0sbj8uaXNDb25uZWN0ZWQ/bi5yZXBsYWNlV2l0aChpKTpkb2N1bWVudC5oZWFkLmFwcGVuZENoaWxkKGkpLGwpcmV0dXJuIG5ldyBQcm9taXNlKChlLG4pPT57bGV0IHI9YT0+e2kucmVtb3ZlRXZlbnRMaXN0ZW5lcihgbG9hZGAsciksaS5yZW1vdmVFdmVudExpc3RlbmVyKGBlcnJvcmAsciksYS50eXBlPT09YGVycm9yYD8odFtzLmhyZWZdPWksbihFcnJvcihgVW5hYmxlIHRvIHByZWxvYWQgQ1NTIGZvciAke3N9YCkpKTplKGEpfTtpLmFkZEV2ZW50TGlzdGVuZXIoYGxvYWRgLHIpLGkuYWRkRXZlbnRMaXN0ZW5lcihgZXJyb3JgLHIpfSl9KX0pLmZpbHRlcihlPT5lIT09dm9pZCAwKSl9ZnVuY3Rpb24gcyhlKXtsZXQgdD1uZXcgRXZlbnQoYHZpdGU6cHJlbG9hZEVycm9yYCx7Y2FuY2VsYWJsZTohMH0pO2lmKHQucGF5bG9hZD1lLHdpbmRvdy5kaXNwYXRjaEV2ZW50KHQpLCF0LmRlZmF1bHRQcmV2ZW50ZWQpdGhyb3cgZX1yZXR1cm4gby50aGVuKGU9Pntmb3IobGV0IHQgb2YgZXx8W10pdC5zdGF0dXM9PT1gcmVqZWN0ZWRgJiZzKHQucmVhc29uKTtyZXR1cm4gcigpLmNhdGNoKHMpfSl9O3IoKCk9PmltcG9ydChgLi9keW5hbWljLWZvby1DeTZseXNsZi5qc2ApLF9fdml0ZV9fbWFwRGVwcyhbMCwxXSkpLGNvbnNvbGUubG9nKGBhZnRlciBwcmVsb2FkIGR5bmFtaWNgKTtleHBvcnR7ciBhcyB0fTsKLy8jIGRlYnVnSWQ9NmJhOGNlZWMtMWQwYi00YThmLWIxNDAtNGQ2ZjE1MTc5ZTU5Ci8vIyBzb3VyY2VNYXBwaW5nVVJMPWFmdGVyLXByZWxvYWQtZHluYW1pYy1CcnFNN3NIUS5qcy5tYXAyODUAeyJkZWJ1Z0lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibWFwcGluZ3MiOiI7c25EQUFBQSxNQUFBLE9BQU8scURBRVAsUUFBUSxJQUFJLHVCQUF1QixFIiwibmFtZXMiOlsiX192aXRlUHJlbG9hZCJdLCJzb3VyY2VzIjpbIi4uLy4uL2FmdGVyLXByZWxvYWQtZHluYW1pYy5qcyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQoJy4vZHluYW1pYy9keW5hbWljLWZvbycpXG5cbmNvbnNvbGUubG9nKCdhZnRlciBwcmVsb2FkIGR5bmFtaWMnKVxuIl0sInZlcnNpb24iOjN9"
         }
       `)
     // verify sourcemap comment is preserved at the last line
@@ -427,10 +424,8 @@ describe.runIf(isBuild)('build tests', () => {
         SourceMap {
           content: {
             "debugId": "00000000-0000-0000-0000-000000000000",
-            "mappings": "AAEA,SAASA,GAAO,CACdC,EAAU,CACZ,CAEA,SAASA,GAAY,CAEnB,QAAQ,MAAM,qBAAA,CAAAC,MAAA,MAAA,CAAwC,CACxD,CAEAF,EAAK",
+            "mappings": "AAQE,QAAQ,MAAM,qBAAA,CAAAA,MAAA,MAAA,CAAwC",
             "names": [
-              "main",
-              "mainInner",
               ""hello"",
             ],
             "sources": [
@@ -453,7 +448,7 @@ describe.runIf(isBuild)('build tests', () => {
             ],
             "version": 3,
           },
-          visualization: "https://evanw.github.io/source-map-visualization/#MTkwAGZ1bmN0aW9uIGUoKXt0KCl9ZnVuY3Rpb24gdCgpe2NvbnNvbGUudHJhY2UoYHdpdGgtZGVmaW5lLW9iamVjdGAse2hlbGxvOmB0ZXN0YH0pfWUoKTsKLy8jIGRlYnVnSWQ9NDdiZDVhZTktYTEyZS00MjU4LTk3ZjQtOTMyMjhiM2FkMzIyCi8vIyBzb3VyY2VNYXBwaW5nVVJMPXdpdGgtZGVmaW5lLW9iamVjdC1CSHZWcnBvUy5qcy5tYXA1NTYAeyJkZWJ1Z0lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibWFwcGluZ3MiOiJBQUVBLFNBQVNBLEdBQU8sQ0FDZEMsRUFBVSxDQUNaLENBRUEsU0FBU0EsR0FBWSxDQUVuQixRQUFRLE1BQU0scUJBQUEsQ0FBQUMsTUFBQSxNQUFBLENBQXdDLENBQ3hELENBRUFGLEVBQUsiLCJuYW1lcyI6WyJtYWluIiwibWFpbklubmVyIiwiXCJoZWxsb1wiIl0sInNvdXJjZXMiOlsiLi4vLi4vd2l0aC1kZWZpbmUtb2JqZWN0LnRzIl0sInNvdXJjZXNDb250ZW50IjpbIi8vIHRlc3QgY29tcGxpY2F0ZWQgc3RhY2sgc2luY2UgYnJva2VuIHNvdXJjZW1hcFxuLy8gbWlnaHQgc3RpbGwgbG9vayBjb3JyZWN0IHdpdGggYSBzaW1wbGUgY2FzZVxuZnVuY3Rpb24gbWFpbigpIHtcbiAgbWFpbklubmVyKClcbn1cblxuZnVuY3Rpb24gbWFpbklubmVyKCkge1xuICAvLyBAdHMtZXhwZWN0LWVycm9yIFwiZGVmaW5lXCJcbiAgY29uc29sZS50cmFjZSgnd2l0aC1kZWZpbmUtb2JqZWN0JywgX190ZXN0RGVmaW5lT2JqZWN0KVxufVxuXG5tYWluKClcbiJdLCJ2ZXJzaW9uIjozfQ=="
+          visualization: "https://evanw.github.io/source-map-visualization/#MTU2AGNvbnNvbGUudHJhY2UoYHdpdGgtZGVmaW5lLW9iamVjdGAse2hlbGxvOmB0ZXN0YH0pOwovLyMgZGVidWdJZD1kMjA0YThkYS0wMWZiLTQ1NjYtYjkxMy1lM2YxMzY5NDQ1ZDUKLy8jIHNvdXJjZU1hcHBpbmdVUkw9d2l0aC1kZWZpbmUtb2JqZWN0LURTQktqYUFmLmpzLm1hcDQ3MQB7ImRlYnVnSWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAiLCJtYXBwaW5ncyI6IkFBUUUsUUFBUSxNQUFNLHFCQUFBLENBQUFBLE1BQUEsTUFBQSxDQUF3QyIsIm5hbWVzIjpbIlwiaGVsbG9cIiJdLCJzb3VyY2VzIjpbIi4uLy4uL3dpdGgtZGVmaW5lLW9iamVjdC50cyJdLCJzb3VyY2VzQ29udGVudCI6WyIvLyB0ZXN0IGNvbXBsaWNhdGVkIHN0YWNrIHNpbmNlIGJyb2tlbiBzb3VyY2VtYXBcbi8vIG1pZ2h0IHN0aWxsIGxvb2sgY29ycmVjdCB3aXRoIGEgc2ltcGxlIGNhc2VcbmZ1bmN0aW9uIG1haW4oKSB7XG4gIG1haW5Jbm5lcigpXG59XG5cbmZ1bmN0aW9uIG1haW5Jbm5lcigpIHtcbiAgLy8gQHRzLWV4cGVjdC1lcnJvciBcImRlZmluZVwiXG4gIGNvbnNvbGUudHJhY2UoJ3dpdGgtZGVmaW5lLW9iamVjdCcsIF9fdGVzdERlZmluZU9iamVjdClcbn1cblxubWFpbigpXG4iXSwidmVyc2lvbiI6M30="
         }
       `)
   })

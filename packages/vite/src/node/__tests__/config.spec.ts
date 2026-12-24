@@ -670,6 +670,23 @@ describe('mergeConfig', () => {
     expect(mergeConfig(baseConfig, newConfig)).toStrictEqual(mergedConfig)
   })
 
+  test('handles preview.allowedHosts', () => {
+    const baseConfig = {
+      preview: { allowedHosts: ['example.com'] },
+    }
+
+    const newConfig = {
+      preview: { allowedHosts: true as const },
+    }
+
+    expect(mergeConfig(baseConfig, newConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
+    expect(mergeConfig(newConfig, baseConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
+  })
+
   test('throws error with functions', () => {
     const baseConfig = defineConfig(() => ({ base: 'base' }))
     const newConfig = defineConfig(() => ({ base: 'new' }))

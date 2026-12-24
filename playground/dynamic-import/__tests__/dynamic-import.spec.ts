@@ -210,8 +210,8 @@ test.runIf(isBuild)('dynamic import treeshaken file', async () => {
 
 test.runIf(isBuild)('should not preload for non-analyzable urls', () => {
   const js = findAssetFile(/index-[-\w]{8}\.js$/)
-  // should match e.g. await import(e.jss);o(".view",p===i)
-  expect(js).toMatch(/\.jss\);/)
+  // should match e.g. await import(`../files/mxd.js`);o(".view",p===i)
+  expect(js).toMatch(/`\.\.\/files\/mxd\.js`\);/)
 })
 
 describe('dynamic import of a CommonJS dep', () => {
