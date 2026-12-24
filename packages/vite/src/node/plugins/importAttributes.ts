@@ -40,7 +40,7 @@ export function importAttributeLoadersPlugin(): Plugin {
       if (attributes.type !== 'json' || moduleType === 'js') return
 
       const source = stripBomTag(code)
-      JSON.parse(source) // error on build time if JSON is invalid
+      JSON.parse(source) // error on transform time rather than runtime if JSON is invalid
       return {
         code: `export default /*#__PURE__*/ JSON.parse(${JSON.stringify(source)})`,
         map: { mappings: '' },
