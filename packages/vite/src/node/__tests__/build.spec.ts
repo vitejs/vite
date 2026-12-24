@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import colors from 'picocolors'
 import type {
   LogLevel,
@@ -49,7 +50,9 @@ const dirname = import.meta.dirname
 type FormatsToFileNames = [LibraryFormats, string][]
 
 function getPreloadTable(chunk: OutputChunk): string | undefined {
-  return chunk.code.match(/^const __vite__mapDeps\s*=[^[]*\[([^\]]*)\]/m)?.[1]
+  return chunk.code.match(
+    /^function __viteDeps\(.*?m\.f\s*=\s*\[([^\]]*)\]/ms,
+  )?.[1]
 }
 
 describe('build', () => {
@@ -355,6 +358,76 @@ describe('build', () => {
       expect(getPreloadTable(after)).not.toContain('chart-')
       expect(getPreloadTable(after)).toMatch(/page-[-\w]+\.css/)
       expect(after.fileName).not.toBe(before.fileName)
+    })
+  }
+
+  // A map composed for the preload rewrite drops the segment at the end of a line.
+  for (const minify of [false, true]) {
+    test(`keeps the source map of a chunk whose preloads are rewritten (minify: ${minify})`, async () => {
+      const fragmentLine = '  ...${fragment}'
+      const entrySource = [
+        "globalThis.loadAlpha = () => import('./alpha.js')",
+        "globalThis.loadBeta = () => import('./beta.js')",
+        'const fragment = String(Math.random())',
+        'globalThis.query = `',
+        fragmentLine,
+        '`',
+      ].join('\n')
+      const files: Record<string, string> = {
+        'entry.js': entrySource,
+        'alpha.js':
+          "import { shared } from './shared.js'\nexport const alpha = shared",
+        'beta.js':
+          "import { shared } from './shared.js'\nexport const beta = shared",
+        'shared.js': 'export const shared = String(Math.random())',
+      }
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-preload-map-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+      const result = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          write: false,
+          minify,
+          sourcemap: true,
+          rolldownOptions: { input: join(root, 'entry.js') },
+        },
+      })) as RolldownOutput
+      const entry = result.output.find(
+        (output): output is OutputChunk =>
+          output.type === 'chunk' && output.isEntry,
+      )
+      assert(entry?.map)
+      expect(entry.code).toMatch(/assets\/shared-[-\w]+\.js/)
+
+      const map = new TraceMap(entry.map)
+      const lines = entry.code.split('\n')
+      const loadBeta = lines.findIndex((line) => line.includes('loadBeta'))
+      expect(
+        originalPositionFor(map, {
+          line: loadBeta + 1,
+          column: lines[loadBeta].indexOf('loadBeta'),
+        }),
+      ).toMatchObject({ line: 2, column: 'globalThis.'.length })
+
+      // The constant is inlined: `...${String(Math.random())}`.
+      const fragment = lines.findIndex((line) =>
+        /^\s*\.\.\.\$\{.+\}$/.test(line),
+      )
+      expect(
+        originalPositionFor(map, {
+          line: fragment + 1,
+          column: lines[fragment].length,
+        }),
+      ).toMatchObject({ line: 5, column: fragmentLine.length })
     })
   }
 
@@ -1015,9 +1088,7 @@ describe('build', () => {
     )
     assert(entry?.type === 'chunk' && lazy?.type === 'chunk')
     expect(entry.code).toContain(JSON.stringify(`/app/${lazy.fileName}`))
-    expect(entry.code).toMatch(
-      /__vite__mapDeps\(\[[\d, ]+\]\), import\.meta\.url\)/,
-    )
+    expect(entry.code).toMatch(/__viteDeps\(\d+\) *, import\.meta\.url\)/)
   })
 
   test('top-level input is used as the default build entry', async () => {

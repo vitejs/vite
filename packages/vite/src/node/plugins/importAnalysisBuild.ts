@@ -19,7 +19,6 @@ import type { Plugin } from '../plugin'
 import {
   arraify,
   generateCodeFrame,
-  getFileStartIndex,
   isExternalUrl,
   numberToPos,
 } from '../utils'
@@ -120,6 +119,29 @@ function findPreloadMarker(
 ): RegExpExecArray | null {
   preloadMarkerRE.lastIndex = pos
   return preloadMarkerRE.exec(str)
+}
+
+// Short enough that a call with a 4-digit index fits in a preload marker.
+const preloadDepsMethod = `__viteDeps`
+
+/**
+ * Replaces `code.slice(start, end)` with `replacement`, padded with spaces to
+ * the same length so that no code after it moves. Returns whether it did.
+ */
+function updateInPlace(
+  s: MagicString,
+  code: string,
+  start: number,
+  end: number,
+  replacement: string,
+): boolean {
+  const length = end - start
+  if (replacement.length > length || code.slice(start, end).includes('\n')) {
+    s.update(start, end, replacement)
+    return false
+  }
+  s.update(start, end, replacement.padEnd(length))
+  return true
 }
 
 /**
@@ -535,6 +557,11 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           }
 
           const s = new MagicString(code)
+          let movedCode = false
+          const update = (start: number, end: number, replacement: string) => {
+            movedCode =
+              !updateInPlace(s, code, start, end, replacement) || movedCode
+          }
           let imports!: readonly Import[]
           try {
             imports = parseWithEsModuleLexer(code)[0]
@@ -571,13 +598,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   )
                 ) {
                   const { importStart, importEnd } = imported
-                  const padding =
-                    importEnd - importStart - 'Promise.resolve({})'.length
-                  s.update(
-                    importStart,
-                    importEnd,
-                    `Promise.resolve({${''.padEnd(padding)}})`,
-                  )
+                  update(importStart, importEnd, 'Promise.resolve({})')
                 }
               }
             } else if (
@@ -597,11 +618,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
               const { importStart } = imported
               const importEnd =
                 imported.importEnd + Number(code[imported.importEnd] === ';')
-              s.update(
-                importStart,
-                importEnd,
-                ''.padEnd(importEnd - importStart),
-              )
+              update(importStart, importEnd, '')
             }
           }
 
@@ -617,6 +634,12 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             } else {
               return index
             }
+          }
+          const depLists: string[] = []
+          const addDepList = (deps: number[]): number => {
+            const list = `[${deps.join(',')}]`
+            const index = depLists.indexOf(list)
+            return index === -1 ? depLists.push(list) - 1 : index
           }
 
           if (dynamicImports.length) {
@@ -706,7 +729,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                 )
                 if (isPureCss(normalizedFile)) {
                   hasRemovedPureCssChunk = deps.size > 0
-                  s.update(expStart, expEnd, 'Promise.resolve({})')
+                  update(expStart, expEnd, 'Promise.resolve({})')
                 }
               }
 
@@ -845,11 +868,11 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   })
                 }
 
-                s.update(
+                update(
                   markerStartPos,
                   markerStartPos + marker[0].length,
                   renderedDeps.length > 0
-                    ? `__vite__mapDeps([${renderedDeps.join(',')}])`
+                    ? `${preloadDepsMethod}(${addDepList(renderedDeps)})`
                     : `[]`,
                 )
                 rewroteMarkerStartPos.add(markerStartPos)
@@ -857,18 +880,18 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             }
           }
 
-          if (fileDeps.length > 0) {
+          if (depLists.length > 0) {
             const fileDepsCode = `[${fileDeps
               .map((fileDep) =>
                 fileDep.runtime ? fileDep.url : JSON.stringify(fileDep.url),
               )
               .join(',')}]`
 
-            const mapDepsCode = `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${fileDepsCode})))=>i.map(i=>d[i]);\n`
-
-            // inject extra code at the top or next line of hashbang
-            const fileStartIndex = getFileStartIndex(code)
-            s.prependLeft(fileStartIndex, mapDepsCode)
+            // Appended rather than prepended, so that the code before it keeps
+            // its position. The declaration is hoisted.
+            s.append(
+              `\nfunction ${preloadDepsMethod}(i,m=${preloadDepsMethod},d=m.f||(m.f=${fileDepsCode}),l=m.l||(m.l=[${depLists.join(',')}])){return l[i].map(i=>d[i])}\n`,
+            )
           }
 
           // there may still be markers due to inlined dynamic imports, remove
@@ -877,7 +900,7 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           while (marker) {
             const markerStartPos = marker.index
             if (!rewroteMarkerStartPos.has(markerStartPos)) {
-              s.update(
+              update(
                 markerStartPos,
                 markerStartPos + marker[0].length,
                 'void 0',
@@ -889,9 +912,12 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           if (s.hasChanged()) {
             rewritten.set(fileName, {
               code: s.toString(),
-              map: this.environment.config.build.sourcemap
-                ? s.generateMap({ hires: 'boundary' })
-                : null,
+              // When no code moved, the chunk's source map still holds. Rolldown
+              // keeps it, so it does not compose a map for the edits.
+              map:
+                this.environment.config.build.sourcemap && movedCode
+                  ? s.generateMap({ hires: 'boundary' })
+                  : null,
             })
           }
         }
