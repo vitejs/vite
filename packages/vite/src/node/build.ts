@@ -1403,6 +1403,7 @@ function wrapHookObject<
   if (!wrappedHookMap.has(hook)) {
     wrappedHookMap.set(hook, [])
     Object.defineProperty(hook, 'filter', {
+      configurable: true,
       get() {
         return wrappedHookMap.get(hook)![0].filter
       },
@@ -1413,6 +1414,7 @@ function wrapHookObject<
       },
     })
     Object.defineProperty(hook, 'order', {
+      configurable: true,
       get() {
         return wrappedHookMap.get(hook)![0].order
       },
