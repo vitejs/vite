@@ -3,16 +3,10 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
-import type {
-  ModuleType,
-  PartialResolvedId,
-  SourceDescription,
-  SourceMap,
-} from 'rolldown'
+import type { ModuleType, SourceDescription, SourceMap } from 'rolldown'
 import { cleanUrl, slash, unwrapId } from '../../shared/utils'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { checkPublicFile } from '../publicDir'
-import type { EnvironmentModuleNode } from '../server/moduleGraph'
 import { ssrTransform } from '../ssr/ssrTransform'
 import {
   createDebugger,
@@ -29,6 +23,7 @@ import type { DevEnvironment } from './environment'
 import { getEtag } from './etag'
 import { isFileLoadingAllowed } from './middlewares/static'
 import { isServerAccessDeniedForTransform } from './middlewares/transform'
+import type { EnvironmentModuleNode, ResolvedModuleUrl } from './moduleGraph'
 import { throwClosedServerError } from './pluginContainer'
 import {
   applySourcemapIgnoreList,
@@ -152,32 +147,25 @@ async function doTransform(
   options: TransformOptionsInternal,
   timestamp: number,
 ) {
-  const { pluginContainer } = environment
+  const { moduleGraph } = environment
+  const normalizedUrl = removeImportQuery(url)
+  let module = await moduleGraph._getUnresolvedUrlToModule(normalizedUrl)
+  const resolved =
+    module?.id != null && module.rawId != null
+      ? {
+          moduleUrl: module.url,
+          id: module.id,
+          rawId: module.rawId,
+          attributes: module.attributes,
+        }
+      : await moduleGraph._resolveUrl(url)
+  const { id, rawId } = resolved
 
-  let module = await environment.moduleGraph.getModuleByUrl(url)
-  if (module) {
-    // try use cache from url
-    const cached = await getCachedTransformResult(
-      environment,
-      url,
-      module,
-      timestamp,
-    )
-    if (cached) return cached
+  if (!module && moduleGraph.getModuleById(id)) {
+    // Associate this URL with the existing module before returning a cached result.
+    module = moduleGraph._ensureEntryFromResolvedUrl(normalizedUrl, resolved)
   }
-
-  const resolved = module
-    ? undefined
-    : ((await pluginContainer.resolveId(url, undefined)) ?? undefined)
-
-  // resolve
-  const id = module?.id ?? resolved?.id ?? url
-
-  module ??= environment.moduleGraph.getModuleById(id)
   if (module) {
-    // if a different url maps to an existing loaded id,  make sure we relate this url to the id
-    await environment.moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
-    // try use cache from id
     const cached = await getCachedTransformResult(
       environment,
       url,
@@ -189,16 +177,15 @@ async function doTransform(
 
   const result = loadAndTransform(
     environment,
-    id,
+    resolved,
     url,
     options,
     timestamp,
     module,
-    resolved,
   )
 
   const { depsOptimizer } = environment
-  if (!depsOptimizer?.isOptimizedDepFile(id)) {
+  if (!depsOptimizer?.isOptimizedDepFile(rawId)) {
     environment._registerRequestProcessing(id, () => result)
   }
 
@@ -235,14 +222,14 @@ async function getCachedTransformResult(
 
 async function loadAndTransform(
   environment: DevEnvironment,
-  id: string,
+  resolved: ResolvedModuleUrl,
   url: string,
   options: TransformOptionsInternal,
   timestamp: number,
   mod?: EnvironmentModuleNode,
-  resolved?: PartialResolvedId,
 ) {
   const { config, pluginContainer, logger } = environment
+  const { id, rawId, attributes } = resolved
   const prettyUrl =
     debugLoad || debugTransform ? prettifyUrl(url, config.root) : ''
 
@@ -250,12 +237,12 @@ async function loadAndTransform(
 
   if (
     !options.skipFsCheck &&
-    id[0] !== '\0' &&
-    isServerAccessDeniedForTransform(environment, id)
+    rawId[0] !== '\0' &&
+    isServerAccessDeniedForTransform(environment, rawId)
   ) {
-    const err: any = new Error(`Denied ID ${id}`)
+    const err: any = new Error(`Denied ID ${rawId}`)
     err.code = ERR_DENIED_ID
-    err.id = id
+    err.id = rawId
     throw err
   }
 
@@ -265,10 +252,14 @@ async function loadAndTransform(
 
   // load
   const loadStart = debugLoad ? performance.now() : 0
-  const loadResult = await pluginContainer.load(id, { withMetadata: true })
+  const loadResult = await pluginContainer.load(id, {
+    rawId,
+    attributes,
+    withMetadata: true,
+  })
 
   if (loadResult.code == null) {
-    const file = cleanUrl(id)
+    const file = cleanUrl(rawId)
 
     // try fallback loading it from fs as string
     // if the file is a binary, there should be a plugin that already loaded it
@@ -333,7 +324,7 @@ async function loadAndTransform(
     throw err
   }
   if (moduleType === undefined) {
-    const guessedModuleType = getModuleTypeFromId(id)
+    const guessedModuleType = getModuleTypeFromId(rawId)
     if (guessedModuleType && guessedModuleType !== 'js') {
       moduleType = guessedModuleType
     }
@@ -343,12 +334,17 @@ async function loadAndTransform(
     throwClosedServerError()
 
   // ensure module in graph after successful load
-  mod ??= await moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
+  mod ??= moduleGraph._ensureEntryFromResolvedUrl(
+    removeImportQuery(url),
+    resolved,
+  )
   pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
 
   // transform
   const transformStart = debugTransform ? performance.now() : 0
   const transformResult = await pluginContainer.transform(code, id, {
+    rawId,
+    attributes,
     inMap: map,
     moduleType,
   })

@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises'
 import colors from 'picocolors'
 import type { ExistingRawSourceMap } from 'rolldown'
+import { parseModuleId, stringifyModuleId } from 'rolldown/utils'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '..'
 import {
@@ -150,9 +151,15 @@ export function transformMiddleware(
 
     let url: string
     try {
-      url = decodeURI(removeTimestampQuery(req.url!)).replace(
-        NULL_BYTE_PLACEHOLDER,
-        '\0',
+      const requestUrl = removeTimestampQuery(req.url!)
+      // Decode the path and ordinary query without changing the serialized attributes.
+      const { rawId, attributes } = environment.config.experimental
+        .importAttributes
+        ? parseModuleId(requestUrl)
+        : { rawId: requestUrl, attributes: undefined }
+      url = stringifyModuleId(
+        decodeURI(rawId).replace(NULL_BYTE_PLACEHOLDER, '\0'),
+        attributes,
       )
     } catch (e) {
       if (e instanceof URIError) {

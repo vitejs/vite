@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { stringifyModuleId } from 'rolldown/utils'
 import { cleanUrl, unwrapId, withTrailingSlash } from '../../shared/utils'
 import { FS_PREFIX } from '../constants'
 import { fsPathFromId, normalizePath, stripBase } from '../utils'
@@ -26,34 +27,35 @@ export function moduleUrlToFilePath(pathname: string, root: string): string {
 }
 
 /**
- * Choose a ModuleURL for a resolved module. ModuleURLs have no base and keep
- * virtual IDs unwrapped, matching module graph and HMR identities.
+ * Choose a ModuleURL from a raw resolved ID and its effective attributes.
+ * ModuleURLs have no base and keep virtual IDs unwrapped, matching module
+ * graph and HMR identities.
  * This does not resolve the ID.
  *
  * e.g. `/project/src/main.js` -> `/src/main.js` for root `/project`.
  */
 export function resolvedIdToModuleUrl(
   environment: DevEnvironment,
-  id: string,
+  rawId: string,
+  attributes?: Record<string, string>,
 ): string {
   const { root } = environment.config
-  if (id.startsWith(withTrailingSlash(root))) {
-    return fileToModuleUrl(id, root)
-  }
+  let url = rawId
   if (
-    environment.depsOptimizer?.isOptimizedDepFile(id) ||
+    rawId.startsWith(withTrailingSlash(root)) ||
+    environment.depsOptimizer?.isOptimizedDepFile(rawId) ||
     // vite-plugin-react isn't following the leading \0 virtual module convention.
     // This is a temporary hack to avoid expensive fs checks for React apps.
     // We'll remove this as soon we're able to fix the react plugins.
-    (id !== '/@react-refresh' &&
-      path.isAbsolute(id) &&
-      fs.existsSync(cleanUrl(id)))
+    (rawId !== '/@react-refresh' &&
+      path.isAbsolute(rawId) &&
+      fs.existsSync(cleanUrl(rawId)))
   ) {
     // an optimized deps may not yet exists in the filesystem, or
     // a regular file exists but is out of root
-    return fileToModuleUrl(id, root)
+    url = fileToModuleUrl(rawId, root)
   }
-  return id
+  return stringifyModuleId(url, attributes)
 }
 
 /**
