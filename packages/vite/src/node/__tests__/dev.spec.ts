@@ -1,6 +1,10 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import type { ResolvedServerUrls } from 'vite'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { createServer, resolveConfig } from '..'
 import { promiseWithResolvers } from '../../shared/utils'
 import { createLogger } from '../logger'
@@ -31,6 +35,54 @@ describe('resolveBuildEnvironmentOptions in dev', () => {
 })
 
 describe('the dev server', () => {
+  test('releases the previous servers when the config is reloaded', async () => {
+    setFlagsFromString('--expose-gc')
+    const gc: () => void = runInNewContext('gc')
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-config-reload-'))
+    // `plugin` is also used by a hook, so it's kept in the scope of the config module
+    fs.writeFileSync(
+      path.join(root, 'vite.config.mjs'),
+      `
+        function keepServer() {
+          let server
+          return {
+            name: 'keep-server',
+            configureServer(s) { server = s },
+            hotUpdate() { server.ws.send({ type: 'full-reload' }) },
+          }
+        }
+        const plugin = keepServer()
+        export default {
+          plugins: [plugin, { name: 'use-plugin', buildEnd() { plugin.name } }],
+        }
+      `,
+    )
+
+    const server = await createServer({
+      root,
+      logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, ws: false },
+    })
+    onTestFinished(async () => {
+      await server.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    })
+
+    const graphs: WeakRef<object>[] = []
+    for (let i = 0; i < 4; i++) {
+      graphs.push(new WeakRef(server.environments.client.moduleGraph))
+      await server.restart()
+    }
+
+    // the first server is still referenced by the methods of the returned server
+    await vi.waitFor(() => {
+      gc()
+      expect(graphs.slice(1).filter((ref) => ref.deref())).toHaveLength(0)
+    })
+  })
+
   test('retains a successful load when an overlapping load fails', async () => {
     const id = '\0overlapping-load.js'
     const loadStarted = promiseWithResolvers<void>()
