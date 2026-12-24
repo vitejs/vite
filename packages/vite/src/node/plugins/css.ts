@@ -3835,7 +3835,7 @@ const map: Record<
   safari: 'safari',
 }
 
-const esMap: Record<number, string[]> = {
+export const esMap: Record<number, string[]> = {
   // https://caniuse.com/?search=es2015
   2015: ['chrome49', 'edge13', 'safari10', 'ios10', 'firefox44', 'opera36'],
   // https://caniuse.com/?search=es2016

@@ -1,7 +1,11 @@
 import path from 'node:path'
 import type { DynamicImport, Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
-import type { NormalizedOutputOptions, SourceMapInput } from 'rolldown'
+import type {
+  NormalizedOutputOptions,
+  RenderedChunk,
+  SourceMapInput,
+} from 'rolldown'
 import { viteBuildImportAnalysisPlugin as nativeBuildImportAnalysisPlugin } from 'rolldown/experimental'
 import { cleanUrl, splitFileAndPostfix } from '../../shared/utils'
 import type { PartialEnvironment } from '../baseEnvironment'
@@ -13,6 +17,7 @@ import {
   toBuiltAssetUrl,
 } from '../builtUrl'
 import type { ResolvedConfig } from '../config'
+import { ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET } from '../constants'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { perEnvironmentPlugin } from '../plugin'
 import type { Plugin } from '../plugin'
@@ -24,7 +29,7 @@ import {
   numberToPos,
 } from '../utils'
 import { unescapeHashPlaceholders } from './asset'
-import { cssChunkCache, getCssImportMapKey } from './css'
+import { cssChunkCache, esMap, getCssImportMapKey } from './css'
 import { getImportMap, getImportMapFilename } from './html'
 import {
   getPreliminaryBuiltImportRewrites,
@@ -85,6 +90,383 @@ export const preloadMarker = `__VITE_PRELOAD__`
 
 export const preloadHelperId = '\0vite/preload-helper.js'
 const preloadMarkerRE = /__VITE_PRELOAD__(?:[\da-f]{32})?/g
+
+const SAFARI_PRELOAD_BUG_FIXED_MAJOR = 17
+const safariOrIosTargetRE = /^(?:safari|ios)(\d+)(?:\.\d+)*$/i
+const esTargetRE = /^es(6|\d{4})$/i
+const SAFARI_PRELOAD_MARK_STMT = `typeof window!=="undefined"&&((w,k,u)=>{var m=w[k];m!==null&&(typeof m==="function"?m(u):(m||(w[k]=new Set())).add(u))})(window,Symbol.for("vite:preloadMark"),import.meta.url);\n`
+
+/**
+ * Returns true when `build.target` includes Safari or iOS Safari versions
+ * affected by WebKit bug 258540 (fixed in Safari 17.0 / iOS 17.0).
+ */
+export function hasAffectedSafariTarget(
+  target: string | string[] | false,
+): boolean {
+  if (!target) return false
+  for (const raw of arraify(target)) {
+    const esMatch = esTargetRE.exec(raw)
+    const entries =
+      raw === 'baseline-widely-available'
+        ? ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET
+        : esMatch
+          ? (esMap[esMatch[1] === '6' ? 2015 : Number(esMatch[1])] ?? [])
+          : [raw]
+    for (const entry of entries) {
+      const match = safariOrIosTargetRE.exec(entry)
+      if (match && Number(match[1]) < SAFARI_PRELOAD_BUG_FIXED_MAJOR) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+export function detectSafariPreloadSerialization(): boolean {
+  if (typeof document === 'undefined') return false
+  const relList = document.createElement('link').relList
+  // Covers Safari <= 16.6 and all iOS <= 16.7.x browsers (WKWebView).
+  // Also matches Firefox <= 114 (in baseline-widely-available), which is slower
+  // but safe since serialization avoids deadlocks.
+  return !(relList && relList.supports && relList.supports('modulepreload'))
+}
+
+type SerializedImportEntry = {
+  run: () => Promise<unknown>
+  urls: string[] | undefined
+  releaseOn: Set<string> | undefined
+  unmatchedMark: boolean
+  settled: boolean
+  trackedUnsettled: boolean
+  resolve: (value: unknown) => void
+  reject: (reason: unknown) => void
+}
+
+type PreloadMarkHandler = ((url: string) => void) & { s?: Set<string> }
+type PreloadMarkSlot = PreloadMarkHandler | Set<string> | null | undefined
+type PreloadMarkWindow = Record<symbol, PreloadMarkSlot>
+
+/**
+ * Serializes dynamic `import()` calls while each chunk graph is fetching,
+ * satisfying, and linking to avoid WebKit bug 258540 on Safari < 17.
+ * Releases the lock as soon as any unlinked module in the graph begins
+ * evaluating (via the injected `Symbol.for("vite:preloadMark")` call), so
+ * nested `.then(() => import())` chains, top-level `await import()`, and
+ * cross-module top-level `await` barriers do not deadlock. A bounded watchdog
+ * timer is armed only when a deadlock is possible: when an active entry
+ * depends on an unsettled linked module (for example top-level `await`), when
+ * an unmatched mark indicates redirected/mismatched URLs, or as a fallback for
+ * URL-less entries (e.g. `modulePreload: false`, custom `resolveDependencies`,
+ * or repeated leaf `.then(() => import())` chains after prior modules linked).
+ * Fresh fetches with known URLs (and fresh leaf fetches before any module has
+ * linked) do not arm the watchdog, so slow networks never prematurely overlap.
+ */
+export function createDynamicImportSerializer(
+  enabled: boolean,
+  releaseOnUnlistedMark: boolean = false,
+  targetWindow?: PreloadMarkWindow,
+  lockTimeout: number = 500,
+): (run: () => Promise<unknown>, urls?: string[]) => Promise<unknown> {
+  const markKey = Symbol.for('vite:preloadMark')
+  const win: PreloadMarkWindow | undefined =
+    targetWindow ||
+    (typeof window !== 'undefined'
+      ? (window as unknown as PreloadMarkWindow)
+      : undefined)
+
+  if (!enabled) {
+    if (win && (win[markKey] === undefined || win[markKey] instanceof Set)) {
+      win[markKey] = null
+    }
+    return (run) => run()
+  }
+
+  function normalizeUrl(url: string): string {
+    const queryOrHash = url.search(/[?#]/)
+    return queryOrHash === -1 ? url : url.slice(0, queryOrHash)
+  }
+
+  const prev = win ? win[markKey] : undefined
+  const sharedMarked =
+    prev instanceof Set
+      ? prev
+      : typeof prev === 'function' && prev.s instanceof Set
+        ? prev.s
+        : new Set<string>()
+  const linked = new Set<string>()
+  sharedMarked.forEach((url) => {
+    linked.add(normalizeUrl(url))
+  })
+  const unsettledUrls = new Map<string, number>()
+  const queue: SerializedImportEntry[] = []
+  let active: SerializedImportEntry | undefined
+  let draining = false
+  let lockTimer: ReturnType<typeof setTimeout> | undefined
+  let lockTimerDelay = 0
+
+  function clearLockTimer() {
+    if (lockTimer !== undefined) {
+      clearTimeout(lockTimer)
+      lockTimer = undefined
+      lockTimerDelay = 0
+    }
+  }
+
+  function hasUnsettledLinkedDep(entry: SerializedImportEntry): boolean {
+    if (!entry.urls) return false
+    for (let i = 0; i < entry.urls.length; i++) {
+      const u = entry.urls[i]
+      if (
+        (!entry.releaseOn || !entry.releaseOn.has(u)) &&
+        unsettledUrls.has(u)
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function getLockTimeout(entry: SerializedImportEntry): number {
+    if (lockTimeout <= 0) return 0
+    if (
+      entry.unmatchedMark ||
+      hasUnsettledLinkedDep(entry) ||
+      (!entry.releaseOn && (releaseOnUnlistedMark || unsettledUrls.size > 0))
+    ) {
+      return lockTimeout
+    }
+    if (!entry.releaseOn && linked.size > 0) {
+      return lockTimeout * 4
+    }
+    return 0
+  }
+
+  function syncLockTimer() {
+    const delay = active && queue.length > 0 ? getLockTimeout(active) : 0
+    if (delay <= 0) {
+      clearLockTimer()
+      return
+    }
+    if (
+      (lockTimer !== undefined && lockTimerDelay === delay) ||
+      typeof setTimeout !== 'function'
+    ) {
+      return
+    }
+    clearLockTimer()
+    const entry = active!
+    lockTimerDelay = delay
+    lockTimer = setTimeout(() => {
+      lockTimer = undefined
+      lockTimerDelay = 0
+      release(entry, false)
+    }, delay)
+  }
+
+  function scheduleDrain() {
+    if (draining || active || queue.length === 0) return
+    draining = true
+    Promise.resolve().then(drain)
+  }
+
+  function markUrlsLinked(urls?: string[]) {
+    if (!urls) return
+    for (let i = 0; i < urls.length; i++) {
+      linked.add(urls[i])
+      sharedMarked.add(urls[i])
+    }
+  }
+
+  function finishEntry(entry: SerializedImportEntry) {
+    entry.settled = true
+    if (entry.trackedUnsettled && entry.urls) {
+      entry.trackedUnsettled = false
+      for (let i = 0; i < entry.urls.length; i++) {
+        const u = entry.urls[i]
+        const next = (unsettledUrls.get(u) || 0) - 1
+        if (next <= 0) {
+          unsettledUrls.delete(u)
+        } else {
+          unsettledUrls.set(u, next)
+        }
+      }
+      syncLockTimer()
+    }
+  }
+
+  function release(entry: SerializedImportEntry, markGraphLinked: boolean) {
+    if (active !== entry) return
+    clearLockTimer()
+    if (markGraphLinked) {
+      markUrlsLinked(entry.urls)
+      if (!entry.settled && !entry.trackedUnsettled && entry.urls) {
+        entry.trackedUnsettled = true
+        for (let i = 0; i < entry.urls.length; i++) {
+          const u = entry.urls[i]
+          unsettledUrls.set(u, (unsettledUrls.get(u) || 0) + 1)
+        }
+      }
+    }
+    active = undefined
+    scheduleDrain()
+  }
+
+  function startEntry(entry: SerializedImportEntry, holdsLock: boolean) {
+    let promise: Promise<unknown>
+    try {
+      promise = Promise.resolve(entry.run())
+    } catch (err) {
+      finishEntry(entry)
+      if (holdsLock) release(entry, false)
+      entry.reject(err)
+      return
+    }
+    promise.then(
+      (value) => {
+        markUrlsLinked(entry.urls)
+        finishEntry(entry)
+        if (holdsLock) release(entry, false)
+        entry.resolve(value)
+      },
+      (err) => {
+        finishEntry(entry)
+        if (holdsLock) release(entry, false)
+        entry.reject(err)
+      },
+    )
+  }
+
+  function drain() {
+    draining = false
+    while (!active && queue.length > 0) {
+      const entry = queue.shift()!
+      if (entry.urls && entry.urls.length > 0) {
+        if (linked.has(entry.urls[0])) {
+          startEntry(entry, false)
+          continue
+        }
+        const releaseOn = new Set<string>()
+        for (let i = 0; i < entry.urls.length; i++) {
+          const url = entry.urls[i]
+          if (!linked.has(url)) {
+            releaseOn.add(url)
+          }
+        }
+        if (releaseOn.size === 0) {
+          startEntry(entry, false)
+          continue
+        }
+        entry.releaseOn = releaseOn
+      }
+      active = entry
+      startEntry(entry, true)
+      if (active === entry) {
+        syncLockTimer()
+      }
+      break
+    }
+  }
+
+  function isQueuedUrl(url: string): boolean {
+    for (let i = 0; i < queue.length; i++) {
+      const urls = queue[i].urls
+      if (urls && urls.includes(url)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function markStarted(rawUrl: string) {
+    const url = normalizeUrl(rawUrl)
+    const isNew = !linked.has(url)
+    linked.add(url)
+    sharedMarked.add(url)
+    if (active) {
+      // Note: if an uncontrolled loader on the same window (e.g. a separate
+      // <script type="module"> or @vite-ignore import) evaluates a chunk in
+      // active.releaseOn, this assumes active's own graph has entered evaluation.
+      const matchesActive = active.releaseOn ? active.releaseOn.has(url) : isNew
+      if (matchesActive) {
+        release(active, true)
+      } else if (releaseOnUnlistedMark && isNew) {
+        release(active, false)
+      } else if (isNew && !isQueuedUrl(url)) {
+        active.unmatchedMark = true
+        syncLockTimer()
+      }
+    }
+  }
+
+  if (win) {
+    const prevFn = typeof prev === 'function' ? prev : undefined
+    const handler: PreloadMarkHandler = function (url: string) {
+      if (prevFn) prevFn(url)
+      markStarted(url)
+    }
+    handler.s = sharedMarked
+    win[markKey] = handler
+  }
+
+  return function serialize(
+    run: () => Promise<unknown>,
+    urls?: string[],
+  ): Promise<unknown> {
+    const normalizedUrls =
+      urls && urls.length > 0 ? urls.map(normalizeUrl) : undefined
+    if (normalizedUrls && linked.has(normalizedUrls[0])) {
+      return run()
+    }
+    return new Promise((resolve, reject) => {
+      queue.push({
+        run,
+        urls: normalizedUrls,
+        releaseOn: undefined,
+        unmatchedMark: false,
+        settled: false,
+        trackedUnsettled: false,
+        resolve,
+        reject,
+      })
+      scheduleDrain()
+      syncLockTimer()
+    })
+  }
+}
+
+function collectDynamicReachableChunks(
+  chunks: Record<string, RenderedChunk>,
+  isPureCss: (fileName: string) => boolean,
+): Set<string> {
+  const reachable = new Set<string>()
+  const stack: string[] = []
+  const enqueue = (fileName: string) => {
+    if (
+      !reachable.has(fileName) &&
+      !isPureCss(fileName) &&
+      Object.hasOwn(chunks, fileName)
+    ) {
+      reachable.add(fileName)
+      stack.push(fileName)
+    }
+  }
+  for (const [fileName, chunk] of Object.entries(chunks)) {
+    if (chunk.isDynamicEntry) {
+      enqueue(fileName)
+    }
+    for (const dynamicImport of chunk.dynamicImports) {
+      enqueue(dynamicImport)
+    }
+  }
+  while (stack.length > 0) {
+    const current = chunks[stack.pop()!]
+    if (!current) continue
+    for (const dep of current.imports) {
+      enqueue(dep)
+    }
+  }
+  return reachable
+}
 
 export function isCssPreloadUrl(url: URL): boolean {
   return url.pathname.endsWith('.css')
@@ -364,8 +746,28 @@ function getPreloadCode(
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
-  return preloadCode
+  const baseCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};`
+  if (!hasAffectedSafariTarget(environment.config.build.target)) {
+    return `${baseCode}export const ${preloadMethod} = ${preloadMethodCode}`
+  }
+  const hasCustomResolveDeps = !!(
+    modulePreload && modulePreload.resolveDependencies
+  )
+  const serializeWithoutDeps = modulePreload === false || hasCustomResolveDeps
+  const importMetaResolveCode =
+    modulePreload === false
+      ? ''
+      : `function resolvePreloadUrl(specifier) { if (import.meta.resolve) { return new URL(import.meta.resolve(specifier)) } return new URL(specifier, /** #__KEEP__ */ import.meta.url) }`
+  const needsSerializeCode = `const needsSafariSerialize = /* @__PURE__ */ (${detectSafariPreloadSerialization.toString()})();`
+  const serializerArgs = serializeWithoutDeps
+    ? 'needsSafariSerialize, true, void 0, 2000'
+    : 'needsSafariSerialize'
+  const serializeCode = `const serializeDynamicImport = /* @__PURE__ */ (${createDynamicImportSerializer.toString()})(${serializerArgs});`
+  const wrapperBody =
+    modulePreload === false
+      ? `rawVitePreload(${isModernFlag} && needsSafariSerialize ? () => serializeDynamicImport(baseModule) : baseModule, deps, importerUrl)`
+      : `rawVitePreload(${isModernFlag} && needsSafariSerialize ? (() => { const jsDeps = []; if (deps) { for (let i = 0; i < deps.length; i++) { const url = resolvePreloadUrl(assetsURL(deps[i], importerUrl)); if (!isCssPreloadUrl(url)) jsDeps.push(url.href); } } return jsDeps.length > 0 ? () => serializeDynamicImport(baseModule, jsDeps) : ${hasCustomResolveDeps ? '() => serializeDynamicImport(baseModule)' : 'deps && deps.length > 0 ? baseModule : () => serializeDynamicImport(baseModule)'}; })() : baseModule, deps, importerUrl)`
+  return `${baseCode}${importMetaResolveCode}${needsSerializeCode}${serializeCode}const rawVitePreload = ${preloadMethodCode};export const ${preloadMethod} = (baseModule, deps, importerUrl) => ${wrapperBody}`
 }
 
 function hasPreloadRenderBuiltUrlHook(config: ResolvedConfig): boolean {
@@ -435,9 +837,10 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           return
         }
 
-        const { chunkImportMap, modulePreload, rolldownOptions } =
+        const { chunkImportMap, modulePreload, rolldownOptions, target } =
           this.environment.config.build
         const insertPreload = getInsertPreload(this.environment)
+        const serializeSafari = insertPreload && hasAffectedSafariTarget(target)
         const cssChunks = cssChunkCache.get(this.environment)
         const pureCssChunks = config.isOutputOptionsForLegacyChunks?.(opts)
           ? undefined
@@ -447,6 +850,9 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
 
         const isPureCss = (fileName: string) =>
           pureCssChunks?.has(fileName) ?? false
+        const dynamicReachable = serializeSafari
+          ? collectDynamicReachableChunks(bundle, isPureCss)
+          : undefined
         const chunks = Object.values(bundle)
         const rewritten = new Map<
           string,
@@ -507,82 +913,88 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             : undefined
           const hasPreloadMarkers =
             insertPreload && code.includes(preloadMarker)
-          if (
-            !hasPreloadMarkers &&
-            !cssImports?.size &&
-            (insertPreload || !code.includes('import'))
-          ) {
+          const needsSafariMark =
+            !!dynamicReachable?.has(fileName) && code !== ''
+          const needsImportAnalysis =
+            hasPreloadMarkers ||
+            !!cssImports?.size ||
+            (!insertPreload && code.includes('import'))
+          if (!needsImportAnalysis && !needsSafariMark) {
             continue
           }
 
           const s = new MagicString(code)
-          let imports!: readonly Import[]
-          try {
-            imports = parseWithEsModuleLexer(code)[0]
-          } catch (e: any) {
-            const loc = numberToPos(code, e.idx)
-            this.error({
-              name: e.name,
-              message: e.message,
-              stack: e.stack,
-              cause: e.cause,
-              pos: e.idx,
-              loc: { ...loc, file: chunk.fileName },
-              frame: generateCodeFrame(code, loc),
-            })
-          }
-
           const dynamicImports: DynamicImport[] = []
           const chunkDir = path.posix.dirname(fileName)
-          const rewrites = getPreliminaryBuiltImportRewrites(this, fileName)
-          for (const imported of imports) {
-            if (imported.type === 'dynamic') {
-              if (hasPreloadMarkers) {
-                dynamicImports.push(imported)
-              } else if (!insertPreload) {
-                const url = getImportUrl(code, imported)
-                if (
-                  url &&
-                  isPureCss(
-                    rewrites.find(
-                      (rewrite) =>
-                        rewrite.type === 'dynamic-import' &&
-                        rewrite.rendered === url,
-                    )?.target ?? path.posix.join(chunkDir, cleanUrl(url)),
-                  )
-                ) {
-                  const { importStart, importEnd } = imported
-                  const padding =
-                    importEnd - importStart - 'Promise.resolve({})'.length
-                  s.update(
-                    importStart,
-                    importEnd,
-                    `Promise.resolve({${''.padEnd(padding)}})`,
-                  )
+          const rewrites = needsImportAnalysis
+            ? getPreliminaryBuiltImportRewrites(this, fileName)
+            : []
+          if (needsImportAnalysis) {
+            let imports!: readonly Import[]
+            try {
+              imports = parseWithEsModuleLexer(code)[0]
+            } catch (e: any) {
+              const loc = numberToPos(code, e.idx)
+              this.error({
+                name: e.name,
+                message: e.message,
+                stack: e.stack,
+                cause: e.cause,
+                pos: e.idx,
+                loc: { ...loc, file: chunk.fileName },
+                frame: generateCodeFrame(code, loc),
+              })
+            }
+
+            for (const imported of imports) {
+              if (imported.type === 'dynamic') {
+                if (hasPreloadMarkers) {
+                  dynamicImports.push(imported)
+                } else if (!insertPreload) {
+                  const url = getImportUrl(code, imported)
+                  if (
+                    url &&
+                    isPureCss(
+                      rewrites.find(
+                        (rewrite) =>
+                          rewrite.type === 'dynamic-import' &&
+                          rewrite.rendered === url,
+                      )?.target ?? path.posix.join(chunkDir, cleanUrl(url)),
+                    )
+                  ) {
+                    const { importStart, importEnd } = imported
+                    const padding =
+                      importEnd - importStart - 'Promise.resolve({})'.length
+                    s.update(
+                      importStart,
+                      importEnd,
+                      `Promise.resolve({${''.padEnd(padding)}})`,
+                    )
+                  }
                 }
+              } else if (
+                cssImports?.size &&
+                imported.type === 'static' &&
+                imported.phase == null &&
+                code.startsWith('import', imported.importStart) &&
+                cssImports.has(
+                  rewrites.find(
+                    (rewrite) =>
+                      rewrite.type === 'static-import' &&
+                      rewrite.rendered === imported.specifier,
+                  )?.target ??
+                    path.posix.join(chunkDir, cleanUrl(imported.specifier)),
+                )
+              ) {
+                const { importStart } = imported
+                const importEnd =
+                  imported.importEnd + Number(code[imported.importEnd] === ';')
+                s.update(
+                  importStart,
+                  importEnd,
+                  ''.padEnd(importEnd - importStart),
+                )
               }
-            } else if (
-              cssImports?.size &&
-              imported.type === 'static' &&
-              imported.phase == null &&
-              code.startsWith('import', imported.importStart) &&
-              cssImports.has(
-                rewrites.find(
-                  (rewrite) =>
-                    rewrite.type === 'static-import' &&
-                    rewrite.rendered === imported.specifier,
-                )?.target ??
-                  path.posix.join(chunkDir, cleanUrl(imported.specifier)),
-              )
-            ) {
-              const { importStart } = imported
-              const importEnd =
-                imported.importEnd + Number(code[imported.importEnd] === ';')
-              s.update(
-                importStart,
-                importEnd,
-                ''.padEnd(importEnd - importStart),
-              )
             }
           }
 
@@ -823,18 +1235,23 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             }
           }
 
-          if (fileDeps.length > 0) {
-            const fileDepsCode = `[${fileDeps
-              .map((fileDep) =>
-                fileDep.runtime ? fileDep.url : JSON.stringify(fileDep.url),
-              )
-              .join(',')}]`
-
-            const mapDepsCode = `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${fileDepsCode})))=>i.map(i=>d[i]);\n`
-
-            // inject extra code at the top or next line of hashbang
+          if (fileDeps.length > 0 || needsSafariMark) {
             const fileStartIndex = getFileStartIndex(code)
-            s.prependLeft(fileStartIndex, mapDepsCode)
+            let prefix = ''
+            if (fileDeps.length > 0) {
+              const fileDepsCode = `[${fileDeps
+                .map((fileDep) =>
+                  fileDep.runtime ? fileDep.url : JSON.stringify(fileDep.url),
+                )
+                .join(',')}]`
+
+              prefix += `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${fileDepsCode})))=>i.map(i=>d[i]);\n`
+            }
+            if (needsSafariMark) {
+              prefix += SAFARI_PRELOAD_MARK_STMT
+            }
+            // inject extra code at the top or next line of hashbang
+            s.prependLeft(fileStartIndex, prefix)
           }
 
           // there may still be markers due to inlined dynamic imports, remove
