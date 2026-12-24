@@ -138,40 +138,4 @@ vite --configLoader native
 
 The native loader executes the original config file directly, so breakpoints in the config file and in plugin hooks such as `transform` map to the original source. It requires a runtime that supports the syntax used by your config file, such as Node.js 22.18+ for TypeScript files.
 
-When using `--configLoader bundle` (the current default, though `native` is planned to become the default in a future major version), Vite generates an inline source map and writes the bundled config to `node_modules/.vite-temp` before loading it. If you need to use the bundle loader, add the temporary directory for the JavaScript Debug Terminal in `.vscode/settings.json`:
-
-```json
-{
-  "debug.javascript.terminalOptions": {
-    "resolveSourceMapLocations": [
-      "${workspaceFolder}/**",
-      "!**/node_modules/**",
-      "**/node_modules/.vite-temp/**"
-    ]
-  }
-}
-```
-
-This setting only applies to the JavaScript Debug Terminal, it does not affect launch configurations started from the Run and Debug view. To support this for the Run and Debug view, add the temporary directory in `.vscode/launch.json`:
-
-```json
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "type": "node",
-      "request": "launch",
-      "name": "Vite",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["exec", "vite", "--configLoader", "bundle"],
-      "console": "integratedTerminal",
-      "sourceMaps": true,
-      "resolveSourceMapLocations": [
-        "${workspaceFolder}/**",
-        "!**/node_modules/**",
-        "**/node_modules/.vite-temp/**"
-      ]
-    }
-  ]
-}
-```
+When using `--configLoader bundle` (the current default, though `native` is planned to become the default in a future major version), Vite runs the bundled config with an inline source map that points to the original files.

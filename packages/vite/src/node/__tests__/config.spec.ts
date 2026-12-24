@@ -2366,6 +2366,15 @@ describe('loadConfigFromFile', () => {
     `)
   })
 
+  test('imports that are not statically analyzable are relative to the config', async () => {
+    const { config } = (await loadConfigFromFile(
+      {} as any,
+      path.resolve(fixtures, './dynamic-import/vite.config.mjs'),
+      path.resolve(fixtures, './dynamic-import'),
+    ))!
+    expect(config.define).toStrictEqual({ dep: 'dep' })
+  })
+
   test('loadConfigFromFile with import attributes', async () => {
     const { config } = (await loadConfigFromFile(
       {} as any,
