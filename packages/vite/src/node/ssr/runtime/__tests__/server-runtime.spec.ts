@@ -676,26 +676,20 @@ describe('full reload in full bundle mode', () => {
       (code) =>
         code.replace('initial', 'updated') + '\nimport.meta.hot?.accept()\n',
     )
-    await vi.waitFor(
-      () => {
-        expect(
-          [...runner.evaluatedModules.idToModuleMap.values()].find(
-            (module) => module.exports?.value === 'updated',
-          )?.exports,
-        ).toHaveProperty('value', 'updated')
-      },
-      { timeout: 3_000 },
-    )
+    await vi.waitFor(() => {
+      expect(
+        [...runner.evaluatedModules.idToModuleMap.values()].find(
+          (module) => module.exports?.value === 'updated',
+        )?.exports,
+      ).toHaveProperty('value', 'updated')
+    }, 3_000)
 
     editFile(filename, (code) => code.replace('updated', 'updated-again'))
-    await vi.waitFor(
-      () => {
-        expect(
-          hmrLogs.some((log) => /hot updated: .*full-reload\.js/.test(log)),
-        ).toBe(true)
-      },
-      { timeout: 3_000 },
-    )
+    await vi.waitFor(() => {
+      expect(
+        hmrLogs.some((log) => /hot updated: .*full-reload\.js/.test(log)),
+      ).toBe(true)
+    }, 3_000)
     expect(await runner.import('/fixtures/full-reload.js')).toHaveProperty(
       'value',
       'updated-again',

@@ -10,6 +10,7 @@ import type {
 } from 'parse5'
 import colors from 'picocolors'
 import type {
+  MinimalPluginContext,
   OutputAsset,
   OutputBundle,
   OutputChunk,
@@ -17,9 +18,10 @@ import type {
   SourceMapInput,
 } from 'rolldown'
 import { stripLiteral } from 'strip-literal'
-import { cleanUrl } from '../../shared/utils'
+import { cleanUrl, splitFileAndPostfix } from '../../shared/utils'
 import { getNodeAssetAttributes } from '../assetSource'
 import { toOutputFilePathInHtml } from '../build'
+import { relativeBuiltUrl, renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
 import { resolveEnvPrefix } from '../env'
@@ -51,6 +53,10 @@ import {
 } from './asset'
 import { cssBundleNameCache } from './css'
 import { modulePreloadPolyfillId } from './modulePreloadPolyfill'
+import {
+  getBuiltImportRewrites,
+  rebaseBuiltImportUrl,
+} from './renderBuiltImports'
 import { getPluginHookHandler } from './index'
 
 interface ScriptAssetsUrl {
@@ -469,15 +475,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const publicBase = getBaseInHTML(relativeUrlPath, config)
 
         const publicToRelative = (filename: string) => publicBase + filename
-        const toOutputPublicFilePath = (url: string) =>
-          toOutputFilePathInHtml(
-            url.slice(1),
+        const toOutputPublicFilePath = (url: string, attribute = true) => {
+          const filename = url.slice(1)
+          const { file, postfix } = splitFileAndPostfix(filename)
+          const rendered = renderHtmlAssetUrl(
+            this,
+            file,
+            postfix,
             'public',
             relativeUrlPath,
-            'html',
-            config,
-            publicToRelative,
           )
+          if (rendered !== undefined) {
+            return attribute ? escapeHtml(rendered) : rendered
+          }
+          return partialEncodeURIPath(
+            toOutputFilePathInHtml(
+              filename,
+              'public',
+              relativeUrlPath,
+              'html',
+              config,
+              publicToRelative,
+            ),
+          )
+        }
         // Determines true start position for the node, either the < character
         // position, or the newline at the end of the previous line's node.
         const nodeStartWithLeadingWhitespace = (
@@ -582,7 +603,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                 overwriteAttrValue(
                   s,
                   srcSourceCodeLocation!,
-                  partialEncodeURIPath(toOutputPublicFilePath(url)),
+                  toOutputPublicFilePath(url),
                 )
               }
 
@@ -697,7 +718,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                 overwriteAttrValue(
                   s,
                   attr.location,
-                  partialEncodeURIPath(toOutputPublicFilePath(url)),
+                  toOutputPublicFilePath(url),
                 )
               } else if (!isExcludedUrl(url)) {
                 if (
@@ -796,11 +817,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         // emit <script>import("./aaa")</script> asset
         for (const { start, end, url } of scriptUrls) {
           if (checkPublicFile(url, config)) {
-            s.update(
-              start,
-              end,
-              partialEncodeURIPath(toOutputPublicFilePath(url)),
-            )
+            s.update(start, end, toOutputPublicFilePath(url, false))
           } else if (!isExcludedUrl(url)) {
             s.update(
               start,
@@ -858,17 +875,25 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
       const inlineEntryChunk = new Set<string>()
       const getImportedChunks = (
         chunk: OutputChunk,
+        preloadUrls: Map<string, string | false>,
         seen: Set<string> = new Set(),
       ): (OutputChunk | string)[] => {
         const chunks: (OutputChunk | string)[] = []
+        const rewritten = getBuiltImportRewrites(this, chunk.fileName)
         chunk.imports.forEach((file) => {
           const importee = bundle[file]
           if (importee) {
+            const url = rewritten.find(
+              (rewrite) =>
+                rewrite.type === 'static-import' && rewrite.target === file,
+            )?.preloadUrl
+            if (url !== undefined && !preloadUrls.has(file))
+              preloadUrls.set(file, url)
             if (importee.type === 'chunk' && !seen.has(file)) {
               seen.add(file)
 
               // post-order traversal
-              chunks.push(...getImportedChunks(importee, seen))
+              chunks.push(...getImportedChunks(importee, preloadUrls, seen))
               chunks.push(importee)
             }
           } else {
@@ -934,6 +959,30 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           (file) => toStyleSheetLinkTag(file, toOutputPath),
         )
 
+      const entryChunkMap = new Map<string, OutputChunk>()
+      for (const output of Object.values(bundle)) {
+        if (
+          output.type === 'chunk' &&
+          output.isEntry &&
+          output.facadeModuleId
+        ) {
+          const key = normalizePath(output.facadeModuleId)
+          if (!entryChunkMap.has(key)) {
+            entryChunkMap.set(key, output)
+          }
+        }
+      }
+
+      const sharedCssBundleName = !config.build.cssCodeSplit
+        ? cssBundleNameCache.get(config)
+        : undefined
+      const sharedCssChunk =
+        sharedCssBundleName &&
+        (Object.values(bundle).find(
+          (chunk) =>
+            chunk.type === 'asset' && chunk.names.includes(sharedCssBundleName),
+        ) as OutputAsset | undefined)
+
       for (const [normalizedId, html] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
           path.relative(config.root, normalizedId),
@@ -958,38 +1007,42 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         const toOutputAssetFilePath = (filename: string) =>
-          toOutputFilePath(filename, 'asset')
-
-        const toOutputPublicAssetFilePath = (filename: string) =>
-          toOutputFilePath(filename, 'public')
+          (isExternalUrl(filename)
+            ? undefined
+            : renderHtmlAssetUrl(
+                this,
+                filename,
+                '',
+                'asset',
+                relativeUrlPath,
+              )) ?? toOutputFilePath(filename, 'asset')
 
         const isAsync = isAsyncScriptMap.get(config)!.get(normalizedId)!
 
         let result = html
 
         // find corresponding entry chunk
-        const chunk = Object.values(bundle).find(
-          (chunk) =>
-            chunk.type === 'chunk' &&
-            chunk.isEntry &&
-            chunk.facadeModuleId &&
-            normalizePath(chunk.facadeModuleId) === normalizedId,
-        ) as OutputChunk | undefined
+        const chunk = entryChunkMap.get(normalizedId)
 
         let canInlineEntry = false
 
         // inject chunk asset links
         if (chunk) {
+          const preloadUrls = new Map<string, string | false>()
+          const imports = getImportedChunks(chunk, preloadUrls)
           // an entry chunk can be inlined if
           //  - it's an ES module (e.g. not generated by the legacy plugin)
           //  - it contains no meaningful code other than import statements
-          if (options.format === 'es' && isEntirelyImport(chunk.code)) {
+          if (
+            options.format === 'es' &&
+            !preloadUrls.size &&
+            isEntirelyImport(chunk.code)
+          ) {
             canInlineEntry = true
           }
 
           // when not inlined, inject <script> for entry and modulepreload its dependencies
           // when inlined, discard entry chunk and inject <script> for everything in post-order
-          const imports = getImportedChunks(chunk)
           let assetTags: HtmlTagDescriptor[]
           if (canInlineEntry) {
             assetTags = imports.map((chunk) =>
@@ -1012,9 +1065,16 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                   })
                 : importsFileNames
               assetTags.push(
-                ...resolvedDeps.map((i) =>
-                  toPreloadTag(i, toOutputAssetFilePath),
-                ),
+                ...resolvedDeps
+                  .filter((file) => preloadUrls.get(file) !== false)
+                  .map((file) =>
+                    toPreloadTag(file, (name) => {
+                      const url = preloadUrls.get(name)
+                      return url
+                        ? rebaseBuiltImportUrl(url, relativeUrlPath)
+                        : toOutputAssetFilePath(name)
+                    }),
+                  ),
               )
             }
           }
@@ -1047,26 +1107,17 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         // inject css link when cssCodeSplit is false
-        if (!this.environment.config.build.cssCodeSplit) {
-          const cssBundleName = cssBundleNameCache.get(config)
-          const cssChunk =
-            cssBundleName &&
-            (Object.values(bundle).find(
-              (chunk) =>
-                chunk.type === 'asset' && chunk.names.includes(cssBundleName),
-            ) as OutputAsset | undefined)
-          if (cssChunk) {
-            result = injectToHead(result, [
-              {
-                tag: 'link',
-                attrs: {
-                  rel: 'stylesheet',
-                  crossorigin: true,
-                  href: toOutputAssetFilePath(cssChunk.fileName),
-                },
+        if (sharedCssChunk) {
+          result = injectToHead(result, [
+            {
+              tag: 'link',
+              attrs: {
+                rel: 'stylesheet',
+                crossorigin: true,
+                href: toOutputAssetFilePath(sharedCssChunk.fileName),
               },
-            ])
-          }
+            },
+          ])
         }
 
         // no use assets plugin because it will emit file
@@ -1099,16 +1150,25 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           if (chunk) {
             chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
           }
+          const postfix = getAssetUrlPostfix(this.environment, urlId)
           return (
-            encodeURIPath(toOutputAssetFilePath(file)) +
-            getAssetUrlPostfix(this.environment, urlId)
+            renderHtmlAssetUrl(this, file, postfix, 'asset', relativeUrlPath) ??
+            encodeURIPath(toOutputFilePath(file, 'asset')) + postfix
           )
         })
 
         result = result.replace(publicAssetUrlRE, (_, fileHash) => {
-          const publicAssetPath = toOutputPublicAssetFilePath(
-            getPublicAssetFilename(fileHash, config)!,
+          const filename = getPublicAssetFilename(fileHash, config)!
+          const { file, postfix } = splitFileAndPostfix(filename)
+          const rendered = renderHtmlAssetUrl(
+            this,
+            file,
+            postfix,
+            'public',
+            relativeUrlPath,
           )
+          if (rendered !== undefined) return rendered
+          const publicAssetPath = toOutputFilePath(filename, 'public')
 
           return encodeURIPath(
             URL.canParse(publicAssetPath)
@@ -1567,6 +1627,50 @@ function isEntirelyImport(code: string) {
   return true
 }
 
+function renderHtmlAssetUrl(
+  context: MinimalPluginContext,
+  filename: string,
+  postfix: string,
+  type: 'asset' | 'public',
+  hostId: string,
+): string | undefined {
+  return renderBuiltAssetUrl(
+    context,
+    filename,
+    postfix,
+    { type, hostId, hostType: 'html' },
+    relativeBuiltUrl,
+  )
+}
+
+/**
+ * Render the URL of an emitted file for an HTML tag created by a plugin.
+ * Pass the context and absolute HTML filename from `transformIndexHtml`.
+ * Returns undefined outside a build.
+ */
+export function renderBuiltUrlForHtml(
+  context: MinimalPluginContextWithoutEnvironment,
+  filename: string,
+  htmlFilename: string,
+): string | undefined {
+  const buildContext = context as MinimalPluginContext
+  const { environment } = buildContext
+  if (environment?.mode !== 'build') return
+  const config = environment.getTopLevelConfig()
+  const relativePath = normalizePath(path.relative(config.root, htmlFilename))
+  return (
+    renderHtmlAssetUrl(buildContext, filename, '', 'asset', relativePath) ??
+    toOutputFilePathInHtml(
+      filename,
+      'asset',
+      htmlFilename,
+      'html',
+      config,
+      (file) => getBaseInHTML(relativePath, config) + file,
+    )
+  )
+}
+
 function getBaseInHTML(urlRelativePath: string, config: ResolvedConfig) {
   // Prefer explicit URL if defined for linking to assets and public files from HTML,
   // even when base relative is specified
@@ -1737,6 +1841,17 @@ function getImportMapBaseUrl(
   return options.base
 }
 
+const chunkImportMapAliases = new WeakMap<
+  ResolvedEnvironmentOptions & ResolvedConfig,
+  Set<string>
+>()
+
+export function clearChunkImportMapAliases(
+  options: ResolvedEnvironmentOptions & ResolvedConfig,
+): void {
+  chunkImportMapAliases.delete(options)
+}
+
 /**
  * Read and parse the chunk import map asset from the bundle.
  * Returns `undefined` when the import map is not present in the bundle.
@@ -1748,6 +1863,7 @@ export function getImportMap(
   | {
       asset: OutputAsset
       content: { imports: Record<string, string> }
+      addAlias: (specifier: string, target: string) => void
       /** import map entries with the base stripped (placeholder name -> real name) */
       mapping: Record<string, string>
     }
@@ -1763,11 +1879,25 @@ export function getImportMap(
       : new TextDecoder().decode(asset.source),
   )
   const baseUrl = getImportMapBaseUrl(options)
+  const aliases = chunkImportMapAliases.get(options) ?? new Set<string>()
   const mapping = Object.fromEntries(
-    Object.entries(content.imports).map(([k, v]) => [
-      k.slice(baseUrl.length),
-      v.slice(baseUrl.length),
-    ]),
+    Object.entries(content.imports)
+      .filter(([key]) => !aliases.has(key))
+      .map(([k, v]) => [k.slice(baseUrl.length), v.slice(baseUrl.length)]),
   )
-  return { asset, content, mapping }
+  return {
+    asset,
+    content,
+    mapping,
+    addAlias(specifier, target) {
+      if (Object.hasOwn(content.imports, specifier)) return
+      Object.defineProperty(content.imports, specifier, {
+        value: target,
+        enumerable: true,
+        configurable: true,
+      })
+      aliases.add(specifier)
+      chunkImportMapAliases.set(options, aliases)
+    },
+  }
 }

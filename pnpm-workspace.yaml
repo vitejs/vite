@@ -55,14 +55,12 @@ packageExtensions:
       typescript: ~6.0.3
 allowBuilds:
   core-js: false
-  vue-demi: false
   "@parcel/watcher": true
   "@tailwindcss/oxide": true
   esbuild: true
   playwright-chromium: true
   sharp: true
   simple-git-hooks: true
-  unrs-resolver: true
   workerd: true
 
 minimumReleaseAgeStrict: true
@@ -102,3 +100,6 @@ trustPolicyExclude:
   - semver@6.3.1
 
 dedupePeers: true
+permissions:
+  tsdown:
+    skills: false

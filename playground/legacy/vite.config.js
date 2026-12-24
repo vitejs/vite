@@ -14,6 +14,19 @@ export default defineConfig({
       targets: 'IE 11',
       modernPolyfills: true,
     }),
+    {
+      name: 'rewrite-html-asset-urls',
+      renderBuiltUrl(specifier, { hostId, hostType }) {
+        if (
+          hostType === 'html' &&
+          specifier.type === 'url' &&
+          'searchParams' in specifier.value
+        ) {
+          specifier.value.searchParams?.set('from', hostId)
+        }
+        return specifier
+      },
+    },
   ],
 
   build: {
