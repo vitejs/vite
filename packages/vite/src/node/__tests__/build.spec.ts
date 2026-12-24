@@ -23,7 +23,11 @@ import {
   vi,
 } from 'vitest'
 import { BuildEnvironment, normalizePath, resolveConfig } from '..'
-import type { LibraryFormats, LibraryOptions } from '../build'
+import type {
+  BuildEnvironmentOptions,
+  LibraryFormats,
+  LibraryOptions,
+} from '../build'
 import {
   ChunkMetadataMap,
   build,
@@ -2862,6 +2866,73 @@ describe('injectEnvironmentToHooks', () => {
     expect(warnings).toHaveLength(0)
     expect(frozenClone.ssr).toBe(false)
     expect(warnings.some((w) => w.includes('warn-ssr-plugin'))).toBe(true)
+  })
+})
+
+describe('watch mode with build.write', () => {
+  const root = resolve(dirname, 'fixtures/watch-write')
+  const outDir = resolve(root, 'dist')
+
+  async function buildOnceInWatchMode(buildOptions: BuildEnvironmentOptions) {
+    await fsp.rm(outDir, { recursive: true, force: true })
+    const generatedFiles: string[] = []
+    const watcher = await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      input: '/entry.js',
+      build: buildOptions,
+      plugins: [
+        {
+          name: 'collect-generated-files',
+          generateBundle(_, bundle) {
+            generatedFiles.push(...Object.keys(bundle))
+          },
+        },
+      ],
+    })
+    assert('on' in watcher)
+    // registered before waiting, so it also runs when the build never ends
+    onTestFinished(async () => {
+      await watcher.close()
+      await fsp.rm(outDir, { recursive: true, force: true })
+    })
+    await new Promise<void>((resolve, reject) => {
+      watcher.on('event', (event) => {
+        if (event.code === 'BUNDLE_END') resolve()
+        else if (event.code === 'ERROR') reject(event.error)
+      })
+    })
+    return generatedFiles
+  }
+
+  test('does not write to disk when build.write is false', async () => {
+    const generatedFiles = await buildOnceInWatchMode({
+      write: false,
+      watch: {},
+    })
+    expect(generatedFiles).toContainEqual(expect.stringMatching(/entry.*\.js$/))
+    await expect(fsp.access(outDir)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  test('build.write: false takes precedence over watch.skipWrite: false', async () => {
+    const generatedFiles = await buildOnceInWatchMode({
+      write: false,
+      watch: { skipWrite: false },
+    })
+    expect(generatedFiles).toContainEqual(expect.stringMatching(/entry.*\.js$/))
+    await expect(fsp.access(outDir)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  test('writes to disk when build.write is true', async () => {
+    const generatedFiles = await buildOnceInWatchMode({
+      write: true,
+      watch: {},
+    })
+    expect(generatedFiles).toContainEqual(expect.stringMatching(/entry.*\.js$/))
+    for (const file of generatedFiles) {
+      await expect(fsp.access(resolve(outDir, file))).resolves.toBeUndefined()
+    }
   })
 })
 
