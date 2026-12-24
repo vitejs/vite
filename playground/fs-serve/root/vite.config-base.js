@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { defineConfig } from 'vite'
 import matrixTestResultPlugin from './matrixTestResultPlugin.ts'
+import safeModulePathPlugin from './safeModulePathPlugin.ts'
 import svgVirtualModulePlugin from './svgVirtualModulePlugin.ts'
 import { getWindows83ShortNameForDotEnv } from './windows83Filename.ts'
 
@@ -13,6 +14,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist/base',
+  },
+  experimental: {
+    importAttributes: true,
   },
   server: {
     fs: {
@@ -36,5 +40,9 @@ export default defineConfig({
     BASE: JSON.stringify(BASE),
     DOTENV83SHORTNAME: JSON.stringify(getWindows83ShortNameForDotEnv()),
   },
-  plugins: [svgVirtualModulePlugin(), matrixTestResultPlugin()],
+  plugins: [
+    svgVirtualModulePlugin(),
+    safeModulePathPlugin(),
+    matrixTestResultPlugin(),
+  ],
 })

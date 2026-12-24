@@ -1,9 +1,14 @@
 import path from 'node:path'
 import MagicString from 'magic-string'
-import type { ImportKind, Plugin, RolldownPlugin } from 'rolldown'
-import { prefixRegex } from 'rolldown/filter'
+import type {
+  ImportKind,
+  Plugin,
+  ResolveIdExtraOptions,
+  RolldownPlugin,
+} from 'rolldown'
+import { exactRegex, prefixRegex } from 'rolldown/filter'
 import { stripLiteral } from 'strip-literal'
-import { isWindows } from '../../shared/utils'
+import { cleanUrl, isWindows } from '../../shared/utils'
 import { JS_TYPES_RE, KNOWN_ASSET_TYPES } from '../constants'
 import type { Environment } from '../environment'
 import { createBackCompatIdResolver } from '../idResolver'
@@ -23,7 +28,6 @@ import {
   moduleListContains,
   normalizePath,
 } from '../utils'
-
 const externalWithConversionNamespace =
   'vite:dep-pre-bundle:external-conversion'
 const convertedExternalPrefix = 'vite-dep-pre-bundle-external:'
@@ -120,7 +124,16 @@ export function rolldownDepPlugin(
     return resolver(environment, id, _importer)
   }
 
-  const resolveResult = (id: string, resolved: string, kind: ImportKind) => {
+  const resolveResult = (
+    id: string,
+    resolved: string,
+    { attributes, kind }: ResolveIdExtraOptions,
+  ) => {
+    // An exact browser-external id is an explicit browser:false mapping.
+    // Suffixed ids are unsupported Node builtins and still need the warning.
+    if (resolved === browserExternalId) {
+      return { id: browserExternalId }
+    }
     if (resolved.startsWith(browserExternalId)) {
       return {
         id: browserExternalNamespace + id,
@@ -131,7 +144,7 @@ export function rolldownDepPlugin(
         id: optionalPeerDepNamespace + resolved,
       }
     }
-    if (allExternalTypesReg.test(resolved)) {
+    if (attributes.type === undefined && allExternalTypesReg.test(resolved)) {
       return resolveAssets(resolved, kind)
     }
     if (isBuiltin(environment.config.resolve.builtins, resolved)) {
@@ -149,7 +162,7 @@ export function rolldownDepPlugin(
   }
 
   const allExternalTypesReg = new RegExp(
-    `\\.(` + allExternalTypes.join('|') + `)(\\?.*)?$`,
+    `\\.(?:` + allExternalTypes.join('|') + `)(\\?.*)?$`,
   )
 
   function resolveEntry(id: string) {
@@ -170,8 +183,7 @@ export function rolldownDepPlugin(
       // See #8459 for more details about this require-import conversion
       resolveId: {
         filter: { id: allExternalTypesReg },
-        async handler(id, importer, options) {
-          const kind = options.kind
+        async handler(id, importer, { attributes, kind }) {
           // if the prefix exist, it is already converted to `import`, so set `external: true`
           if (id.startsWith(convertedExternalPrefix)) {
             return {
@@ -185,7 +197,7 @@ export function rolldownDepPlugin(
             // `resolved` can be javascript even when `id` matches `allExternalTypes`
             // due to cjs resolution (e.g. require("./test.pdf") for "./test.pdf.js")
             // or package name (e.g. import "some-package.pdf")
-            if (JS_TYPES_RE.test(resolved)) {
+            if (attributes.type !== undefined || JS_TYPES_RE.test(resolved)) {
               return {
                 // normalize to \\ on windows for esbuild/rolldown behavior difference: https://github.com/sapphi-red-repros/rolldown-esbuild-path-normalization
                 id: isWindows ? resolved.replaceAll('/', '\\') : resolved,
@@ -203,7 +215,7 @@ export function rolldownDepPlugin(
         handler(id) {
           const path = id.slice(externalWithConversionNamespace.length)
           // import itself with prefix (this is the actual part of require-import conversion)
-          const modulePath = `"${convertedExternalPrefix}${path}"`
+          const modulePath = JSON.stringify(`${convertedExternalPrefix}${path}`)
           return {
             code:
               isCSSRequest(path) && !isModuleCSSRequest(path)
@@ -222,7 +234,7 @@ export function rolldownDepPlugin(
         cjsPackageCache.clear()
       },
       resolveId: {
-        filter: { id: /^[\w@][^:]/ },
+        filter: { id: /^[#\w@][^:]/ },
         async handler(id, importer, options) {
           const kind = options.kind
 
@@ -248,18 +260,22 @@ export function rolldownDepPlugin(
           // use vite's own resolver
           const resolved = await resolve(id, importer, kind)
           if (resolved) {
-            return resolveResult(id, resolved, kind)
+            return resolveResult(id, resolved, options)
           }
         },
       },
       load: {
         filter: {
           id: [
+            exactRegex(browserExternalId),
             prefixRegex(browserExternalNamespace),
             prefixRegex(optionalPeerDepNamespace),
           ],
         },
         handler(id) {
+          if (id === browserExternalId) {
+            return { code: 'module.exports = {}' }
+          }
           if (id.startsWith(browserExternalNamespace)) {
             const path = id.slice(browserExternalNamespace.length)
             if (isProduction) {
@@ -293,7 +309,8 @@ export function rolldownDepPlugin(
             key !== 'constructor' &&
             key !== 'splice'
         ) {
-            console.warn(\`Module "${path}" has been externalized for browser compatibility. Cannot access "${path}.\${key}" in client code. See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.\`)
+            const path = ${JSON.stringify(path)}
+            console.warn(\`Module "\${path}" has been externalized for browser compatibility. Cannot access "\${path}.\${key}" in client code. See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.\`)
         }
         }
     }))`,
@@ -307,7 +324,9 @@ export function rolldownDepPlugin(
             return {
               code:
                 'module.exports = {};' +
-                `throw new Error(\`Could not resolve "${peerDep}" imported by "${parentDep}". Is it installed?\`)`,
+                `const peerDep = ${JSON.stringify(peerDep)};` +
+                `const parentDep = ${JSON.stringify(parentDep)};` +
+                `throw new Error(\`Could not resolve "\${peerDep}" imported by "\${parentDep}". Is it installed?\`)`,
             }
           }
         },
@@ -316,7 +335,8 @@ export function rolldownDepPlugin(
         filter: {
           code: assetImportMetaUrlRE,
         },
-        handler(code, id) {
+        handler(code, id, { attributes }) {
+          if (attributes.type !== undefined) return
           let s: MagicString | undefined
           const re = new RegExp(assetImportMetaUrlRE)
           const cleanString = stripLiteral(code)
@@ -345,6 +365,11 @@ export function rolldownDepPlugin(
             // we resolve the relative path from the original library file (id) and
             // then rewrite it relative to the bundle (deps) directory.
             const absolutePath = path.resolve(path.dirname(id), url)
+            if (environment.mode === 'dev') {
+              environment.safeModulePaths.add(
+                normalizePath(cleanUrl(absolutePath)),
+              )
+            }
             const relativePath = path.relative(bundleOutputDir, absolutePath)
             const normalizedRelativePath = normalizePath(relativePath)
             s.update(
@@ -376,6 +401,7 @@ const matchesEntireLine = (text: string) => `^${escapeRegex(text)}$`
 export function rolldownCjsExternalPlugin(
   externals: string[],
   platform: 'node' | 'browser' | 'neutral',
+  environment: Environment,
 ): Plugin | undefined {
   // Skip this plugin for `platform: 'node'` as `require` is available in Node
   // and that is more accurate than converting to `import`
@@ -393,18 +419,36 @@ export function rolldownCjsExternalPlugin(
 
   const filter = new RegExp(externals.map(matchesEntireLine).join('|'))
 
+  const packageCache: PackageCache = new Map()
+  const resolveRequire = createBackCompatIdResolver(
+    environment.getTopLevelConfig(),
+    { asSrc: false, isRequire: true, scan: true, packageCache },
+  )
+
   return {
     name: 'cjs-external',
     resolveId: {
       filter: { id: [prefixRegex(nonFacadePrefix), filter] },
-      handler(id, _importer, options) {
+      async handler(id, importer, { kind }) {
         if (id.startsWith(nonFacadePrefix)) {
           return {
             id: id.slice(nonFacadePrefix.length),
             external: 'absolute',
           }
         }
-        if (options.kind === 'require-call') {
+        if (kind === 'require-call') {
+          // A missing optional peer must throw when require() runs, not when
+          // an eager ESM facade is evaluated. Reuse the pre-bundler's CJS stub
+          // so the dependency's try/catch can still select its fallback.
+          // Other excluded deps may intentionally be unresolvable until served.
+          const resolved = await resolveRequire(
+            environment,
+            id,
+            importer,
+          ).catch(() => undefined)
+          if (resolved?.startsWith(optionalPeerDepId)) {
+            return { id: optionalPeerDepNamespace + resolved }
+          }
           return {
             id: cjsExternalFacadeNamespace + id,
           }

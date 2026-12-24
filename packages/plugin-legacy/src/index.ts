@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type {
@@ -7,12 +6,14 @@ import type {
   types as BabelTypes,
 } from '@babel/core'
 import browserslist from 'browserslist'
+import corejsPkg from 'core-js/package.json' with { type: 'json' }
 import MagicString from 'magic-string'
 import colors from 'picocolors'
-import { build, normalizePath } from 'vite'
+import * as vite from 'vite'
 import type {
   BuildOptions,
   HtmlTagDescriptor,
+  MinimalPluginContextWithoutEnvironment,
   Plugin,
   ResolvedConfig,
   Rollup,
@@ -40,7 +41,7 @@ async function loadPolyfillPlugins(): Promise<BabelPlugin[]> {
       (await import('babel-plugin-polyfill-corejs3')).default,
       {
         method: 'usage-global',
-        version: _require('core-js/package.json').version,
+        version: corejsPkg.version,
         shippedProposals: true,
       },
     ],
@@ -57,8 +58,7 @@ async function loadPolyfillPlugins(): Promise<BabelPlugin[]> {
 // which may not support all module.exports as named exports
 const { loadConfig: browserslistLoadConfig } = browserslist
 
-// Duplicated from build.ts in Vite Core, at least while the feature is experimental
-// We should later expose this helper for other plugins to use
+// Keep this fallback for Vite releases that do not export renderBuiltUrlForHtml.
 function toOutputFilePathInHtml(
   filename: string,
   type: 'asset' | 'public',
@@ -120,11 +120,18 @@ function joinUrlSegments(a: string, b: string): string {
 }
 
 function toAssetPathFromHtml(
+  context: MinimalPluginContextWithoutEnvironment,
   filename: string,
   htmlPath: string,
   config: ResolvedConfig,
 ): string {
-  const relativeUrlPath = normalizePath(path.relative(config.root, htmlPath))
+  if (typeof vite.renderBuiltUrlForHtml === 'function') {
+    const rendered = vite.renderBuiltUrlForHtml(context, filename, htmlPath)
+    if (rendered !== undefined) return rendered
+  }
+  const relativeUrlPath = vite.normalizePath(
+    path.relative(config.root, htmlPath),
+  )
   const toRelative = (filename: string, _hostId: string) =>
     getBaseInHTML(relativeUrlPath, config) + filename
   return toOutputFilePathInHtml(
@@ -162,8 +169,6 @@ function isVersionGte(version: string, minVersion: string): boolean {
   return !version.includes('-') || minVersion.includes('-')
 }
 
-const _require = createRequire(import.meta.url)
-
 const nonLeadingHashInFileNameRE = /[^/]+\[hash(?::\d+)?\]/
 const prefixedHashInFileNameRE = /\W?\[hash(?::\d+)?\]/
 export const modulePreloadLinkRE: RegExp =
@@ -183,6 +188,17 @@ const modernTargetsEsbuild = [
 // https://github.com/evanw/esbuild/issues/121#issuecomment-646956379
 const modernTargetsBabel =
   'edge>=105, firefox>=106, chrome>=105, safari>=16.4, chromeAndroid>=105, iOS>=16.4'
+
+// Include versions with prefixed syntax such as IE 10 flexbox.
+const legacyCssFallbackTargets = [
+  'chrome4',
+  'edge12',
+  'firefox3.6',
+  'ie10',
+  'ios8.1',
+  'opera9',
+  'safari3.1',
+]
 
 const outputOptionsForLegacyChunks =
   new WeakSet<Rollup.NormalizedOutputOptions>()
@@ -211,6 +227,10 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
   let targets: Options['targets']
   const modernTargets: Options['modernTargets'] =
     options.modernTargets || modernTargetsBabel
+  const resolveLegacyTargets = (root: string) =>
+    options.targets ||
+    browserslistLoadConfig({ path: root }) ||
+    'last 2 versions and not dead, > 0.3%, Firefox ESR'
 
   const genLegacy = options.renderLegacyChunks !== false
   const genModern = options.renderModernChunks !== false
@@ -280,15 +300,6 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           config.build = {}
         }
 
-        if (genLegacy && !config.build.cssTarget) {
-          // Hint for esbuild that we are targeting legacy browsers when minifying CSS.
-          // Full CSS compat table available at https://github.com/evanw/esbuild/blob/78e04680228cf989bdd7d471e02bbc2c8d345dc9/internal/compat/css_table.go
-          // But note that only the `HexRGBA` feature affects the minify outcome.
-          // HSL & rebeccapurple values will be minified away regardless the target.
-          // So targeting `chrome61` suffices to fix the compatibility issue.
-          config.build.cssTarget = 'chrome61'
-        }
-
         if (genLegacy) {
           // Vite's default target browsers are **not** the same.
           // See https://github.com/vitejs/vite/pull/10052#issuecomment-1242076461
@@ -305,6 +316,30 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           config.build.target = browserslistToEsbuild(options.modernTargets)
         } else {
           config.build.target = modernTargetsEsbuild
+        }
+
+        if (genLegacy) {
+          // Apply the legacy browser targets to the CSS as it's shared by both builds.
+          const legacyTargets = resolveLegacyTargets(
+            path.resolve(config.root ?? ''),
+          )
+          const objectTargets =
+            typeof legacyTargets === 'object' && !Array.isArray(legacyTargets)
+          if (objectTargets) {
+            this.warn(
+              `plugin-legacy is using fallback CSS targets for object-form 'targets'. Pass a Browserslist string or array to the plugin's 'targets' option to choose legacy browsers.`,
+            )
+            config.build.cssTarget = legacyCssFallbackTargets
+          } else {
+            if (config.build.cssTarget !== undefined) {
+              this.warn(
+                `plugin-legacy overrode 'build.cssTarget'. Pass a Browserslist string or array to the plugin's 'targets' option to choose legacy browsers.`,
+              )
+            }
+            const { default: browserslistToEsbuild } =
+              await import('browserslist-to-esbuild')
+            config.build.cssTarget = browserslistToEsbuild(legacyTargets)
+          }
         }
       }
 
@@ -485,10 +520,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
         return
       }
 
-      targets =
-        options.targets ||
-        browserslistLoadConfig({ path: config.root }) ||
-        'last 2 versions and not dead, > 0.3%, Firefox ESR'
+      targets = resolveLegacyTargets(config.root)
       if (isDebug) {
         console.log(`[@vitejs/plugin-legacy] targets:`, targets)
       }
@@ -622,7 +654,11 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
           }
         }
 
-        if (config.build.sourcemap) {
+        if (!ms.hasChanged()) {
+          return null
+        }
+
+        if (this.environment.config.build.sourcemap) {
           return {
             code: ms.toString(),
             map: ms.generateMap({ hires: 'boundary' }),
@@ -644,7 +680,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
         options.polyfills !== false && !Array.isArray(options.polyfills)
 
       // transform the legacy chunk with @babel/preset-env
-      const sourceMaps = !!config.build.sourcemap
+      const sourceMaps = !!this.environment.config.build.sourcemap
       const babel = await loadBabel()
 
       // need to transform into systemjs separately from other plugins
@@ -755,6 +791,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
               type: 'module',
               crossorigin: true,
               src: toAssetPathFromHtml(
+                this,
                 modernPolyfillFilename,
                 chunk.facadeModuleId!,
                 config,
@@ -779,10 +816,10 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
         tags.push({
           tag: 'script',
           attrs: { type: 'systemjs-importmap' },
-          children:
-            typeof importMap.source === 'string'
-              ? importMap.source
-              : decoder.decode(importMap.source),
+          children: (typeof importMap.source === 'string'
+            ? importMap.source
+            : decoder.decode(importMap.source)
+          ).replaceAll('<', '\\u003c'),
           injectTo: 'head',
         })
       }
@@ -809,6 +846,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
             crossorigin: true,
             id: legacyPolyfillId,
             src: toAssetPathFromHtml(
+              this,
               legacyPolyfillFilename,
               chunk.facadeModuleId!,
               config,
@@ -838,6 +876,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
             // hash value for CSP.
             id: legacyEntryId,
             'data-src': toAssetPathFromHtml(
+              this,
               legacyEntryFilename,
               chunk.facadeModuleId!,
               config,
@@ -959,7 +998,7 @@ async function buildPolyfillChunk(
     buildOptions.minify,
     supportsLegacyOxcMinification,
   )
-  const res = await build({
+  const res = await vite.build({
     mode,
     // so that everything is resolved from here
     root: path.dirname(fileURLToPath(import.meta.url)),

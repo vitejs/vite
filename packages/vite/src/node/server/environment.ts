@@ -34,6 +34,7 @@ import {
   ERR_CLOSED_SERVER,
   createEnvironmentPluginContainer,
 } from './pluginContainer'
+import type { SafeModulePaths } from './safeModulePaths'
 import type { TransformResult } from './transformRequest'
 import { transformRequest } from './transformRequest'
 import { warmupFiles } from './warmup'
@@ -56,6 +57,8 @@ export interface DevEnvironmentContext {
 export class DevEnvironment extends BaseEnvironment {
   mode = 'dev' as const
   moduleGraph: EnvironmentModuleGraph
+  /** @internal */
+  safeModulePaths: SafeModulePaths
 
   depsOptimizer?: DepsOptimizer
   /**
@@ -126,6 +129,7 @@ export class DevEnvironment extends BaseEnvironment {
       ) as ResolvedEnvironmentOptions
     }
     super(name, config, options)
+    this.safeModulePaths = options.safeModulePaths
     if (
       options.isBundled ||
       (name === 'client' && config.experimental.bundledDev)
@@ -136,8 +140,11 @@ export class DevEnvironment extends BaseEnvironment {
 
     this._pendingRequests = new Map()
 
-    this.moduleGraph = new EnvironmentModuleGraph(name, (url: string) =>
-      this.pluginContainer!.resolveId(url, undefined),
+    this.moduleGraph = new EnvironmentModuleGraph(
+      name,
+      (url, attributes) =>
+        this.pluginContainer.resolveId(url, undefined, { attributes }),
+      config.experimental.importAttributes,
     )
 
     this._crawlEndFinder = setupOnCrawlEnd()
@@ -168,6 +175,12 @@ export class DevEnvironment extends BaseEnvironment {
             ? { type: 'string', value: builtin }
             : { type: 'RegExp', source: builtin.source, flags: builtin.flags },
         )
+      },
+      resetBundledDevClient: async () => {
+        if (!this.bundledDev) {
+          throw new Error('bundled dev is not enabled in this environment')
+        }
+        await this.bundledDev.resetClient()
       },
     })
 
@@ -247,9 +260,9 @@ export class DevEnvironment extends BaseEnvironment {
       )
       for (const resolved of resolvedEntries) {
         if (resolved && !resolved.external) {
-          const resolvedId = cleanUrl(resolved.id)
-          if (path.isAbsolute(resolvedId)) {
-            this.getTopLevelConfig().safeModulePaths.add(resolvedId)
+          const file = cleanUrl(resolved.id)
+          if (path.isAbsolute(file)) {
+            this.safeModulePaths.addId(resolved.id)
           }
         }
       }
@@ -275,6 +288,16 @@ export class DevEnvironment extends BaseEnvironment {
   }
 
   /**
+   * Register a resolved module ID as safe to load in this environment, even
+   * outside `server.fs.allow`. Filesystem IDs must be normalized absolute paths
+   * and may include a query. `server.fs.deny` still applies.
+   * Call from the plugin's `transform` hook when it adds a reference to the module.
+   */
+  addSafeModule(id: string): void {
+    this.safeModulePaths.addId(id)
+  }
+
+  /**
    * Called by the module runner to retrieve information about the specified
    * module. Internally calls `transformRequest` and wraps the result in the
    * format that the module runner understands.
@@ -297,8 +320,10 @@ export class DevEnvironment extends BaseEnvironment {
     }
   }
 
-  transformRequest(url: string): Promise<TransformResult | null> {
-    return transformRequest(this, url, { skipFsCheck: this._skipFsCheck })
+  transformRequest(moduleUrl: string): Promise<TransformResult | null> {
+    return transformRequest(this, moduleUrl, {
+      skipFsCheck: this._skipFsCheck,
+    })
   }
 
   async warmupRequest(url: string): Promise<void> {
@@ -371,7 +396,9 @@ export class DevEnvironment extends BaseEnvironment {
 
     this._crawlEndFinder.cancel()
     await Promise.allSettled([
-      this.bundledDev ? this.bundledDev.close() : this.pluginContainer.close(),
+      this.bundledDev
+        ? this.bundledDev.close()
+        : this._pluginContainer?.close(),
       this.depsOptimizer?.close(),
       // WebSocketServer is independent of HotChannel and should not be closed on environment close
       isWebSocketServer in this.hot ? Promise.resolve() : this.hot.close(),
@@ -425,6 +452,8 @@ function setupOnCrawlEnd(): CrawlEndFinder {
   let cancelled = false
   function cancel() {
     cancelled = true
+    clearTimeout(timeoutHandle)
+    onCrawlEndPromiseWithResolvers.resolve()
   }
 
   function registerRequestProcessing(

@@ -6,7 +6,7 @@ import { normalizePath } from '../../../utils'
 
 const dirname = import.meta.dirname
 
-async function run(input: string) {
+async function run(input: string, attributes?: Record<string, string>) {
   const { glob, rawPattern } =
     (await transformDynamicImport(
       input,
@@ -16,6 +16,7 @@ async function run(input: string) {
           .replace('@', resolve(dirname, './mods/'))
           .replace('#', resolve(dirname, '../../')),
       dirname,
+      attributes,
     )) || {}
   return `__variableDynamicImportRuntimeHelper(${glob}, \`${rawPattern}\`)`
 }
@@ -45,17 +46,32 @@ describe('parse positives', () => {
     expect(await run('`./mods/${base}.js?url`')).toMatchSnapshot()
   })
 
+  it('with import attributes', async () => {
+    expect(await run('`./mods/${base}.js`', { type: 'text' })).toMatchSnapshot()
+  })
+
+  it('with import attributes and query', async () => {
+    expect(
+      await run('`@/${base}.js?raw`', {
+        type: 'text',
+        'custom-key': 'a"b\\c\n',
+      }),
+    ).toMatchSnapshot()
+  })
+
   it('? in variables', async () => {
     expect(await run('`./mods/${base ?? foo}.js?raw`')).toMatchSnapshot()
   })
 
   // ? is not escaped on windows (? cannot be used as a filename on windows)
   it.skipIf(isWindows)('? in url', async () => {
+    // oxlint-disable-next-line vitest/prefer-snapshot-hint -- https://github.com/oxc-project/oxc/issues/29183
     expect(await run('`./mo?ds/${base ?? foo}.js?url`')).toMatchSnapshot()
   })
 
   // ? is not escaped on windows (? cannot be used as a filename on windows)
   it.skipIf(isWindows)('? in worker', async () => {
+    // oxlint-disable-next-line vitest/prefer-snapshot-hint -- https://github.com/oxc-project/oxc/issues/29183
     expect(await run('`./mo?ds/${base ?? foo}.js?worker`')).toMatchSnapshot()
   })
 

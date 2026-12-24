@@ -1,5 +1,44 @@
+import MagicString from 'magic-string'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { transformCjsImport } from '../../plugins/importAnalysis'
+import {
+  initEsModuleLexer,
+  parseWithEsModuleLexer,
+} from '../../es-module-lexer'
+import {
+  interopNamedImports,
+  parseDynamicImportAttributes,
+  transformCjsImport,
+} from '../../plugins/importAnalysis'
+
+describe('parseDynamicImportAttributes', () => {
+  for (const [source, expected] of [
+    ["import('dep', { with: { type: 'json' } })", { type: 'json' }],
+    [
+      String.raw`import('dep', /* options */ { 'with': { type: '\u006ason', 'data-mode': 'raw' } })`,
+      { type: 'json', 'data-mode': 'raw' },
+    ],
+    ["import('dep', {})", {}],
+    ["import('dep', { with: {} })", {}],
+    ["import('dep')", undefined],
+    ["import('dep', options)", undefined],
+    ["import('dep', { with: attributes })", undefined],
+    ["import('dep', { with: {}, extra: true })", undefined],
+    ["import('dep', { ...options })", undefined],
+    ["import('dep', { ['with']: {} })", undefined],
+    ["import('dep', { with: { ...attributes } })", undefined],
+    ["import('dep', { with: { ['type']: 'json' } })", undefined],
+    ["import('dep', { with: { get type() { return 'json' } } })", undefined],
+    ["import('dep', { with: { type: format } })", undefined],
+    ["import('dep', { with: { type: 1 } })", undefined],
+    ["import('dep', { with: { __proto__: 'json' } })", undefined],
+    ["load('dep', { with: {} })", undefined],
+    ["import('dep', { with:", undefined],
+  ] as const) {
+    test(source, () => {
+      expect(parseDynamicImportAttributes(source)).toStrictEqual(expected)
+    })
+  }
+})
 
 describe('runTransform', () => {
   const config: any = {
@@ -23,7 +62,7 @@ describe('runTransform', () => {
     const joined = result.hoistedAssignments
       ? `${result.hoistedAssignments}; ${result.importLine}`
       : result.importLine
-    expect(joined.split('\n').length, 'result line count').toBe(
+    expect(joined.split('\n'), 'result line count').toHaveLength(
       importExp.split('\n').length,
     )
     return joined.replaceAll(';', ';\n')
@@ -31,6 +70,48 @@ describe('runTransform', () => {
 
   beforeEach(() => {
     config.logger.warn.mockClear()
+  })
+
+  describe('escaped URLs', async () => {
+    await initEsModuleLexer()
+    const url = '/node_modules/.vite/deps/dep\'"\\\n\r\t.js'
+
+    for (const source of [
+      'import "dep"',
+      'import value from "dep"',
+      'import(\n  "dep"\n)',
+      "export * from 'dep'",
+      'export * from "dep"',
+      "export * from 'de\\\np'",
+    ]) {
+      test(`preserves the URL and line count in ${source}`, () => {
+        const str = new MagicString(source)
+        const [imports] = parseWithEsModuleLexer(source)
+        interopNamedImports(str, imports[0], url, 0, 'modA', false, config)
+        const code = str.toString()
+        const [rewrittenImports] = parseWithEsModuleLexer(code)
+        expect(
+          rewrittenImports.map((specifier) => specifier.specifier),
+        ).toStrictEqual([url])
+        // keep the number of lines for sourcemap
+        expect(code.split('\n')).toHaveLength(source.split('\n').length)
+      })
+    }
+  })
+
+  test('preserves dynamic import options during CommonJS interop', async () => {
+    await initEsModuleLexer()
+    const source = `import('dep', (import('options'), {}))`
+    const str = new MagicString(source)
+    const [imports] = parseWithEsModuleLexer(source)
+    for (const [index, record] of imports.entries()) {
+      const url = `/node_modules/.vite/deps/${record.specifier}.js`
+      interopNamedImports(str, record, url, index, 'modA', false, config)
+    }
+
+    expect(str.toString()).toContain(
+      'import("/node_modules/.vite/deps/dep.js", (import("/node_modules/.vite/deps/options.js").then(',
+    )
   })
 
   test('import specifier', () => {
@@ -54,6 +135,19 @@ describe('runTransform', () => {
       "const useState = __vite__cjsImport0_react["useState"];
        const Component = __vite__cjsImport0_react["Component"];
        const fake = __vite__cjsImport0_react["👋"];
+       import __vite__cjsImport0_react from "./node_modules/.vite/deps/react.js""
+    `)
+  })
+
+  test('import specifier with escaped characters', () => {
+    expect(
+      runTransformCjsImport(
+        `import { "quo\\"te" as quoted, 'new\\nline' as newline } from "react"`,
+        false,
+      ),
+    ).toMatchInlineSnapshot(`
+      "const quoted = __vite__cjsImport0_react["quo\\"te"];
+       const newline = __vite__cjsImport0_react["new\\nline"];
        import __vite__cjsImport0_react from "./node_modules/.vite/deps/react.js""
     `)
   })

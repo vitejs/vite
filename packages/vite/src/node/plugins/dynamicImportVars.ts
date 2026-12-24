@@ -1,7 +1,6 @@
 import path, { posix } from 'node:path'
 import { dynamicImportToGlob } from '@rollup/plugin-dynamic-import-vars'
-import { init, parse as parseImports } from 'es-module-lexer'
-import type { ImportSpecifier } from 'es-module-lexer'
+import type { Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import { viteDynamicImportVarsPlugin as nativeDynamicImportVarsPlugin } from 'rolldown/experimental'
 import { exactRegex } from 'rolldown/filter'
@@ -11,6 +10,7 @@ import type { ResolvedConfig } from '../config'
 import { CLIENT_ENTRY } from '../constants'
 import type { Environment } from '../environment'
 import { perEnvironmentState } from '../environment'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { Plugin } from '../plugin'
 import {
@@ -23,6 +23,11 @@ import {
   urlRE,
 } from '../utils'
 import { hasViteIgnoreRE } from './importAnalysis'
+import {
+  getStaticPropertyName,
+  parseDynamicImportOptions,
+  parseImportAttributeObject,
+} from './importAttributes'
 import { resolveSubpathImports } from './resolve'
 import { workerOrSharedWorkerRE } from './worker'
 
@@ -68,6 +73,21 @@ const dynamicImportHelper = (
       ),
     )
   })
+}
+
+function parseDynamicImportVarsOptions(source: string) {
+  const options = parseDynamicImportOptions(source)
+  if (!options) return
+
+  const properties = options.properties.filter((p) => p.type === 'Property')
+  const findProperty = (name: string) =>
+    properties.findLast((property) => getStaticPropertyName(property) === name)
+  const withProperty = findProperty('with')
+  const assertion = withProperty ? undefined : findProperty('assert')
+  const property = withProperty ?? assertion
+  return {
+    attributes: property && parseImportAttributeObject(property.value),
+  }
 }
 
 function parseDynamicImportPattern(
@@ -121,6 +141,7 @@ export async function transformDynamicImport(
     importer?: string,
   ) => Promise<string | undefined> | string | undefined,
   root: string,
+  attributes?: Record<string, string>,
 ): Promise<{
   glob: string
   pattern: string
@@ -146,7 +167,8 @@ export async function transformDynamicImport(
     return null
   }
   const { globParams, rawPattern, userPattern } = dynamicImportPattern
-  const params = globParams ? `, ${JSON.stringify(globParams)}` : ''
+  const options = attributes ? { ...globParams, with: attributes } : globParams
+  const params = options ? `, ${JSON.stringify(options)}` : ''
   const dir = importer ? posix.dirname(importer) : root
   const normalized =
     rawPattern[0] === '/'
@@ -211,7 +233,9 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
           resolver(id, importer) {
             return resolveDynamicImport(environment, id, importer)
           },
-          sourcemap: !!environment.config.build.sourcemap,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
         })
       }
       return true
@@ -242,11 +266,11 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
           return
         }
 
-        await init
+        await initEsModuleLexer()
 
-        let imports: readonly ImportSpecifier[] = []
+        let imports: readonly Import[] = []
         try {
-          imports = parseImports(source)[0]
+          imports = parseWithEsModuleLexer(source)[0]
         } catch {
           // ignore as it might not be a JS file, the subsequent plugins will catch the error
           return null
@@ -260,21 +284,28 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
         let needDynamicImportHelper = false
 
         for (let index = 0; index < imports.length; index++) {
+          const importSpecifier = imports[index]
           const {
-            s: start,
-            e: end,
-            ss: expStart,
-            se: expEnd,
-            d: dynamicIndex,
-          } = imports[index]
+            start,
+            end,
+            importStart: expStart,
+            importEnd: expEnd,
+          } = importSpecifier
 
-          if (dynamicIndex === -1 || source[start] !== '`') {
+          if (importSpecifier.type !== 'dynamic' || source[start] !== '`') {
             continue
           }
 
-          if (hasViteIgnoreRE.test(source.slice(expStart, expEnd))) {
+          const importExpression = source.slice(expStart, expEnd)
+          if (hasViteIgnoreRE.test(importExpression)) {
             continue
           }
+
+          const { attributesStart } = importSpecifier
+          const options =
+            attributesStart > -1 && attributesStart < expEnd - 1
+              ? parseDynamicImportVarsOptions(importExpression)
+              : undefined
 
           s ||= new MagicString(source)
           let result
@@ -284,6 +315,7 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
               importer,
               (id, importer) => resolveDynamicImport(environment, id, importer),
               config.root,
+              options?.attributes,
             )
           } catch (error) {
             this.warn(error)

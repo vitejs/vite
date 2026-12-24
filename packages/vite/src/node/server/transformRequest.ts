@@ -1,25 +1,17 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { init, parse as parseImports } from 'es-module-lexer'
-import getEtag from 'etag'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
-import type {
-  ModuleType,
-  PartialResolvedId,
-  SourceDescription,
-  SourceMap,
-} from 'rolldown'
+import type { ModuleType, SourceDescription, SourceMap } from 'rolldown'
 import { cleanUrl, slash, unwrapId } from '../../shared/utils'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { checkPublicFile } from '../publicDir'
-import type { EnvironmentModuleNode } from '../server/moduleGraph'
 import { ssrTransform } from '../ssr/ssrTransform'
 import {
   createDebugger,
   ensureWatchedFile,
   injectQuery,
-  isObject,
   monotonicDateNow,
   prettifyUrl,
   removeImportQuery,
@@ -28,8 +20,11 @@ import {
   timeFrom,
 } from '../utils'
 import type { DevEnvironment } from './environment'
+import { getEtag } from './etag'
 import { isFileLoadingAllowed } from './middlewares/static'
 import { isServerAccessDeniedForTransform } from './middlewares/transform'
+import type { EnvironmentModuleNode, ResolvedModuleUrl } from './moduleGraph'
+import { getModuleTypeFromId, isModuleTypeOverride } from './moduleType'
 import { throwClosedServerError } from './pluginContainer'
 import {
   applySourcemapIgnoreList,
@@ -160,32 +155,25 @@ async function doTransform(
   options: TransformOptionsInternal,
   timestamp: number,
 ) {
-  const { pluginContainer } = environment
+  const { moduleGraph } = environment
+  const normalizedUrl = removeImportQuery(url)
+  let module = await moduleGraph._getUnresolvedUrlToModule(normalizedUrl)
+  const resolved =
+    module?.id != null && module.rawId != null
+      ? {
+          moduleUrl: module.url,
+          id: module.id,
+          rawId: module.rawId,
+          attributes: module.attributes,
+        }
+      : await moduleGraph._resolveUrl(url)
+  const { id, rawId } = resolved
 
-  let module = await environment.moduleGraph.getModuleByUrl(url)
-  if (module) {
-    // try use cache from url
-    const cached = await getCachedTransformResult(
-      environment,
-      url,
-      module,
-      timestamp,
-    )
-    if (cached) return cached
+  if (!module && moduleGraph.getModuleById(id)) {
+    // Associate this URL with the existing module before returning a cached result.
+    module = moduleGraph._ensureEntryFromResolvedUrl(normalizedUrl, resolved)
   }
-
-  const resolved = module
-    ? undefined
-    : ((await pluginContainer.resolveId(url, undefined)) ?? undefined)
-
-  // resolve
-  const id = module?.id ?? resolved?.id ?? url
-
-  module ??= environment.moduleGraph.getModuleById(id)
   if (module) {
-    // if a different url maps to an existing loaded id,  make sure we relate this url to the id
-    await environment.moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
-    // try use cache from id
     const cached = await getCachedTransformResult(
       environment,
       url,
@@ -197,16 +185,15 @@ async function doTransform(
 
   const result = loadAndTransform(
     environment,
-    id,
+    resolved,
     url,
     options,
     timestamp,
     module,
-    resolved,
   )
 
   const { depsOptimizer } = environment
-  if (!depsOptimizer?.isOptimizedDepFile(id)) {
+  if (!depsOptimizer?.isOptimizedDepFile(rawId)) {
     environment._registerRequestProcessing(id, () => result)
   }
 
@@ -243,14 +230,14 @@ async function getCachedTransformResult(
 
 async function loadAndTransform(
   environment: DevEnvironment,
-  id: string,
+  resolved: ResolvedModuleUrl,
   url: string,
   options: TransformOptionsInternal,
   timestamp: number,
   mod?: EnvironmentModuleNode,
-  resolved?: PartialResolvedId,
 ) {
   const { config, pluginContainer, logger } = environment
+  const { id, rawId, attributes } = resolved
   const prettyUrl =
     debugLoad || debugTransform ? prettifyUrl(url, config.root) : ''
 
@@ -258,12 +245,12 @@ async function loadAndTransform(
 
   if (
     !options.skipFsCheck &&
-    id[0] !== '\0' &&
-    isServerAccessDeniedForTransform(config, id)
+    rawId[0] !== '\0' &&
+    isServerAccessDeniedForTransform(environment, rawId, attributes)
   ) {
-    const err: any = new Error(`Denied ID ${id}`)
+    const err: any = new Error(`Denied ID ${rawId}`)
     err.code = ERR_DENIED_ID
-    err.id = id
+    err.id = rawId
     throw err
   }
 
@@ -273,20 +260,22 @@ async function loadAndTransform(
 
   // load
   const loadStart = debugLoad ? performance.now() : 0
-  const loadResult = await pluginContainer.load(id)
+  const loadResult = await pluginContainer.load(id, {
+    rawId,
+    attributes,
+    withMetadata: true,
+  })
+  const importAttributes = config.experimental.importAttributes
 
-  if (loadResult == null) {
-    const file = cleanUrl(id)
+  if (loadResult.code == null) {
+    const file = cleanUrl(rawId)
 
     // try fallback loading it from fs as string
     // if the file is a binary, there should be a plugin that already loaded it
     // as string
     // only try the fallback if access is allowed, skip for out of root url
     // like /service-worker.js or /api/users
-    if (
-      options.skipFsCheck ||
-      isFileLoadingAllowed(environment.getTopLevelConfig(), slash(file))
-    ) {
+    if (options.skipFsCheck || isFileLoadingAllowed(config, slash(file))) {
       try {
         code = await fsp.readFile(file, 'utf-8')
         debugLoad?.(`${timeFrom(loadStart)} [fs] ${prettyUrl}`)
@@ -303,7 +292,7 @@ async function loadAndTransform(
         )
       }
     }
-    if (code) {
+    if (code && !(importAttributes && isModuleTypeOverride(attributes.type))) {
       try {
         const extracted = extractSourcemapFromFile(code, file, logger)
         if (extracted) {
@@ -318,13 +307,9 @@ async function loadAndTransform(
     }
   } else {
     debugLoad?.(`${timeFrom(loadStart)} [plugin] ${prettyUrl}`)
-    if (isObject(loadResult)) {
-      code = loadResult.code
-      map = loadResult.map
-      moduleType = loadResult.moduleType
-    } else {
-      code = loadResult
-    }
+    code = loadResult.code
+    map = loadResult.map
+    moduleType = loadResult.moduleType
   }
   if (code == null) {
     const isPublicFile = checkPublicFile(url, environment.getTopLevelConfig())
@@ -348,7 +333,10 @@ async function loadAndTransform(
     throw err
   }
   if (moduleType === undefined) {
-    const guessedModuleType = getModuleTypeFromId(id)
+    const guessedModuleType = getModuleTypeFromId(
+      rawId,
+      importAttributes ? attributes : undefined,
+    )
     if (guessedModuleType && guessedModuleType !== 'js') {
       moduleType = guessedModuleType
     }
@@ -358,11 +346,17 @@ async function loadAndTransform(
     throwClosedServerError()
 
   // ensure module in graph after successful load
-  mod ??= await moduleGraph._ensureEntryFromUrl(url, undefined, resolved)
+  mod ??= moduleGraph._ensureEntryFromResolvedUrl(
+    removeImportQuery(url),
+    resolved,
+  )
+  pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
 
   // transform
   const transformStart = debugTransform ? performance.now() : 0
   const transformResult = await pluginContainer.transform(code, id, {
+    rawId,
+    attributes,
     inMap: map,
     moduleType,
   })
@@ -483,14 +477,14 @@ async function handleModuleSoftInvalidation(
   }
   // We need to transform each imports with new timestamps if available
   else {
-    await init
+    await initEsModuleLexer()
     const source = transformResult.code
     const s = new MagicString(source)
-    const [imports] = parseImports(source, mod.id || undefined)
+    const [imports] = parseWithEsModuleLexer(source, mod.id || undefined)
 
     for (const imp of imports) {
-      let rawUrl = source.slice(imp.s, imp.e)
-      if (rawUrl === 'import.meta') continue
+      let rawUrl = source.slice(imp.start, imp.end)
+      if (imp.type === 'import-meta') continue
 
       const hasQuotes = rawUrl[0] === '"' || rawUrl[0] === "'"
       if (hasQuotes) {
@@ -512,12 +506,15 @@ async function handleModuleSoftInvalidation(
             urlWithoutTimestamp,
             `t=${importedMod.lastHMRTimestamp}`,
           )
-          const start = hasQuotes ? imp.s + 1 : imp.s
-          const end = hasQuotes ? imp.e - 1 : imp.e
+          const start = hasQuotes ? imp.start + 1 : imp.start
+          const end = hasQuotes ? imp.end - 1 : imp.end
           s.overwrite(start, end, replacedUrl)
         }
 
-        if (imp.d === -1 && environment.config.dev.preTransformRequests) {
+        if (
+          imp.type !== 'dynamic' &&
+          environment.config.dev.preTransformRequests
+        ) {
           // pre-transform known direct imports
           environment.warmupRequest(moduleUrl)
         }
@@ -542,31 +539,4 @@ async function handleModuleSoftInvalidation(
     environment.moduleGraph.updateModuleTransformResult(mod, result)
 
   return result
-}
-
-// https://github.com/rolldown/rolldown/blob/cc66f4b7189dfb3a248608d02f5962edb09b11f8/crates/rolldown/src/utils/normalize_options.rs#L95-L111
-const defaultModuleTypes: Record<string, ModuleType | undefined> = {
-  js: 'js',
-  mjs: 'js',
-  cjs: 'js',
-  jsx: 'jsx',
-  ts: 'ts',
-  mts: 'ts',
-  cts: 'ts',
-  tsx: 'tsx',
-  json: 'json',
-  txt: 'text',
-  css: 'css',
-}
-
-// https://github.com/rolldown/rolldown/blob/bf53a100edf1780d5a5aa41f0bc0459c5696543e/crates/rolldown/src/utils/load_source.rs#L53-L89
-export function getModuleTypeFromId(id: string): ModuleType | undefined {
-  let pos = -1
-  while ((pos = id.indexOf('.', pos + 1)) >= 0) {
-    const ext = id.slice(pos + 1)
-    const moduleType = defaultModuleTypes[ext]
-    if (moduleType) {
-      return moduleType
-    }
-  }
 }

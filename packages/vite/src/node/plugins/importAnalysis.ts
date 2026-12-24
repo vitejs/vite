@@ -1,13 +1,11 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { makeLegalIdentifier } from '@rollup/pluginutils'
 import type {
+  Export,
+  Import,
   ParseError as EsModuleLexerParseError,
-  ExportSpecifier,
-  ImportSpecifier,
 } from 'es-module-lexer'
-import { init, parse as parseImports } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import type { StaticImport } from 'mlly'
 import { ESM_STATIC_IMPORT_RE, parseStaticImport } from 'mlly'
@@ -15,20 +13,21 @@ import colors from 'picocolors'
 import type { PartialResolvedId, RollupError } from 'rolldown'
 import { parseAst } from 'rolldown/parseAst'
 import type { ESTree } from 'rolldown/utils'
+import { stringifyModuleId } from 'rolldown/utils'
+import { stripLiteral } from 'strip-literal'
 import {
   cleanUrl,
-  unwrapId,
+  moduleUrlToBrowserUrl,
   withTrailingSlash,
-  wrapId,
 } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_DIR,
   CLIENT_PUBLIC_PATH,
   DEP_VERSION_RE,
-  FS_PREFIX,
   SPECIAL_QUERY_RE,
 } from '../constants'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { shouldExternalize } from '../external'
 import {
   optimizedDepInfoFromFile,
@@ -43,10 +42,15 @@ import {
   lexAcceptedHmrDeps,
   lexAcceptedHmrExports,
 } from '../server/hmr'
+import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import { isModuleTypeOverride } from '../server/moduleType'
+import {
+  browserUrlToModuleUrl,
+  resolvedIdToModuleUrl,
+} from '../server/moduleUrl'
 import type { TransformPluginContext } from '../server/pluginContainer'
 import {
   createDebugger,
-  fsPathFromUrl,
   generateCodeFrame,
   getFileStartIndex,
   getHash,
@@ -60,13 +64,11 @@ import {
   isFilePathFormatExplicit,
   isInNodeModules,
   isJSRequest,
-  joinUrlSegments,
   moduleListContains,
   normalizePath,
   prettifyUrl,
   removeImportQuery,
   removeTimestampQuery,
-  stripBase,
   stripBomTag,
   timeFrom,
   transformStableResult,
@@ -74,6 +76,11 @@ import {
 } from '../utils'
 import { isDirectCSSRequest } from './css'
 import { serializeDefine } from './define'
+import {
+  getStaticPropertyName,
+  parseDynamicImportOptions,
+  parseImportAttributeObject,
+} from './importAttributes'
 import { throwOutdatedRequest } from './optimizedDeps'
 import { getAliasPatternMatcher } from './preAlias'
 import { browserExternalId } from './resolve'
@@ -95,6 +102,8 @@ const urlIsStringRE = /^(?:'.*'|".*"|`.*`)$/
 
 const templateLiteralRE = /^\s*`(.*)`\s*$/
 
+const importDeferPrefixRE = /^import\s+(?=defer\s*\*)/
+
 interface UrlPosition {
   url: string
   start: number
@@ -105,49 +114,29 @@ export function isExplicitImportRequired(url: string): boolean {
   return !isJSRequest(url) && !isCSSRequest(url)
 }
 
-function normalizeResolvedIdToUrl(
-  environment: DevEnvironment,
-  url: string,
-  resolved: PartialResolvedId,
-): string {
-  const root = environment.config.root
-  const depsOptimizer = environment.depsOptimizer
+export function parseDynamicImportAttributes(
+  source: string,
+): Record<string, string> | undefined {
+  const properties = parseDynamicImportOptions(source)?.properties
+  if (!properties) return
+  if (properties.length === 0) return {}
+  if (properties.length !== 1) return
 
-  // normalize all imports into resolved URLs
-  // e.g. `import 'foo'` -> `import '/@fs/.../node_modules/foo/index.js'`
-  if (resolved.id.startsWith(withTrailingSlash(root))) {
-    // in root: infer short absolute path from root
-    url = resolved.id.slice(root.length)
-  } else if (
-    depsOptimizer?.isOptimizedDepFile(resolved.id) ||
-    // vite-plugin-react isn't following the leading \0 virtual module convention.
-    // This is a temporary hack to avoid expensive fs checks for React apps.
-    // We'll remove this as soon we're able to fix the react plugins.
-    (resolved.id !== '/@react-refresh' &&
-      path.isAbsolute(resolved.id) &&
-      fs.existsSync(cleanUrl(resolved.id)))
+  const [withProperty] = properties
+  if (
+    withProperty.type !== 'Property' ||
+    getStaticPropertyName(withProperty) !== 'with'
   ) {
-    // an optimized deps may not yet exists in the filesystem, or
-    // a regular file exists but is out of root: rewrite to absolute /@fs/ paths
-    url = path.posix.join(FS_PREFIX, resolved.id)
-  } else {
-    url = resolved.id
+    return
   }
 
-  // if the resolved id is not a valid browser import specifier,
-  // prefix it to make it valid. We will strip this before feeding it
-  // back into the transform pipeline
-  if (url[0] !== '.' && url[0] !== '/') {
-    url = wrapId(resolved.id)
-  }
-
-  return url
+  return parseImportAttributeObject(withProperty.value)
 }
 
 function extractImportedBindings(
   id: string,
   source: string,
-  importSpec: ImportSpecifier,
+  importSpec: Import,
   importedBindings: Map<string, Set<string>>,
 ) {
   let bindings = importedBindings.get(id)
@@ -156,15 +145,15 @@ function extractImportedBindings(
     importedBindings.set(id, bindings)
   }
 
-  const isDynamic = importSpec.d > -1
-  const isMeta = importSpec.d === -2
+  const isDynamic = importSpec.type === 'dynamic'
+  const isMeta = importSpec.type === 'import-meta'
   if (isDynamic || isMeta) {
     // this basically means the module will be impacted by any change in its dep
     bindings.add('*')
     return
   }
 
-  const exp = source.slice(importSpec.ss, importSpec.se)
+  const exp = source.slice(importSpec.importStart, importSpec.importEnd)
   ESM_STATIC_IMPORT_RE.lastIndex = 0
   const match = ESM_STATIC_IMPORT_RE.exec(exp)
   if (!match) {
@@ -225,7 +214,9 @@ function extractImportedBindings(
 export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
   const { root, base } = config
   const clientPublicPath = path.posix.join(base, CLIENT_PUBLIC_PATH)
-  const enablePartialAccept = config.experimental.hmrPartialAccept
+  const { hmrPartialAccept: enablePartialAccept, preserveImportDefer } =
+    config.experimental
+  const enableImportAttributes = !!config.experimental.importAttributes
   const matchAlias = getAliasPatternMatcher(config.resolve.alias)
 
   let _env: string | undefined
@@ -261,31 +252,38 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       return !environment.config.isBundled
     },
 
-    async transform(source, importer) {
+    async transform(
+      source,
+      importer,
+      { rawId: rawImporter, attributes: importerAttributes },
+    ) {
       const environment = this.environment as DevEnvironment
       const ssr = environment.config.consumer === 'server'
       const moduleGraph = environment.moduleGraph
 
-      if (canSkipImportAnalysis(importer)) {
-        debug?.(colors.dim(`[skipped] ${prettifyUrl(importer, root)}`))
+      if (canSkipImportAnalysis(rawImporter)) {
+        debug?.(colors.dim(`[skipped] ${prettifyUrl(rawImporter, root)}`))
         return null
       }
 
       const msAtStart = debug ? performance.now() : 0
-      await init
-      let imports!: readonly ImportSpecifier[]
-      let exports!: readonly ExportSpecifier[]
+      await initEsModuleLexer()
+      let imports!: readonly Import[]
+      let exports!: readonly Export[]
       source = stripBomTag(source)
       try {
-        ;[imports, exports] = parseImports(source)
+        ;[imports, exports] = parseWithEsModuleLexer(source)
       } catch (_e: unknown) {
         const e = _e as EsModuleLexerParseError
         const { message, showCodeFrame } = createParseErrorInfo(
-          importer,
+          rawImporter,
           source,
         )
         this.error(message, showCodeFrame ? e.idx : undefined)
       }
+      const exportNames = exports.flatMap((e) =>
+        e.type === 'reexport-all' || e.typeOnly ? [] : [e.name],
+      )
 
       const depsOptimizer = environment.depsOptimizer
 
@@ -297,7 +295,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         // requests. A full reload is going to request this id again.
         // Throwing an outdated error so we properly finish the request with a
         // 504 sent to the browser.
-        throwOutdatedRequest(importer)
+        throwOutdatedRequest(rawImporter)
       }
 
       if (
@@ -317,7 +315,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         }
         debug?.(
           `${timeFrom(msAtStart)} ${colors.dim(
-            `[no imports] ${prettifyUrl(importer, root)}`,
+            `[no imports] ${prettifyUrl(rawImporter, root)}`,
           )}`,
         )
         return source
@@ -334,16 +332,16 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         ? new Map<string, Set<string>>()
         : null
 
-      const normalizeUrl = async (
-        url: string,
+      const resolveId = async (
+        specifier: string,
         pos: number,
-        forceSkipImportAnalysis: boolean = false,
-      ): Promise<[string, string | null]> => {
-        let importerFile = importer
+        attributes?: Record<string, string>,
+      ): Promise<PartialResolvedId | null> => {
+        let importerFile = rawImporter
 
         if (
           depsOptimizer &&
-          moduleListContains(depsOptimizer.options.exclude, url)
+          moduleListContains(depsOptimizer.options.exclude, specifier)
         ) {
           await depsOptimizer.scanProcessing
 
@@ -359,7 +357,11 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           }
         }
 
-        const resolved = await this.resolve(url, importerFile).catch((e) => {
+        const resolved = await this.resolve(
+          specifier,
+          { rawId: importerFile, attributes: importerAttributes },
+          { attributes },
+        ).catch((e) => {
           if (e instanceof Error) {
             ;(e as RollupError).pos ??= pos
           }
@@ -370,31 +372,106 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         if (!resolved || resolved.meta?.['vite:alias']?.noResolved) {
           // in ssr, we should let node handle the missing modules
           if (ssr) {
-            return [url, null]
+            return null
           }
           // fix#9534, prevent the importerModuleNode being stopped from propagating updates
           importerModule.isSelfAccepting = false
           moduleGraph._hasResolveFailedErrorModules.add(importerModule)
           return this.error(
-            `Failed to resolve import "${url}" from "${normalizePath(
+            `Failed to resolve import "${specifier}" from "${normalizePath(
               path.relative(process.cwd(), importerFile),
             )}". Does the file exist?`,
             pos,
           )
         }
 
+        // Compatibility: plugin-resolved remote URLs are rewritten as-is.
         if (isExternalUrl(resolved.id)) {
-          return [resolved.id, resolved.id]
+          return { ...resolved, external: true }
+        }
+        // Compatibility: dev plugins can mark an ID external while relying on
+        // import analysis to rewrite it and track it as a local dependency.
+        if (resolved.external) {
+          return { ...resolved, external: false }
+        }
+        return resolved
+      }
+
+      const resolveImport = async (
+        specifier: string,
+        pos: number,
+        attributes?: Record<string, string>,
+      ): Promise<PartialResolvedId | null> => {
+        // Optimization: @vite/client already uses its BrowserURL
+        if (specifier === clientPublicPath) {
+          return { id: specifier, external: true }
+        }
+        // Compatibility: remote and data imports without aliases bypass resolver
+        // hooks, even if a plugin could resolve them to local modules.
+        if (
+          ((isExternalUrl(specifier) && !specifier.startsWith('file://')) ||
+            isDataUrl(specifier)) &&
+          !matchAlias(specifier)
+        ) {
+          return { id: specifier, external: true }
+        }
+        if (ssr && !matchAlias(specifier)) {
+          if (shouldExternalize(environment, specifier, rawImporter)) {
+            return { id: specifier, external: true }
+          }
+          if (isBuiltin(environment.config.resolve.builtins, specifier)) {
+            return { id: specifier, external: true }
+          }
         }
 
-        url = normalizeResolvedIdToUrl(environment, url, resolved)
+        // warn imports to non-asset /public files
+        if (
+          specifier[0] === '/' &&
+          !(
+            config.assetsInclude(cleanUrl(specifier)) || urlRE.test(specifier)
+          ) &&
+          checkPublicFile(specifier, config)
+        ) {
+          return this.error(
+            `Cannot import non-asset file ${specifier} which is inside /public. ` +
+              `JS/CSS files inside /public are copied as-is on build and ` +
+              `can only be referenced via <script src> or <link href> in html. ` +
+              `If you want to get the URL of that file, use ${injectQuery(
+                specifier,
+                'url',
+              )} instead.`,
+            pos,
+          )
+        }
 
+        return resolveId(specifier, pos, attributes)
+      }
+
+      const getImportModule = async (
+        specifier: string,
+        resolved: PartialResolvedId | null,
+        pos: number,
+        forceSkipImportAnalysis: boolean = false,
+      ): Promise<{
+        moduleUrl: string
+        module?: EnvironmentModuleNode
+      }> => {
+        if (!resolved) {
+          return { moduleUrl: browserUrlToModuleUrl(specifier, base) }
+        }
+        let moduleUrl = resolvedIdToModuleUrl(
+          environment,
+          resolved.id,
+          resolved.attributes,
+        )
+
+        let depModule: EnvironmentModuleNode
         try {
           // delay setting `isSelfAccepting` until the file is actually used (#7870)
           // We use an internal function to avoid resolving the url again
-          const depModule = await moduleGraph._ensureEntryFromUrl(
-            unwrapId(url),
-            canSkipImportAnalysis(url) || forceSkipImportAnalysis,
+          depModule = await moduleGraph._ensureEntryFromUrl(
+            moduleUrl,
+            canSkipImportAnalysis(moduleUrl) || forceSkipImportAnalysis,
             resolved,
           )
           // check if the dep has been hmr updated. If yes, we need to attach
@@ -404,7 +481,10 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
             environment.config.consumer === 'client' &&
             depModule.lastHMRTimestamp > 0
           ) {
-            url = injectQuery(url, `t=${depModule.lastHMRTimestamp}`)
+            moduleUrl = injectQuery(
+              moduleUrl,
+              `t=${depModule.lastHMRTimestamp}`,
+            )
           }
         } catch (e: any) {
           // it's possible that the dep fails to resolve (non-existent import)
@@ -415,48 +495,50 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
 
         // make the URL browser-valid
         if (environment.config.consumer === 'client') {
-          const isRelative = url[0] === '.'
+          const isRelative = moduleUrl[0] === '.'
           const isSelfImport =
-            !isRelative && cleanUrl(url) === cleanUrl(importer)
+            stringifyModuleId(cleanUrl(resolved.id), resolved.attributes) ===
+            stringifyModuleId(cleanUrl(rawImporter), importerAttributes)
 
           // mark non-js/css imports with `?import`
-          if (isExplicitImportRequired(url)) {
-            url = injectQuery(url, 'import')
+          if (isExplicitImportRequired(moduleUrl)) {
+            moduleUrl = injectQuery(moduleUrl, 'import')
           } else if (
             (isRelative || isSelfImport) &&
-            !DEP_VERSION_RE.test(url)
+            !DEP_VERSION_RE.test(moduleUrl)
           ) {
-            // If the url isn't a request for a pre-bundled common chunk,
+            // If the ModuleURL isn't a request for a pre-bundled common chunk,
             // for relative js/css imports, or self-module virtual imports
             // (e.g. vue blocks), inherit importer's version query
             // do not do this for unknown type imports, otherwise the appended
             // query can break 3rd party plugin's extension checks.
-            const versionMatch = DEP_VERSION_RE.exec(importer)
+            const versionMatch = DEP_VERSION_RE.exec(rawImporter)
             if (versionMatch) {
-              url = injectQuery(url, versionMatch[1])
+              moduleUrl = injectQuery(moduleUrl, versionMatch[1])
             }
           }
         }
 
-        // prepend base
-        if (!ssr) url = joinUrlSegments(base, url)
-
-        return [url, resolved.id]
+        return {
+          moduleUrl,
+          module: depModule,
+        }
       }
 
-      const orderedImportedUrls = new Array<string | undefined>(imports.length)
-      const orderedAcceptedUrls = new Array<Set<UrlPosition> | undefined>(
-        imports.length,
-      )
-      const orderedAcceptedExports = new Array<Set<string> | undefined>(
-        imports.length,
+      const orderedImportedUrls: Array<string | undefined> = Array.from({
+        length: imports.length,
+      })
+      const orderedAcceptedUrls: Array<Set<UrlPosition> | undefined> =
+        Array.from({ length: imports.length })
+      const orderedAcceptedExports: Array<Set<string> | undefined> = Array.from(
+        { length: imports.length },
       )
 
       let _isNodeModeResult = config.legacy?.inconsistentCjsInterop
         ? false
         : undefined
       const isNodeMode = () => {
-        _isNodeModeResult ??= isFilePathESM(importer, config.packageCache)
+        _isNodeModeResult ??= isFilePathESM(rawImporter, config.packageCache)
         return _isNodeModeResult
       }
       let _isNodeModeForDynamicImportResult = config.legacy
@@ -465,7 +547,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         : undefined
       const isNodeModeForDynamicImport = () => {
         _isNodeModeForDynamicImportResult ??= isFilePathFormatExplicit(
-          importer,
+          rawImporter,
           config.packageCache,
         )
         return _isNodeModeForDynamicImportResult
@@ -474,22 +556,22 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       await Promise.all(
         imports.map(async (importSpecifier, index) => {
           const {
-            s: start,
-            e: end,
-            ss: expStart,
-            se: expEnd,
-            d: dynamicIndex,
-            a: attributeIndex,
+            start,
+            end,
+            importStart: expStart,
+            importEnd: expEnd,
           } = importSpecifier
 
-          // #2083 User may use escape path,
-          // so use imports[index].n to get the unescaped string
-          let specifier = importSpecifier.n
+          // #2083 User may use escape path, so use the decoded specifier.
+          let specifier =
+            importSpecifier.type === 'dynamic' && importSpecifier.glob
+              ? undefined
+              : (importSpecifier.specifier ?? undefined)
 
           const rawUrl = source.slice(start, end)
 
           // check import.meta usage
-          if (rawUrl === 'import.meta') {
+          if (importSpecifier.type === 'import-meta') {
             const prop = source.slice(end, end + 4)
             if (prop === '.hot') {
               hasHMR = true
@@ -523,7 +605,10 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               hasEnv = true
             }
             return
-          } else if (templateLiteralRE.test(rawUrl)) {
+          } else if (
+            specifier === undefined &&
+            templateLiteralRE.test(rawUrl)
+          ) {
             // If the import has backticks but isn't transformed as a glob import
             // (as there's nothing to glob), check if it's simply a plain string.
             // If so, we can replace the specifier as a plain string to prevent
@@ -533,86 +618,119 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
             }
           }
 
-          const isDynamicImport = dynamicIndex > -1
+          const isDynamicImport = importSpecifier.type === 'dynamic'
+          const hasViteIgnore =
+            isDynamicImport &&
+            hasViteIgnoreRE.test(source.slice(expStart, expEnd))
+          const isDeferredImport =
+            importSpecifier.type === 'static' &&
+            importSpecifier.phase === 'defer'
 
-          // strip import attributes as we can process them ourselves
-          if (!isDynamicImport && attributeIndex > -1) {
-            str().remove(end + 1, expEnd)
+          if (isDeferredImport && !preserveImportDefer) {
+            const prefix = source.slice(expStart, start - 1)
+            const match = importDeferPrefixRE.exec(stripLiteral(prefix))
+            if (match) {
+              const deferStart = expStart + match[0].length
+              str().remove(deferStart, deferStart + 'defer'.length)
+              this.warn(
+                '`import defer` is currently lowered to a normal import in unbundled dev mode. ' +
+                  'This changes execution timing because side effects run immediately ' +
+                  'instead of when the deferred import is first used.',
+                deferStart,
+              )
+            }
           }
 
           // static import or valid string in dynamic import
           // If resolvable, let's resolve it
           if (specifier !== undefined) {
-            // skip external / data uri
+            let attributes: Record<string, string> | undefined
+            if (enableImportAttributes) {
+              if (importSpecifier.attributes) {
+                attributes = Object.fromEntries(importSpecifier.attributes)
+              } else if (
+                isDynamicImport &&
+                importSpecifier.attributesStart > -1 &&
+                // With a trailing comma alone, the lexer points at the closing `)`.
+                importSpecifier.attributesStart < expEnd - 1
+              ) {
+                attributes = parseDynamicImportAttributes(
+                  source.slice(expStart, expEnd),
+                )
+                if (
+                  !isInNodeModules(rawImporter) &&
+                  !attributes &&
+                  !hasViteIgnore
+                ) {
+                  this.warn(
+                    'Vite cannot statically analyze these dynamic import options. ' +
+                      'Use a literal `with` object with string-valued attributes or add ' +
+                      '`/* @vite-ignore */` inside the import() call to suppress this warning.',
+                    importSpecifier.attributesStart,
+                  )
+                }
+              }
+            }
+            const resolved = await resolveImport(specifier, start, attributes)
             if (
-              ((isExternalUrl(specifier) && !specifier.startsWith('file://')) ||
-                isDataUrl(specifier)) &&
-              !matchAlias(specifier)
+              !isDynamicImport &&
+              importSpecifier.attributesStart > -1 &&
+              (!enableImportAttributes || (resolved && !resolved.external))
             ) {
+              str().remove(end + 1, expEnd)
+            }
+            if (resolved?.external) {
+              if (resolved.id !== specifier) {
+                str().overwrite(
+                  isDynamicImport ? start : start - 1,
+                  isDynamicImport ? end : end + 1,
+                  JSON.stringify(resolved.id),
+                  { contentOnly: true },
+                )
+              }
               return
             }
-            // skip ssr externals and builtins
-            if (ssr && !matchAlias(specifier)) {
-              if (shouldExternalize(environment, specifier, importer)) {
-                return
-              }
-              if (isBuiltin(environment.config.resolve.builtins, specifier)) {
-                return
-              }
-            }
-            // skip client
-            if (specifier === clientPublicPath) {
-              return
-            }
-
-            // warn imports to non-asset /public files
-            if (
-              specifier[0] === '/' &&
-              !(
-                config.assetsInclude(cleanUrl(specifier)) ||
-                urlRE.test(specifier)
-              ) &&
-              checkPublicFile(specifier, config)
-            ) {
-              throw new Error(
-                `Cannot import non-asset file ${specifier} which is inside /public. ` +
-                  `JS/CSS files inside /public are copied as-is on build and ` +
-                  `can only be referenced via <script src> or <link href> in html. ` +
-                  `If you want to get the URL of that file, use ${injectQuery(
-                    specifier,
-                    'url',
-                  )} instead.`,
+            if (isDynamicImport && attributes && resolved) {
+              str().update(
+                end,
+                expEnd - 1,
+                getLineBreaks(source.slice(end, expEnd - 1)),
               )
             }
+            const id = resolved?.id
+            const { moduleUrl, module } = await getImportModule(
+              specifier,
+              resolved,
+              start,
+            )
+            const browserUrl = resolved
+              ? moduleUrlToBrowserUrl(moduleUrl, ssr ? '' : base)
+              : specifier
+            if (id != null) {
+              environment.safeModulePaths.addId(id)
+            }
 
-            // normalize
-            let [url, resolvedId] = await normalizeUrl(specifier, start)
-            resolvedId = resolvedId || url
-
-            // record as safe modules
-            // safeModulesPath should not include the base prefix.
-            // See https://github.com/vitejs/vite/issues/9438#issuecomment-1465270409
-            config.safeModulePaths.add(fsPathFromUrl(stripBase(url, base)))
-
-            if (url !== specifier) {
+            if (browserUrl !== specifier) {
               let rewriteDone = false
               // optimizer-emitted imports resolve to the sibling file they
               // name; imports injected by plugins (e.g. @rollup/plugin-inject)
               // still need interop
               const isOptimizerEmittedImport =
-                depsOptimizer?.isOptimizedDepFile(importer) &&
+                depsOptimizer?.isOptimizedDepFile(rawImporter) &&
                 specifier[0] === '.'
               if (
+                !preserveImportDefer &&
                 !isOptimizerEmittedImport &&
-                depsOptimizer?.isOptimizedDepFile(resolvedId) &&
-                !optimizedDepChunkRE.test(resolvedId)
+                id != null &&
+                depsOptimizer?.isOptimizedDepFile(id) &&
+                !optimizedDepChunkRE.test(id)
               ) {
                 // for optimized cjs deps, support named imports by rewriting named imports to const assignments.
                 // internal optimized chunks don't need es interop and are excluded
 
-                // The browserHash in resolvedId could be stale in which case there will be a full
+                // The browserHash in the resolved ID could be stale in which case there will be a full
                 // page reload. We could return a 404 in that case but it is safe to return the request
-                const file = cleanUrl(resolvedId) // Remove ?v={hash}
+                const file = cleanUrl(id) // Remove ?v={hash}
 
                 const depInfo = optimizedDepInfoFromFile(
                   depsOptimizer.metadata,
@@ -631,18 +749,18 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                   if (depInfo?.isDynamicEntry) {
                     config.logger.error(
                       colors.red(
-                        `Vite Error, ${url} optimized info should be defined`,
+                        `Vite Error, ${browserUrl} optimized info should be defined`,
                       ),
                     )
                   }
                 } else if (needsInterop) {
-                  debug?.(`${url} needs interop`)
+                  debug?.(`${browserUrl} needs interop`)
                   interopNamedImports(
                     str(),
                     importSpecifier,
-                    url,
+                    browserUrl,
                     index,
-                    importer,
+                    rawImporter,
                     isDynamicImport
                       ? isNodeModeForDynamicImport()
                       : isNodeMode(),
@@ -655,22 +773,23 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               // would fail as it's `export default` only. Apply interop for builtin modules to
               // correctly throw the error message.
               else if (
-                url.startsWith(wrapId(browserExternalId)) &&
+                !preserveImportDefer &&
+                id?.startsWith(browserExternalId) &&
                 source.slice(expStart, start).includes('{')
               ) {
                 interopNamedImports(
                   str(),
                   importSpecifier,
-                  url,
+                  browserUrl,
                   index,
-                  importer,
+                  rawImporter,
                   isNodeMode(),
                   config,
                 )
                 rewriteDone = true
               }
               if (!rewriteDone) {
-                const rewrittenUrl = JSON.stringify(url)
+                const rewrittenUrl = JSON.stringify(browserUrl)
                 const s = isDynamicImport ? start : start - 1
                 const e = isDynamicImport ? end : end + 1
                 str().overwrite(s, e, rewrittenUrl, {
@@ -680,8 +799,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
             }
 
             // record for HMR import chain analysis
-            // make sure to unwrap and normalize away base
-            const moduleUrl = unwrapId(stripBase(url, base))
+            // This check is needed until all remote and data URLs are marked
+            // external during resolution and skipped before reaching here.
             const isLocalImport =
               !isExternalUrl(moduleUrl) && !isDataUrl(moduleUrl)
             if (isLocalImport) {
@@ -690,7 +809,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
 
             if (enablePartialAccept && importedBindings) {
               extractImportedBindings(
-                resolvedId,
+                module?.id ?? specifier,
                 source,
                 importSpecifier,
                 importedBindings,
@@ -708,30 +827,23 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               const url = removeImportQuery(moduleUrl)
               environment.warmupRequest(url)
             }
-          } else if (!importer.startsWith(withTrailingSlash(clientDir))) {
-            if (!isInNodeModules(importer)) {
-              // check @vite-ignore which suppresses dynamic import warning
-              const hasViteIgnore = hasViteIgnoreRE.test(
-                // complete expression inside parens
-                source.slice(dynamicIndex + 1, end),
-              )
-              if (!hasViteIgnore) {
-                this.warn(
+          } else if (!rawImporter.startsWith(withTrailingSlash(clientDir))) {
+            if (!isInNodeModules(rawImporter) && !hasViteIgnore) {
+              this.warn(
+                `\n` +
+                  colors.cyan(importerModule.file) +
                   `\n` +
-                    colors.cyan(importerModule.file) +
-                    `\n` +
-                    colors.reset(generateCodeFrame(source, start, end)) +
-                    colors.yellow(
-                      `\nThe above dynamic import cannot be analyzed by Vite.\n` +
-                        `See ${colors.blue(
-                          `https://vite.dev/guide/features#dynamic-import`,
-                        )} ` +
-                        `for supported dynamic import formats. ` +
-                        `If this is intended to be left as-is, you can use the ` +
-                        `/* @vite-ignore */ comment inside the import() call to suppress this warning.\n`,
-                    ),
-                )
-              }
+                  colors.reset(generateCodeFrame(source, start, end)) +
+                  colors.yellow(
+                    `\nThe above dynamic import cannot be analyzed by Vite.\n` +
+                      `See ${colors.blue(
+                        `https://vite.dev/guide/features#dynamic-import`,
+                      )} ` +
+                      `for supported dynamic import formats. ` +
+                      `If this is intended to be left as-is, you can use the ` +
+                      `/* @vite-ignore */ comment inside the import() call to suppress this warning.\n`,
+                  ),
+              )
             }
 
             if (!ssr) {
@@ -766,7 +878,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       // While we always expect to work with ESM, a classic worker is the only
       // case where it's not ESM and we need to avoid injecting ESM-specific code
       const isClassicWorker =
-        importer.includes(WORKER_FILE_ID) && importer.includes('type=classic')
+        rawImporter.includes(WORKER_FILE_ID) &&
+        rawImporter.includes('type=classic')
 
       if (hasEnv && !isClassicWorker) {
         // inject import.meta.env
@@ -783,7 +896,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 : acceptedUrls.size
                   ? `[accepts-deps]`
                   : `[detected api usage]`
-          } ${prettifyUrl(importer, root)}`,
+          } ${prettifyUrl(rawImporter, root)}`,
         )
         // inject hot context
         str().prepend(
@@ -807,45 +920,55 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       // normalize and rewrite accepted urls
       const normalizedAcceptedUrls = new Set<string>()
       for (const { url, start, end } of acceptedUrls) {
-        let [normalized, resolvedId] = await normalizeUrl(url, start).catch(
-          () => [],
-        )
-        if (resolvedId) {
-          const mod = moduleGraph.getModuleById(resolvedId)
-          if (!mod) {
-            this.error(
-              `module was not found for ${JSON.stringify(resolvedId)}`,
-              start,
-            )
-            return
-          }
-          normalized = mod.url
-        } else {
+        const resolved = await resolveId(url, start).catch(() => null)
+        if (!resolved || resolved.external) {
           this.error({
-            message: `Failed to resolve ${JSON.stringify(url)} from ${importer}.`,
+            message: `Failed to resolve ${JSON.stringify(url)} from ${rawImporter}.`,
             pos: start,
           })
         }
-        normalizedAcceptedUrls.add(normalized)
-        str().overwrite(start, end, JSON.stringify(normalized), {
+        const { module: mod } = await getImportModule(url, resolved, start)
+        if (!mod) {
+          this.error(
+            `module was not found for ${JSON.stringify(resolved.id)}`,
+            start,
+          )
+        }
+        normalizedAcceptedUrls.add(mod.url)
+        str().overwrite(start, end, JSON.stringify(mod.url), {
           contentOnly: true,
         })
       }
 
       // update the module graph for HMR analysis.
-      // node CSS imports does its own graph update in the css-analysis plugin so we
-      // only handle js graph updates here.
-      // note that we want to handle .css?raw and .css?url here
-      if (!isCSSRequest(importer) || SPECIAL_QUERY_RE.test(importer)) {
+      // The CSS analysis plugin updates the graph for stylesheets.
+      // Handle CSS imports with ?raw, ?url, or a built-in import attribute
+      // loader here because they produce JavaScript modules.
+      if (
+        !isCSSRequest(rawImporter) ||
+        SPECIAL_QUERY_RE.test(rawImporter) ||
+        isModuleTypeOverride(importerAttributes.type)
+      ) {
         // attached by pluginContainer.addWatchFile
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
         if (pluginImports) {
-          ;(
-            await Promise.all(
-              [...pluginImports].map((id) => normalizeUrl(id, 0, true)),
-            )
-          ).forEach(([url]) => importedUrls.add(stripBase(url, base)))
+          const modules = await Promise.all(
+            [...pluginImports].map(async (specifier) => {
+              const resolved = await resolveId(specifier, 0)
+              if (resolved?.external) return
+              const { moduleUrl } = await getImportModule(
+                specifier,
+                resolved,
+                0,
+                true,
+              )
+              return moduleUrl
+            }),
+          )
+          for (const mod of modules) {
+            if (mod != null) importedUrls.add(mod)
+          }
         }
         // HMR transforms are no-ops in SSR, so an `accept` call will
         // never be injected. Avoid updating the `isSelfAccepting`
@@ -858,8 +981,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         if (
           !isSelfAccepting &&
           isPartiallySelfAccepting &&
-          acceptedExports.size >= exports.length &&
-          exports.every((e) => acceptedExports.has(e.n))
+          acceptedExports.size >= exportNames.length &&
+          exportNames.every((name) => acceptedExports.has(name))
         ) {
           isSelfAccepting = true
         }
@@ -880,7 +1003,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       debug?.(
         `${timeFrom(msAtStart)} ${colors.dim(
           `[${importedUrls.size} imports rewritten] ${prettifyUrl(
-            importer,
+            rawImporter,
             root,
           )}`,
         )}`,
@@ -950,7 +1073,7 @@ const interopHelperStr = interopHelper.toString().replaceAll('\n', '')
 
 export function interopNamedImports(
   str: MagicString,
-  importSpecifier: ImportSpecifier,
+  importSpecifier: Import,
   rewrittenUrl: string,
   importIndex: number,
   importer: string,
@@ -959,23 +1082,25 @@ export function interopNamedImports(
 ): void {
   const source = str.original
   const {
-    s: start,
-    e: end,
-    ss: expStart,
-    se: expEnd,
-    d: dynamicIndex,
+    start,
+    end,
+    importStart: expStart,
+    importEnd: expEnd,
   } = importSpecifier
-  const exp = source.slice(expStart, expEnd)
-  if (dynamicIndex > -1) {
+  if (importSpecifier.type === 'dynamic') {
     // rewrite `import('package')` to expose the default directly
     str.overwrite(
-      expStart,
-      expEnd,
-      `import('${rewrittenUrl}').then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))` +
-        getLineBreaks(exp),
+      start,
+      end,
+      JSON.stringify(rewrittenUrl) + getLineBreaks(source.slice(start, end)),
       { contentOnly: true },
     )
+    str.appendLeft(
+      expEnd,
+      `.then(m => (${interopHelperStr})(m.default, ${+isNodeMode}))`,
+    )
   } else {
+    const exp = source.slice(expStart, expEnd)
     const rawUrl = source.slice(start, end)
     const rewritten = transformCjsImport(
       exp,
@@ -1002,9 +1127,9 @@ export function interopNamedImports(
     } else {
       // #1439 export * from '...'
       str.overwrite(
-        start,
-        end,
-        rewrittenUrl + getLineBreaks(source.slice(start, end)),
+        start - 1,
+        end + 1,
+        JSON.stringify(rewrittenUrl) + getLineBreaks(source.slice(start, end)),
         {
           contentOnly: true,
         },
@@ -1060,7 +1185,7 @@ export function transformCjsImport(
     node.type === 'ExportNamedDeclaration'
   ) {
     if (!node.specifiers.length) {
-      return { importLine: `import "${url}"` }
+      return { importLine: `import ${JSON.stringify(url)}` }
     }
 
     const importNames: ImportNameSpecifier[] = []
@@ -1108,7 +1233,7 @@ export function transformCjsImport(
     const cjsModuleName = makeLegalIdentifier(
       `__vite__cjsImport${importIndex}_${rawUrl}`,
     )
-    const importLine = `import ${cjsModuleName} from "${url}"`
+    const importLine = `import ${cjsModuleName} from ${JSON.stringify(url)}`
     const lines: string[] = []
     importNames.forEach(({ importedName, localName }) => {
       if (importedName === '*') {
@@ -1124,7 +1249,9 @@ export function transformCjsImport(
           )
         }
       } else {
-        lines.push(`const ${localName} = ${cjsModuleName}["${importedName}"]`)
+        lines.push(
+          `const ${localName} = ${cjsModuleName}[${JSON.stringify(importedName)}]`,
+        )
       }
     })
     if (defaultExports) {

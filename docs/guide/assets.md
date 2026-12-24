@@ -62,6 +62,7 @@ Assets can be explicitly imported with inlining or no inlining using the `?inlin
 ```js twoslash
 import 'vite/client'
 // ---cut---
+// prettier-ignore
 import imgUrl1 from './img.svg?no-inline'
 import imgUrl2 from './img.png?inline'
 ```
@@ -74,6 +75,27 @@ Assets can be imported as strings using the `?raw` suffix.
 import 'vite/client'
 // ---cut---
 import shaderString from './shader.glsl?raw'
+```
+
+### Importing Assets with Import Attributes
+
+To use import attributes for assets, enable `experimental.importAttributes` in your Vite config.
+
+```js [vite.config.js]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  experimental: {
+    importAttributes: true,
+  },
+})
+```
+
+`with { type: 'text' }` loads the file as a UTF-8 string. `with { type: 'bytes' }` loads its raw bytes as a `Uint8Array`. Both expose the contents as the default export.
+
+```js
+import text from './messages/en.txt' with { type: 'text' }
+import bytes from './payload.bin' with { type: 'bytes' }
 ```
 
 ### Importing Script as a Worker

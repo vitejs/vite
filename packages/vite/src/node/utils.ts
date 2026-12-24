@@ -105,8 +105,10 @@ export const normalizeId = (id: string): string =>
 const NODE_BUILTIN_NAMESPACE = 'node:'
 // Supported by Bun
 const BUN_BUILTIN_NAMESPACE = 'bun:'
-// Some runtimes like Bun injects namespaced modules here, which is not a node builtin
-const nodeBuiltins = builtinModules.filter((id) => !id.includes(':'))
+// Some runtimes like Bun inject their own modules here (`bun`, `bun:*`), which are not node builtins
+const nodeBuiltins = builtinModules.filter(
+  (id) => !id.includes(':') && id !== 'bun',
+)
 
 const isBuiltinCache = new WeakMap<
   (string | RegExp)[],
@@ -125,6 +127,7 @@ export function isBuiltin(builtins: (string | RegExp)[], id: string): boolean {
 export const nodeLikeBuiltins: (string | RegExp)[] = [
   ...nodeBuiltins,
   new RegExp(`^${NODE_BUILTIN_NAMESPACE}`),
+  'bun',
   new RegExp(`^${BUN_BUILTIN_NAMESPACE}`),
 ]
 
@@ -614,7 +617,7 @@ export function generateCodeFrame(
 }
 
 export function isFileReadable(filename: string): boolean {
-  if (!tryStatSync(filename)) {
+  if (!tryStatSync(filename)?.isFile()) {
     return false
   }
 
@@ -721,11 +724,16 @@ export async function recursiveReaddir(dir: string): Promise<string[]> {
   return files.flat(1)
 }
 
-// `fs.realpathSync.native` resolves differently in Windows network drive,
-// causing file read errors. skip for now.
+// `fs.realpathSync.native` resolves mapped Windows network drives into UNC
+// paths, causing file read errors. so the UNC paths are mapped back into
+// drive letters. `net use` is run lazily when a network path is first
+// resolved to avoid spawning processes for local-drive-only projects.
 // https://github.com/nodejs/node/issues/37737
 export let safeRealpathSync:
   | typeof windowsSafeRealPathSync
+  | typeof windowsLazyRealpathSync
+  | typeof windowsNativeRealpathSync
+  | typeof windowsMappedRealpathSync
   | typeof fs.realpathSync.native = isWindows
   ? windowsSafeRealPathSync
   : fs.realpathSync.native
@@ -733,27 +741,74 @@ export let safeRealpathSync:
 // Based on https://github.com/larrybahr/windows-network-drive
 // MIT License, Copyright (c) 2017 Larry Bahr
 const windowsNetworkMap = new Map()
-function windowsMappedRealpathSync(path: string) {
-  const realPath = fs.realpathSync.native(path)
-  if (realPath.startsWith('\\\\')) {
-    for (const [network, volume] of windowsNetworkMap) {
-      if (realPath.startsWith(network)) return realPath.replace(network, volume)
-    }
+
+// `fs.realpathSync.native` returns the drive letter in its canonical
+// (uppercase) form, while `process.cwd()` / `import.meta.url` may carry the
+// drive letter as it was spelled (e.g. `c:\project`). Keep the input's drive
+// letter case so that paths derived from them stay identical.
+// https://github.com/vitejs/vite/issues/24145
+function windowsNativeRealpathSync(input: string): string {
+  const realPath = fs.realpathSync.native(input)
+  const inputDrive = input[0]
+  const realDrive = realPath[0]
+  if (
+    inputDrive !== realDrive &&
+    input[1] === ':' &&
+    realPath[1] === ':' &&
+    inputDrive.toLowerCase() === realDrive.toLowerCase()
+  ) {
+    return inputDrive + realPath.slice(1)
   }
   return realPath
 }
-const parseNetUseRE = /^\w* +(\w:) +([^ ]+)\s/
-let firstSafeRealPathSyncRun = false
 
-function windowsSafeRealPathSync(path: string): string {
-  if (!firstSafeRealPathSyncRun) {
-    optimizeSafeRealPathSync()
-    firstSafeRealPathSyncRun = true
+function windowsMappedRealpathSync(path: string): string {
+  const realPath = windowsNativeRealpathSync(path)
+  if (!realPath.startsWith('\\\\')) {
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
+    return realPath
   }
+  for (const [network, volume] of windowsNetworkMap) {
+    if (realPath.startsWith(network)) return realPath.replace(network, volume)
+  }
+  // no mapped drive matches, e.g. the path was a UNC path from the start
+  return realPath
+}
+
+let windowsNetUseStarted = false
+const parseNetUseRE = /^\w* +(\w:) +([^ ]+)\s/
+
+function windowsLazyRealpathSync(path: string): string {
+  const realPath = windowsNativeRealpathSync(path)
+  if (!realPath.startsWith('\\\\')) {
+    // local path, `windowsNativeRealpathSync` resolves it the same way as `fs.realpathSync`
+    return realPath
+  }
+  if (!windowsNetUseStarted) {
+    windowsNetUseStarted = true
+    exec('net use', { windowsHide: true }, (error, stdout) => {
+      if (error) {
+        safeRealpathSync = fs.realpathSync
+        return
+      }
+      const lines = stdout.split('\n')
+      // OK           Y:        \\NETWORKA\Foo         Microsoft Windows Network
+      // OK           Z:        \\NETWORKA\Bar         Microsoft Windows Network
+      for (const line of lines) {
+        const m = parseNetUseRE.exec(line)
+        if (m) windowsNetworkMap.set(m[2], m[1])
+      }
+      safeRealpathSync =
+        windowsNetworkMap.size > 0
+          ? windowsMappedRealpathSync
+          : windowsNativeRealpathSync
+    })
+  }
+  // `fs.realpathSync` does not resolve mapped drive letters into UNC paths
   return fs.realpathSync(path)
 }
 
-function optimizeSafeRealPathSync() {
+function windowsSafeRealPathSync(input: string): string {
   // Check the availability `fs.realpathSync.native`
   // in Windows virtual and RAM disks that bypass the Volume Mount Manager, in programs such as imDisk
   // get the error EISDIR: illegal operation on a directory
@@ -762,24 +817,11 @@ function optimizeSafeRealPathSync() {
   } catch (error) {
     if (error.message.includes('EISDIR: illegal operation on a directory')) {
       safeRealpathSync = fs.realpathSync
-      return
+      return safeRealpathSync(input)
     }
   }
-  exec('net use', { windowsHide: true }, (error, stdout) => {
-    if (error) return
-    const lines = stdout.split('\n')
-    // OK           Y:        \\NETWORKA\Foo         Microsoft Windows Network
-    // OK           Z:        \\NETWORKA\Bar         Microsoft Windows Network
-    for (const line of lines) {
-      const m = parseNetUseRE.exec(line)
-      if (m) windowsNetworkMap.set(m[2], m[1])
-    }
-    if (windowsNetworkMap.size === 0) {
-      safeRealpathSync = fs.realpathSync.native
-    } else {
-      safeRealpathSync = windowsMappedRealpathSync
-    }
-  })
+  safeRealpathSync = windowsLazyRealpathSync
+  return safeRealpathSync(input)
 }
 
 export function ensureWatchedFile(
@@ -790,7 +832,7 @@ export function ensureWatchedFile(
   if (
     file &&
     // only need to watch if out of root
-    !file.startsWith(withTrailingSlash(root)) &&
+    !normalizePath(file).startsWith(withTrailingSlash(root)) &&
     // some rollup plugins use null bytes for private resolved Ids
     !file.includes('\0') &&
     fs.existsSync(file)
@@ -904,10 +946,7 @@ export function combineSourcemaps(
   filename: string,
   sourcemapList: Array<DecodedSourceMap | RawSourceMap>,
 ): RawSourceMap {
-  if (
-    sourcemapList.length === 0 ||
-    sourcemapList.every((m) => m.sources.length === 0)
-  ) {
+  if (sourcemapList.every((m) => m.sources.length === 0)) {
     return { ...nullSourceMap }
   }
 
@@ -929,8 +968,9 @@ export function combineSourcemaps(
   // We don't declare type here so we can convert/fake/map as RawSourceMap
   let map //: SourceMap
   let mapIndex = 1
-  const useArrayInterface =
-    sourcemapList.slice(0, -1).find((m) => m.sources.length !== 1) === undefined
+  const useArrayInterface = !sourcemapList
+    .slice(0, -1)
+    .some((m) => m.sources.length !== 1)
   if (useArrayInterface) {
     map = remapping(sourcemapList, () => null)
   } else {
@@ -1293,8 +1333,6 @@ function mergeWithDefaultsRecursively<
   return merged as MergeWithDefaultsResult<D, V>
 }
 
-const environmentPathRE = /^environments\.[^.]+$/
-
 export function mergeWithDefaults<
   D extends Record<string, any>,
   V extends Record<string, any>,
@@ -1304,49 +1342,22 @@ export function mergeWithDefaults<
   return mergeWithDefaultsRecursively(clonedDefaults, values)
 }
 
-const runtimeDeprecatedPath = new Set(['optimizeDeps', 'ssr.optimizeDeps'])
-const rollupOptionsDeprecationCall = (() => {
-  return () => {
-    const method = process.env.VITE_DEPRECATION_TRACE ? 'trace' : 'warn'
-    // eslint-disable-next-line no-console
-    console[method](
-      '`optimizeDeps.rollupOptions` / `ssr.optimizeDeps.rollupOptions` is deprecated. ' +
-        'Use `optimizeDeps.rolldownOptions` instead. Note that this option may be set by a plugin. ' +
-        (method === 'trace'
-          ? 'Showing trace because VITE_DEPRECATION_TRACE is set.'
-          : 'Set VITE_DEPRECATION_TRACE=1 to see where it is called.'),
-    )
-  }
-})()
-
 export function setupRollupOptionCompat<
   T extends Pick<BuildEnvironmentOptions, 'rollupOptions' | 'rolldownOptions'>,
 >(
   buildConfig: T,
-  path: string,
 ): asserts buildConfig is T & {
   rolldownOptions: Exclude<T['rolldownOptions'], undefined>
 } {
   // if both rollupOptions and rolldownOptions are present,
   // ignore rollupOptions and use rolldownOptions
   buildConfig.rolldownOptions ??= buildConfig.rollupOptions
-  if (
-    runtimeDeprecatedPath.has(path) &&
-    buildConfig.rollupOptions &&
-    buildConfig.rolldownOptions !== buildConfig.rollupOptions
-  ) {
-    rollupOptionsDeprecationCall()
-  }
-
   // proxy rolldownOptions to rollupOptions
   Object.defineProperty(buildConfig, 'rollupOptions', {
     get() {
       return buildConfig.rolldownOptions
     },
     set(newValue) {
-      if (runtimeDeprecatedPath.has(path)) {
-        rollupOptionsDeprecationCall()
-      }
       buildConfig.rolldownOptions = newValue
     },
     configurable: true,
@@ -1354,12 +1365,7 @@ export function setupRollupOptionCompat<
   })
 }
 
-const rollupOptionsRootPaths = new Set([
-  'build',
-  'worker',
-  'optimizeDeps',
-  'ssr.optimizeDeps',
-])
+const rollupOptionsRootPaths = new Set(['build', 'worker'])
 
 /**
  * Sets up `rollupOptions` compat proxies for an environment.
@@ -1370,7 +1376,7 @@ function setupRollupOptionCompatForEnvironment(environment: any): any {
   }
   const merged: Record<string, any> = { ...environment }
   if (isObject(merged.build)) {
-    setupRollupOptionCompat(merged.build, 'build')
+    setupRollupOptionCompat(merged.build)
   }
   return merged
 }
@@ -1378,12 +1384,7 @@ function setupRollupOptionCompatForEnvironment(environment: any): any {
 export function hasBothRollupOptionsAndRolldownOptions(
   options: Record<string, any>,
 ): boolean {
-  for (const opt of [
-    options.build,
-    options.worker,
-    options.optimizeDeps,
-    options.ssr?.optimizeDeps,
-  ]) {
+  for (const opt of [options.build, options.worker]) {
     if (
       opt != null &&
       opt.rollupOptions != null &&
@@ -1446,7 +1447,7 @@ export function setupHmrWsOptionCompat(
   }
   serverConfig.ws = wsConfig
 
-  const hmrProxy = hmrConfig || {}
+  const hmrProxy = { ...hmrConfig }
   for (const key of wsOptionKeys) {
     Object.defineProperty(hmrProxy, key, {
       get() {
@@ -1472,18 +1473,17 @@ function mergeConfigRecursively(
 ) {
   const merged: Record<string, any> = { ...defaults }
   if (rollupOptionsRootPaths.has(rootPath)) {
-    setupRollupOptionCompat(merged, rootPath)
+    setupRollupOptionCompat(merged)
   }
   if (rootPath === 'server') {
     setupHmrWsOptionCompat(merged)
   }
   if (rootPath === 'server.hmr') {
     for (const key of wsOptionKeys) {
-      Object.defineProperty(
-        merged,
-        key,
-        Object.getOwnPropertyDescriptor(defaults, key)!,
-      )
+      const descriptor = Object.getOwnPropertyDescriptor(defaults, key)
+      if (descriptor) {
+        Object.defineProperty(merged, key, descriptor)
+      }
     }
   }
 
@@ -1533,7 +1533,8 @@ function mergeConfigRecursively(
     } else if (
       (((key === 'noExternal' || key === 'external') &&
         (rootPath === 'ssr' || rootPath === 'resolve')) ||
-        (key === 'allowedHosts' && rootPath === 'server')) &&
+        (key === 'allowedHosts' &&
+          (rootPath === 'server' || rootPath === 'preview'))) &&
       (existing === true || value === true)
     ) {
       merged[key] = true
@@ -1557,13 +1558,12 @@ function mergeConfigRecursively(
       continue
     }
     if (isObject(existing) && isObject(value)) {
+      const nestedPath = rootPath ? `${rootPath}.${key}` : key
       merged[key] = mergeConfigRecursively(
         existing,
         value,
-        // treat environment.* as root
-        rootPath && !environmentPathRE.test(rootPath)
-          ? `${rootPath}.${key}`
-          : key,
+        // Treat each environment as a config root.
+        rootPath === 'environments' ? '' : nestedPath,
       )
       continue
     }
@@ -1633,6 +1633,7 @@ export function mergeAlias(
   if (!a) return b
   if (!b) return a
   if (isObject(a) && isObject(b)) {
+    // oxlint-disable-next-line typescript/no-misused-spread - merging objects are fine
     return { ...a, ...b }
   }
   // the order is flipped because the alias is resolved from top-down,
@@ -1742,19 +1743,6 @@ function hasCorrectCase(file: string, assets: string): boolean {
   }
 
   return false
-}
-
-export function joinUrlSegments(a: string, b: string): string {
-  if (!a || !b) {
-    return a || b || ''
-  }
-  if (a.endsWith('/')) {
-    a = a.substring(0, a.length - 1)
-  }
-  if (b[0] !== '/') {
-    b = '/' + b
-  }
-  return a + b
 }
 
 export function removeLeadingSlash(str: string): string {

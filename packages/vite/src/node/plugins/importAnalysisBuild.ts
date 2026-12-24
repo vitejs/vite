@@ -1,24 +1,36 @@
 import path from 'node:path'
-import type { RawSourceMap } from '@jridgewell/remapping'
-import convertSourceMap from 'convert-source-map'
-import type { ImportSpecifier } from 'es-module-lexer'
-import { init, parse as parseImports } from 'es-module-lexer'
+import type { DynamicImport, Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
-import type { SourceMap } from 'rolldown'
+import type { NormalizedOutputOptions, SourceMapInput } from 'rolldown'
 import { viteBuildImportAnalysisPlugin as nativeBuildImportAnalysisPlugin } from 'rolldown/experimental'
+import { cleanUrl, splitFileAndPostfix } from '../../shared/utils'
 import type { PartialEnvironment } from '../baseEnvironment'
 import { toOutputFilePathInJS } from '../build'
-import type { ResolvedConfig } from '../config'
-import { type Plugin, perEnvironmentPlugin } from '../plugin'
-import { genSourceMapUrl } from '../server/sourcemap'
 import {
-  combineSourcemaps,
+  getRenderBuiltUrlPlugins,
+  relativeBuiltUrl,
+  renderBuiltUrl,
+  toBuiltAssetUrl,
+} from '../builtUrl'
+import type { ResolvedConfig } from '../config'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
+import { perEnvironmentPlugin } from '../plugin'
+import type { Plugin } from '../plugin'
+import {
+  arraify,
   generateCodeFrame,
   getFileStartIndex,
+  isExternalUrl,
   numberToPos,
 } from '../utils'
-import { removedPureCssFilesCache } from './css'
+import { unescapeHashPlaceholders } from './asset'
+import { cssChunkCache, getCssImportMapKey } from './css'
 import { getImportMap, getImportMapFilename } from './html'
+import {
+  getPreliminaryBuiltImportRewrites,
+  rebaseBuiltImportUrl,
+  resolveBuiltImportUrl,
+} from './renderBuiltImports'
 
 type FileDep = {
   url: string
@@ -26,6 +38,60 @@ type FileDep = {
 }
 
 type VitePreloadErrorEvent = Event & { payload: Error }
+
+type PreloadDependency = {
+  js?: string
+  imports?: readonly string[]
+  css?: Iterable<string>
+}
+
+function collectStaticImports(
+  ownerFileName: string,
+  getImports: (fileName: string) => readonly string[] | undefined,
+): Set<string> {
+  const staticImports = new Set([ownerFileName])
+  const stack = [ownerFileName]
+  while (stack.length) {
+    for (const fileName of getImports(stack.pop()!) ?? []) {
+      if (!staticImports.has(fileName)) {
+        staticImports.add(fileName)
+        stack.push(fileName)
+      }
+    }
+  }
+  return staticImports
+}
+
+function collectPreloadDependencies(
+  fileName: string,
+  ownerFileName: string,
+  getDependency: (
+    fileName: string,
+    importer: string,
+  ) => PreloadDependency | undefined,
+  staticImports: ReadonlySet<string> | undefined,
+): string[] {
+  const visited = new Set([ownerFileName])
+  const dependencies: string[] = []
+  const visit = (fileName: string, importer: string) => {
+    if (visited.has(fileName)) return
+    const dependency = getDependency(fileName, importer)
+    if (!dependency) return
+    visited.add(fileName)
+    const { js, imports = [], css = [] } = dependency
+    // The importer's static dependencies are loaded before it can call import().
+    if (js !== undefined && !staticImports?.has(fileName)) {
+      dependencies.push(js)
+    }
+    imports.forEach((file) => visit(file, fileName))
+    // Keep this chunk's CSS after its dependencies so its styles take precedence.
+    for (const file of css) {
+      dependencies.push(file)
+    }
+  }
+  visit(fileName, ownerFileName)
+  return dependencies
+}
 
 /**
  * A flag for injected helpers. This flag will be set to `false` if the output
@@ -37,17 +103,23 @@ export const preloadMethod = `__vitePreload`
 export const preloadMarker = `__VITE_PRELOAD__`
 
 export const preloadHelperId = '\0vite/preload-helper.js'
-const preloadMarkerRE = new RegExp(preloadMarker, 'g')
+const preloadMarkerRE = /__VITE_PRELOAD__(?:[\da-f]{32})?/g
+
+export function isCssPreloadUrl(url: URL): boolean {
+  return url.pathname.endsWith('.css')
+}
 
 function toRelativePath(filename: string, importer: string) {
   const relPath = path.posix.relative(path.posix.dirname(importer), filename)
   return relPath[0] === '.' ? relPath : `./${relPath}`
 }
 
-function findPreloadMarker(str: string, pos: number = 0): number {
+function findPreloadMarker(
+  str: string,
+  pos: number = 0,
+): RegExpExecArray | null {
   preloadMarkerRE.lastIndex = pos
-  const result = preloadMarkerRE.exec(str)
-  return result?.index ?? -1
+  return preloadMarkerRE.exec(str)
 }
 
 /**
@@ -66,24 +138,24 @@ function findPreloadMarker(str: string, pos: number = 0): number {
  */
 export function matchImportsToPreloadMarkers(
   code: string,
-  imports: readonly ImportSpecifier[],
+  imports: readonly DynamicImport[],
 ): number[] {
-  const importMarkerPos = new Array<number>(imports.length).fill(-1)
+  const importMarkerPos = Array.from<number>({ length: imports.length }).fill(
+    -1,
+  )
   if (imports.length === 0) return importMarkerPos
 
   const openImports: number[] = []
   let nextImport = 0
   for (
-    let markerStartPos = findPreloadMarker(code, imports[0].e);
-    markerStartPos !== -1;
-    markerStartPos = findPreloadMarker(
-      code,
-      markerStartPos + preloadMarker.length,
-    )
+    let marker = findPreloadMarker(code, imports[0].end);
+    marker;
+    marker = findPreloadMarker(code, marker.index + marker[0].length)
   ) {
+    const markerStartPos = marker.index
     while (
       nextImport < imports.length &&
-      imports[nextImport].e <= markerStartPos
+      imports[nextImport].end <= markerStartPos
     ) {
       openImports.push(nextImport++)
     }
@@ -93,7 +165,7 @@ export function matchImportsToPreloadMarkers(
   }
   // #3051: a lone import whose marker isn't placed after it pairs with the only marker
   if (imports.length === 1 && importMarkerPos[0] === -1) {
-    importMarkerPos[0] = findPreloadMarker(code)
+    importMarkerPos[0] = findPreloadMarker(code)?.index ?? -1
   }
 
   return importMarkerPos
@@ -112,8 +184,37 @@ function detectScriptRel() {
     : 'preload'
 }
 
+type PreloadSeen = Record<string, Promise<unknown> | undefined>
+
+export function preloadOnce(
+  seen: PreloadSeen,
+  href: string,
+  preload: () => Promise<unknown> | undefined,
+): Promise<unknown> | undefined {
+  if (href in seen) return seen[href]
+
+  const promise = preload()
+  if (!promise) {
+    seen[href] = undefined
+    return
+  }
+
+  const preloadPromise = promise.then(
+    () => {
+      seen[href] = undefined
+    },
+    (err) => {
+      delete seen[href]
+      throw err
+    },
+  )
+  seen[href] = preloadPromise
+  return preloadPromise
+}
+
 declare const scriptRel: string
-declare const seen: Record<string, boolean>
+declare const seen: PreloadSeen
+declare const failedCssLinks: Record<string, HTMLLinkElement | undefined>
 function preload(
   baseModule: () => Promise<unknown>,
   deps?: string[],
@@ -123,7 +224,7 @@ function preload(
     Promise.resolve()
   // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
   if (__VITE_IS_MODERN__ && deps && deps.length > 0) {
-    const links = document.getElementsByTagName('link')
+    let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
     const cspNonceMeta = document.querySelector<HTMLMetaElement>(
       'meta[property=csp-nonce]',
     )
@@ -146,56 +247,84 @@ function preload(
       )
     }
 
-    function importMetaResolve(specifier: string): string {
+    function importMetaResolve(specifier: string): URL {
       // @ts-expect-error import.meta.resolve is not supported by all browsers we support
       // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
       // and that option requires `import.meta.resolve` support.
       if (import.meta.resolve) {
-        return import.meta.resolve(specifier)
+        return new URL(import.meta.resolve(specifier))
       }
-      return new URL(specifier, /** #__KEEP__ */ import.meta.url).href
+      return new URL(specifier, /** #__KEEP__ */ import.meta.url)
     }
 
     promise = allSettled(
       deps
-        .map((dep) => {
+        .map((depString) => {
           // @ts-expect-error assetsURL is declared before preload.toString()
-          dep = assetsURL(dep, importerUrl)
-          dep = importMetaResolve(dep)
-          if (dep in seen) return
-          seen[dep] = true
-          const isCss = dep.endsWith('.css')
+          depString = assetsURL(depString, importerUrl)
+          const dep = importMetaResolve(depString)
+          const isCss = isCssPreloadUrl(dep)
 
-          // check if the file is already preloaded by SSR markup
-          // `dep` is already converted to an absolute URL by the `assetsURL` function
-          for (let i = links.length - 1; i >= 0; i--) {
-            const link = links[i]
-            // The `links[i].href` is an absolute URL thanks to browser doing the work
-            // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
-            if (link.href === dep && (!isCss || link.rel === 'stylesheet')) {
+          return preloadOnce(seen, dep.href, () => {
+            if (preloadedHrefs === undefined) {
+              preloadedHrefs = { all: new Set(), styles: new Set() }
+              const links = document.getElementsByTagName('link')
+              for (let i = links.length - 1; i >= 0; i--) {
+                const link = links[i]
+                // The `links[i].href` is an absolute URL thanks to browser doing the work
+                // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
+                preloadedHrefs.all.add(link.href)
+                if (link.rel === 'stylesheet') {
+                  preloadedHrefs.styles.add(link.href)
+                }
+              }
+            }
+
+            // check if the file is already preloaded by SSR markup
+            // `importMetaResolve` converts `dep` to an absolute URL
+            const preloadedHrefSet = isCss
+              ? preloadedHrefs.styles
+              : preloadedHrefs.all
+            const failedCssLink = isCss ? failedCssLinks[dep.href] : undefined
+            if (!failedCssLink && preloadedHrefSet.has(dep.href)) {
               return
             }
-          }
 
-          const link = document.createElement('link')
-          link.rel = isCss ? 'stylesheet' : scriptRel
-          if (!isCss) {
-            link.as = 'script'
-          }
-          link.crossOrigin = ''
-          link.href = dep
-          if (cspNonce) {
-            link.setAttribute('nonce', cspNonce)
-          }
-          document.head.appendChild(link)
-          if (isCss) {
-            return new Promise((res, rej) => {
-              link.addEventListener('load', res)
-              link.addEventListener('error', () =>
-                rej(new Error(`Unable to preload CSS for ${dep}`)),
-              )
-            })
-          }
+            const link = document.createElement('link')
+            link.rel = isCss ? 'stylesheet' : scriptRel
+            if (!isCss) {
+              link.as = 'script'
+            }
+            link.crossOrigin = ''
+            link.href = dep.href
+            if (cspNonce) {
+              link.setAttribute('nonce', cspNonce)
+            }
+            if (failedCssLink) {
+              delete failedCssLinks[dep.href]
+            }
+            if (failedCssLink?.isConnected) {
+              failedCssLink.replaceWith(link)
+            } else {
+              document.head.appendChild(link)
+            }
+            if (isCss) {
+              return new Promise((res, rej) => {
+                const handleSettle = (e: Event) => {
+                  link.removeEventListener('load', handleSettle)
+                  link.removeEventListener('error', handleSettle)
+                  if (e.type === 'error') {
+                    failedCssLinks[dep.href] = link
+                    rej(new Error(`Unable to preload CSS for ${dep}`))
+                  } else {
+                    res(e)
+                  }
+                }
+                link.addEventListener('load', handleSettle)
+                link.addEventListener('error', handleSettle)
+              })
+            }
+          })
         })
         // skip undefined to be converted to Promise.resolve for performance
         .filter((p) => p !== undefined),
@@ -226,6 +355,7 @@ function getPreloadCode(
   environment: PartialEnvironment,
   renderBuiltUrlBoolean: boolean,
   isRelativeBase: boolean,
+  renderBuiltUrlHook: boolean,
 ) {
   const { modulePreload } = environment.config.build
 
@@ -241,8 +371,9 @@ function getPreloadCode(
   // This is maintained to keep backwards compatibility as some users developed plugins
   // using regex over this list to workaround the fact that module preload wasn't
   // configurable.
-  const assetsURL =
-    renderBuiltUrlBoolean || isRelativeBase
+  const assetsURL = renderBuiltUrlHook
+    ? `function(dep, importerUrl) { return /^(?:\\/|\\.\\.?\\/|[a-z][a-z\\d+.-]*:)/i.test(dep) ? new URL(dep, importerUrl).href : dep }`
+    : renderBuiltUrlBoolean || isRelativeBase
       ? // If `experimental.renderBuiltUrl` is used, the dependencies might be relative to the current chunk.
         // If relative base is used, the dependencies are relative to the current chunk.
         // The importerUrl is passed as third parameter to __vitePreload in this case
@@ -252,8 +383,35 @@ function getPreloadCode(
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};export const ${preloadMethod} = ${preloadMethodCode}`
+  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
   return preloadCode
+}
+
+function hasPreloadRenderBuiltUrlHook(config: ResolvedConfig): boolean {
+  if (config.experimental.renderBuiltUrl) return false
+
+  // Use the declared hooks to choose a preload format before environment
+  // filtering. A declared hook can be inactive in a particular environment.
+  return config.plugins.some(({ renderBuiltUrl }) => {
+    if (!renderBuiltUrl) return false
+    const types =
+      typeof renderBuiltUrl === 'object' && renderBuiltUrl.filter?.type
+    return !types || types.some((type) => type !== 'public')
+  })
+}
+
+function getImportUrl(
+  code: string,
+  imported: DynamicImport,
+): string | undefined {
+  if (!imported.glob && imported.specifier) return imported.specifier
+  const rawUrl = code.slice(imported.start, imported.end)
+  if (
+    (rawUrl[0] === '"' && rawUrl.at(-1) === '"') ||
+    (rawUrl[0] === '`' && rawUrl.at(-1) === '`')
+  ) {
+    return rawUrl.slice(1, -1)
+  }
 }
 
 /**
@@ -265,15 +423,18 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
     !config.isWorker &&
     !config.build.lib
 
-  const renderBuiltUrl = config.experimental.renderBuiltUrl
-  const isRelativeBase = config.base === './' || config.base === ''
+  const suffixedPreloadsByOutput = new WeakMap<
+    NormalizedOutputOptions,
+    Set<string>
+  >()
 
   const plugin: Plugin = {
     name: 'vite:build-import-analysis',
 
-    renderChunk(code, _, { format }) {
-      // make sure we only perform the preload logic in modern builds.
-      if (code.includes(isModernFlag)) {
+    renderChunk: {
+      filter: { code: isModernFlag },
+      handler(code, _chunk, { format }) {
+        // make sure we only perform the preload logic in modern builds.
         const re = new RegExp(isModernFlag, 'g')
         const isModern = String(format === 'es')
         const isModernWithPadding =
@@ -282,110 +443,101 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
           code: code.replace(re, isModernWithPadding),
           map: null,
         }
-      }
-      return null
+      },
     },
 
-    async generateBundle(opts, bundle) {
-      const { format } = opts
-      if (format !== 'es') {
-        return
-      }
+    renderBundle: {
+      order: 'post',
+      async handler(opts, bundle) {
+        const { format } = opts
+        if (format !== 'es') {
+          return
+        }
 
-      await init
+        const { chunkImportMap, modulePreload, rolldownOptions } =
+          this.environment.config.build
+        const insertPreload = getInsertPreload(this.environment)
+        const cssChunks = cssChunkCache.get(this.environment)
+        const pureCssChunks = config.isOutputOptionsForLegacyChunks?.(opts)
+          ? undefined
+          : cssChunks?.pureCssChunks
+        const hasPureCssChunks = !!pureCssChunks?.size
+        if (!insertPreload && !hasPureCssChunks) return
 
-      // If preload is not enabled, we parse through each imports and remove any imports to pure CSS chunks
-      // as they are removed from the bundle
-      if (!getInsertPreload(this.environment)) {
-        const removedPureCssFiles = removedPureCssFilesCache.get(config)
-        if (removedPureCssFiles && removedPureCssFiles.size > 0) {
-          for (const file in bundle) {
-            const chunk = bundle[file]
-            if (chunk.type === 'chunk' && chunk.code.includes('import')) {
-              const code = chunk.code
-              let imports!: ImportSpecifier[]
-              try {
-                imports = parseImports(code)[0].filter((i) => i.d > -1)
-              } catch (e: any) {
-                const loc = numberToPos(code, e.idx)
-                this.error({
-                  name: e.name,
-                  message: e.message,
-                  stack: e.stack,
-                  cause: e.cause,
-                  pos: e.idx,
-                  loc: { ...loc, file: chunk.fileName },
-                  frame: generateCodeFrame(code, loc),
-                })
-              }
+        const isPureCss = (fileName: string) =>
+          pureCssChunks?.has(fileName) ?? false
+        const chunks = Object.values(bundle)
+        const rewritten = new Map<
+          string,
+          { code: string; map: SourceMapInput }
+        >()
 
-              for (const imp of imports) {
-                const {
-                  n: name,
-                  s: start,
-                  e: end,
-                  ss: expStart,
-                  se: expEnd,
-                } = imp
-                let url = name
-                if (!url) {
-                  const rawUrl = code.slice(start, end)
-                  if (
-                    (rawUrl[0] === `"` && rawUrl.at(-1) === `"`) ||
-                    (rawUrl[0] === '`' && rawUrl.at(-1) === '`')
-                  )
-                    url = rawUrl.slice(1, -1)
-                }
-                if (!url) continue
-
-                const normalizedFile = path.posix.join(
-                  path.posix.dirname(chunk.fileName),
-                  url,
-                )
-                if (removedPureCssFiles.has(normalizedFile)) {
-                  // remove with Promise.resolve({}) while preserving source map location
-                  chunk.code =
-                    chunk.code.slice(0, expStart) +
-                    `Promise.resolve({${''.padEnd(expEnd - expStart - 19, ' ')}})` +
-                    chunk.code.slice(expEnd)
-                }
-              }
+        const cssImportMap = new Map<string, string>()
+        const suffixedPreloads =
+          chunkImportMap && modulePreload && modulePreload.resolveDependencies
+            ? new Set<string>()
+            : undefined
+        const chunkCssReferences = cssChunks?.chunkCssReferences
+        if (chunkImportMap && chunkCssReferences?.size) {
+          const mapOptions = rolldownOptions.experimental?.chunkImportMap
+          const include =
+            typeof mapOptions === 'object' ? mapOptions?.include : undefined
+          const includePatterns = include == null ? undefined : arraify(include)
+          let hasImportMap = false
+          for (const chunk of chunks) {
+            const hashed = /!~\{[\w$]{1,17}\}~/.test(chunk.fileName)
+            if (
+              hashed &&
+              includePatterns &&
+              !includePatterns.some((pattern) =>
+                typeof pattern === 'string'
+                  ? pattern === chunk.name
+                  : new RegExp(pattern.source, pattern.flags).test(chunk.name),
+              )
+            ) {
+              continue
+            }
+            hasImportMap ||= hashed
+            const referenceId = chunkCssReferences.get(chunk.fileName)
+            if (referenceId) {
+              cssImportMap.set(
+                this.getFileName(referenceId),
+                getCssImportMapKey(chunk.fileName),
+              )
             }
           }
+          // Rolldown emits an import map when at least one hashed chunk matches.
+          if (!hasImportMap) cssImportMap.clear()
         }
-        return
-      }
-      const buildSourcemap = this.environment.config.build.sourcemap
-      const { modulePreload } = this.environment.config.build
 
-      let importMapMapping: Record<string, string> | undefined
-      let importMapReverseMapping: Record<string, string> | undefined
-      if (this.environment.config.build.chunkImportMap) {
-        const importMap = getImportMap(bundle, this.environment.config)!
-        importMapMapping = importMap.mapping
-        importMapReverseMapping = Object.fromEntries(
-          Object.entries(importMapMapping).map(([k, v]) => [v, k]),
+        await initEsModuleLexer()
+
+        const { base, experimental } = this.environment.config
+        const isRelativeBase = base === './' || base === ''
+        const useBuiltUrlHook = hasPreloadRenderBuiltUrlHook(
+          this.environment.getTopLevelConfig(),
         )
+        const assetHooks = getRenderBuiltUrlPlugins(this.environment, 'asset')
 
-        if (config.isOutputOptionsForLegacyChunks?.(opts)) {
-          this.emitFile({
-            type: 'asset',
-            fileName: 'importmap.legacy.json',
-            source: importMap.asset.source,
-          })
-          delete bundle[getImportMapFilename(this.environment.config)]
-        }
-      }
+        for (const chunk of chunks) {
+          const { code, fileName } = chunk
+          const cssImports = hasPureCssChunks
+            ? new Set(chunk.imports.filter(isPureCss))
+            : undefined
+          const hasPreloadMarkers =
+            insertPreload && code.includes(preloadMarker)
+          if (
+            !hasPreloadMarkers &&
+            !cssImports?.size &&
+            (insertPreload || !code.includes('import'))
+          ) {
+            continue
+          }
 
-      for (const file in bundle) {
-        const chunk = bundle[file]
-        // can't use chunk.dynamicImports.length here since some modules e.g.
-        // dynamic import to constant json may get inlined.
-        if (chunk.type === 'chunk' && chunk.code.includes(preloadMarker)) {
-          const code = chunk.code
-          let imports!: ImportSpecifier[]
+          const s = new MagicString(code)
+          let imports!: readonly Import[]
           try {
-            imports = parseImports(code)[0].filter((i) => i.d > -1)
+            imports = parseWithEsModuleLexer(code)[0]
           } catch (e: any) {
             const loc = numberToPos(code, e.idx)
             this.error({
@@ -399,15 +551,67 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             })
           }
 
-          const s = new MagicString(code)
-          const rewroteMarkerStartPos = new Set() // position of the leading double quote
+          const dynamicImports: DynamicImport[] = []
+          const chunkDir = path.posix.dirname(fileName)
+          const rewrites = getPreliminaryBuiltImportRewrites(this, fileName)
+          for (const imported of imports) {
+            if (imported.type === 'dynamic') {
+              if (hasPreloadMarkers) {
+                dynamicImports.push(imported)
+              } else if (!insertPreload) {
+                const url = getImportUrl(code, imported)
+                if (
+                  url &&
+                  isPureCss(
+                    rewrites.find(
+                      (rewrite) =>
+                        rewrite.type === 'dynamic-import' &&
+                        rewrite.rendered === url,
+                    )?.target ?? path.posix.join(chunkDir, cleanUrl(url)),
+                  )
+                ) {
+                  const { importStart, importEnd } = imported
+                  const padding =
+                    importEnd - importStart - 'Promise.resolve({})'.length
+                  s.update(
+                    importStart,
+                    importEnd,
+                    `Promise.resolve({${''.padEnd(padding)}})`,
+                  )
+                }
+              }
+            } else if (
+              cssImports?.size &&
+              imported.type === 'static' &&
+              imported.phase == null &&
+              code.startsWith('import', imported.importStart) &&
+              cssImports.has(
+                rewrites.find(
+                  (rewrite) =>
+                    rewrite.type === 'static-import' &&
+                    rewrite.rendered === imported.specifier,
+                )?.target ??
+                  path.posix.join(chunkDir, cleanUrl(imported.specifier)),
+              )
+            ) {
+              const { importStart } = imported
+              const importEnd =
+                imported.importEnd + Number(code[imported.importEnd] === ';')
+              s.update(
+                importStart,
+                importEnd,
+                ''.padEnd(importEnd - importStart),
+              )
+            }
+          }
+
+          const rewroteMarkerStartPos = new Set<number>()
 
           const fileDeps: FileDep[] = []
-          const addFileDep = (
-            url: string,
-            runtime: boolean = false,
-          ): number => {
-            const index = fileDeps.findIndex((dep) => dep.url === url)
+          const addFileDep = (url: string, runtime = false): number => {
+            const index = fileDeps.findIndex(
+              (dep) => dep.url === url && dep.runtime === runtime,
+            )
             if (index === -1) {
               return fileDeps.push({ url, runtime }) - 1
             } else {
@@ -415,92 +619,119 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             }
           }
 
-          if (imports.length) {
-            const importMarkerPos = matchImportsToPreloadMarkers(code, imports)
+          if (dynamicImports.length) {
+            const importMarkerPos = matchImportsToPreloadMarkers(
+              code,
+              dynamicImports,
+            )
+            let staticImports: Set<string> | undefined
 
-            for (let index = 0; index < imports.length; index++) {
-              // To handle escape sequences in specifier strings, the .n field will be provided where possible.
-              const {
-                n: name,
-                s: start,
-                e: end,
-                ss: expStart,
-                se: expEnd,
-              } = imports[index]
-              // check the chunk being imported
-              let url = name
-              if (!url) {
-                const rawUrl = code.slice(start, end)
-                if (
-                  (rawUrl[0] === `"` && rawUrl.at(-1) === `"`) ||
-                  (rawUrl[0] === '`' && rawUrl.at(-1) === '`')
-                )
-                  url = rawUrl.slice(1, -1)
-              }
-              const deps = new Set<string>()
+            for (let index = 0; index < dynamicImports.length; index++) {
+              const { importStart: expStart, importEnd: expEnd } =
+                dynamicImports[index]
+              const url = getImportUrl(code, dynamicImports[index])
+              let deps = new Set<string>()
               let hasRemovedPureCssChunk = false
 
               let normalizedFile: string | undefined = undefined
+              const jsUrls = new Map<string, string>()
 
               if (url) {
-                normalizedFile = path.posix.join(
-                  path.posix.dirname(chunk.fileName),
-                  url,
+                const rewrite = rewrites.find(
+                  (rewrite) =>
+                    rewrite.type === 'dynamic-import' &&
+                    rewrite.rendered === url,
                 )
+                normalizedFile =
+                  rewrite?.target ?? path.posix.join(chunkDir, cleanUrl(url))
 
-                const ownerFilename = chunk.fileName
-                // literal import - trace direct imports and add to deps
-                const analyzed: Set<string> = new Set<string>()
-                const addDeps = (rawFilename: string) => {
-                  const filename =
-                    importMapMapping?.[rawFilename] ?? rawFilename
-                  if (filename === ownerFilename) return
-                  if (analyzed.has(filename)) return
-                  analyzed.add(filename)
-                  const chunk = bundle[filename]
-                  if (chunk) {
-                    deps.add(chunk.fileName)
-                    if (chunk.type === 'chunk') {
-                      chunk.imports.forEach(addDeps)
-                      // Ensure that the css imported by current chunk is loaded after the dependencies.
-                      // So the style of current chunk won't be overwritten unexpectedly.
-                      chunk.viteMetadata!.importedCss.forEach((file) => {
-                        deps.add(file)
-                      })
-                    }
-                  } else {
-                    const removedPureCssFiles =
-                      removedPureCssFilesCache.get(config)!
-                    const chunk = removedPureCssFiles.get(filename)
-                    if (chunk) {
-                      if (chunk.viteMetadata!.importedCss.size) {
-                        chunk.viteMetadata!.importedCss.forEach((file) => {
-                          deps.add(file)
-                        })
-                        hasRemovedPureCssChunk = true
-                      }
-
-                      s.update(expStart, expEnd, 'Promise.resolve({})')
-                    }
-                  }
+                if (modulePreload) {
+                  staticImports ??= collectStaticImports(
+                    chunk.fileName,
+                    (fileName) => bundle[fileName]?.imports,
+                  )
                 }
-                addDeps(normalizedFile)
+                deps = new Set(
+                  collectPreloadDependencies(
+                    normalizedFile,
+                    chunk.fileName,
+                    (fileName, importer) => {
+                      if (!Object.hasOwn(bundle, fileName)) return
+                      const dependency = bundle[fileName]
+                      const css = new Set(dependency.viteMetadata?.importedCss)
+                      const imports: string[] = []
+                      for (const imported of dependency.imports) {
+                        if (isPureCss(imported)) {
+                          for (const file of bundle[imported]?.viteMetadata
+                            ?.importedCss ?? []) {
+                            css.add(file)
+                          }
+                        } else {
+                          imports.push(imported)
+                        }
+                      }
+                      if (isPureCss(fileName)) return { css }
+
+                      const rewritten =
+                        importer === chunk.fileName
+                          ? rewrite
+                          : getPreliminaryBuiltImportRewrites(
+                              this,
+                              importer,
+                            ).find(
+                              (rewrite) =>
+                                rewrite.type === 'static-import' &&
+                                rewrite.target === fileName,
+                            )
+                      if (rewritten) {
+                        const url = unescapeHashPlaceholders(
+                          resolveBuiltImportUrl(
+                            rewritten.rendered,
+                            importer,
+                            base,
+                          ),
+                          (placeholder) =>
+                            rewritten.rendered.includes(placeholder) ||
+                            importer.includes(placeholder),
+                        )
+                        jsUrls.set(
+                          fileName,
+                          rebaseBuiltImportUrl(url, chunk.fileName),
+                        )
+                      }
+                      return { js: fileName, imports, css }
+                    },
+                    staticImports,
+                  ),
+                )
+                if (isPureCss(normalizedFile)) {
+                  hasRemovedPureCssChunk = deps.size > 0
+                  s.update(expStart, expEnd, 'Promise.resolve({})')
+                }
               }
 
               const markerStartPos = importMarkerPos[index]
 
               if (markerStartPos > 0) {
-                // the dep list includes the main chunk, so only need to reload when there are actual other deps.
-                let depsArray =
+                const marker = findPreloadMarker(code, markerStartPos)!
+                // A lone JS target loads via import().
+                const hasPreloadDeps =
                   deps.size > 1 ||
-                  // main chunk is removed
-                  (hasRemovedPureCssChunk && deps.size > 0)
-                    ? modulePreload === false
-                      ? // CSS deps use the same mechanism as module preloads, so even if disabled,
-                        // we still need to pass these deps to the preload helper in dynamic imports.
-                        [...deps].filter((d) => d.endsWith('.css'))
-                      : [...deps]
-                    : []
+                  // Keep a lone dependency if a removed CSS-only chunk contributed
+                  // CSS or the dependency's filename differs from the import target's.
+                  (deps.size === 1 &&
+                    (hasRemovedPureCssChunk ||
+                      (normalizedFile && !deps.has(normalizedFile))))
+
+                let depsArray: string[]
+                if (!hasPreloadDeps) {
+                  depsArray = []
+                } else if (modulePreload === false) {
+                  // Stylesheets still load through the helper when JS preloading is disabled.
+                  depsArray = [...deps].filter((d) => d.endsWith('.css'))
+                } else {
+                  depsArray = [...deps]
+                }
 
                 const resolveDependencies = modulePreload
                   ? modulePreload.resolveDependencies
@@ -513,23 +744,71 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                   for (const dep of depsArray) {
                     ;(dep.endsWith('.css') ? cssDeps : otherDeps).push(dep)
                   }
-                  depsArray = [
-                    // NOTE: deps are URLs, not specifiers using the import map mapping
-                    ...resolveDependencies(normalizedFile, otherDeps, {
-                      hostId: file,
+                  const resolvedDeps = resolveDependencies(
+                    normalizedFile,
+                    otherDeps,
+                    {
+                      hostId: chunk.fileName,
                       hostType: 'js',
-                    }),
-                    ...cssDeps,
-                  ]
+                    },
+                  )
+                  if (suffixedPreloads) {
+                    for (const dep of resolvedDeps) {
+                      if (cleanUrl(dep) !== dep) suffixedPreloads.add(dep)
+                    }
+                  }
+                  depsArray = [...resolvedDeps, ...cssDeps]
                 }
 
-                depsArray = depsArray.map(
-                  (dep) => importMapReverseMapping?.[dep] ?? dep,
-                )
-
                 let renderedDeps: number[]
-                if (renderBuiltUrl) {
+                if (useBuiltUrlHook) {
                   renderedDeps = depsArray.map((dep) => {
+                    const rewritten = jsUrls.get(dep)
+                    if (rewritten !== undefined) return addFileDep(rewritten)
+                    // Skip URLs added by resolveDependencies.
+                    if (
+                      assetHooks.length &&
+                      dep.endsWith('.css') &&
+                      deps.has(dep)
+                    ) {
+                      const url = toBuiltAssetUrl(
+                        this.environment,
+                        dep,
+                        '',
+                        chunk.fileName,
+                        relativeBuiltUrl,
+                      )
+                      const rendered = renderBuiltUrl(
+                        this,
+                        url,
+                        {
+                          type: 'asset',
+                          hostId: chunk.fileName,
+                          hostType: 'js',
+                        },
+                        assetHooks,
+                      )
+                      if (rendered !== undefined && rendered !== url) {
+                        return addFileDep(rendered)
+                      }
+                    }
+                    const specifier = cssImportMap.get(dep) ?? dep
+                    const { file, postfix } = splitFileAndPostfix(specifier)
+                    return addFileDep(
+                      isExternalUrl(specifier)
+                        ? specifier
+                        : toBuiltAssetUrl(
+                            this.environment,
+                            file,
+                            postfix,
+                            chunk.fileName,
+                            relativeBuiltUrl,
+                          ),
+                    )
+                  })
+                } else if (experimental.renderBuiltUrl) {
+                  renderedDeps = depsArray.map((dep) => {
+                    dep = cssImportMap.get(dep) ?? dep
                     const replacement = toOutputFilePathInJS(
                       this.environment,
                       dep,
@@ -538,26 +817,37 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
                       'js',
                       toRelativePath,
                     )
+                    const usesPlaceholder = (placeholder: string) =>
+                      dep.includes(placeholder) ||
+                      chunk.fileName.includes(placeholder)
 
                     if (typeof replacement === 'string') {
-                      return addFileDep(replacement)
+                      return addFileDep(
+                        unescapeHashPlaceholders(replacement, usesPlaceholder),
+                      )
                     }
 
-                    return addFileDep(replacement.runtime, true)
+                    return addFileDep(
+                      unescapeHashPlaceholders(
+                        replacement.runtime,
+                        usesPlaceholder,
+                      ),
+                      true,
+                    )
                   })
                 } else {
-                  renderedDeps = depsArray.map((d) =>
-                    // Don't include the assets dir if the default asset file names
-                    // are used, the path will be reconstructed by the import preload helper
-                    isRelativeBase
-                      ? addFileDep(toRelativePath(d, file))
-                      : addFileDep(d),
-                  )
+                  renderedDeps = depsArray.map((dep) => {
+                    const d = cssImportMap.get(dep) ?? dep
+                    // With a relative base, preload URLs are relative to the importing chunk.
+                    return isRelativeBase
+                      ? addFileDep(toRelativePath(d, chunk.fileName))
+                      : addFileDep(d)
+                  })
                 }
 
                 s.update(
                   markerStartPos,
-                  markerStartPos + preloadMarker.length,
+                  markerStartPos + marker[0].length,
                   renderedDeps.length > 0
                     ? `__vite__mapDeps([${renderedDeps.join(',')}])`
                     : `[]`,
@@ -577,86 +867,132 @@ export function buildImportAnalysisPlugin(config: ResolvedConfig): Plugin[] {
             const mapDepsCode = `const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=${fileDepsCode})))=>i.map(i=>d[i]);\n`
 
             // inject extra code at the top or next line of hashbang
-            if (code.startsWith('#!')) {
-              s.prependLeft(getFileStartIndex(code), mapDepsCode)
-            } else {
-              s.prepend(mapDepsCode)
-            }
+            const fileStartIndex = getFileStartIndex(code)
+            s.prependLeft(fileStartIndex, mapDepsCode)
           }
 
           // there may still be markers due to inlined dynamic imports, remove
           // all the markers regardless
-          let markerStartPos = findPreloadMarker(code)
-          while (markerStartPos >= 0) {
+          let marker = hasPreloadMarkers ? findPreloadMarker(code) : null
+          while (marker) {
+            const markerStartPos = marker.index
             if (!rewroteMarkerStartPos.has(markerStartPos)) {
               s.update(
                 markerStartPos,
-                markerStartPos + preloadMarker.length,
+                markerStartPos + marker[0].length,
                 'void 0',
               )
             }
-            markerStartPos = findPreloadMarker(
-              code,
-              markerStartPos + preloadMarker.length,
-            )
+            marker = findPreloadMarker(code, markerStartPos + marker[0].length)
           }
 
           if (s.hasChanged()) {
-            chunk.code = s.toString()
-            if (buildSourcemap && chunk.map) {
-              const nextMap = s.generateMap({
-                source: chunk.fileName,
-                hires: 'boundary',
-              })
-              const originalFile = chunk.map.file
-              const map = combineSourcemaps(chunk.fileName, [
-                nextMap as RawSourceMap,
-                chunk.map as RawSourceMap,
-              ]) as SourceMap
-              map.toUrl = () => genSourceMapUrl(map)
-              if (originalFile) {
-                map.file = originalFile
-              }
-
-              const originalDebugId = chunk.map.debugId
-              chunk.map = map
-
-              if (buildSourcemap === 'inline') {
-                chunk.code = chunk.code.replace(
-                  convertSourceMap.mapFileCommentRegex,
-                  '',
-                )
-                chunk.code += `\n//# sourceMappingURL=${genSourceMapUrl(map)}`
-              } else {
-                if (originalDebugId) {
-                  map.debugId = originalDebugId
-                }
-                const mapAsset = bundle[chunk.fileName + '.map']
-                if (mapAsset && mapAsset.type === 'asset') {
-                  mapAsset.source = map.toString()
-                }
-              }
-            }
+            rewritten.set(fileName, {
+              code: s.toString(),
+              map: this.environment.config.build.sourcemap
+                ? s.generateMap({ hires: 'boundary' })
+                : null,
+            })
           }
         }
-      }
+        if (suffixedPreloads?.size) {
+          suffixedPreloadsByOutput.set(opts, suffixedPreloads)
+        }
+        return rewritten
+      },
     },
   }
 
   return [
     plugin,
+    {
+      name: 'vite:legacy-import-map',
+      applyToEnvironment(environment) {
+        return (
+          !!config.isOutputOptionsForLegacyChunks &&
+          environment.config.build.chunkImportMap
+        )
+      },
+      generateBundle(opts, bundle) {
+        if (
+          opts.format !== 'es' ||
+          !config.isOutputOptionsForLegacyChunks?.(opts)
+        )
+          return
+        const importMap = getImportMap(bundle, this.environment.config)
+        if (importMap) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'importmap.legacy.json',
+            source: importMap.asset.source,
+          })
+          delete bundle[getImportMapFilename(this.environment.config)]
+        }
+      },
+    },
+    {
+      name: 'vite:preload-import-map',
+      applyToEnvironment(environment) {
+        const { chunkImportMap, modulePreload } = environment.config.build
+        return !!(
+          chunkImportMap &&
+          modulePreload &&
+          modulePreload.resolveDependencies
+        )
+      },
+      renderStart(opts) {
+        suffixedPreloadsByOutput.delete(opts)
+      },
+      generateBundle: {
+        // Rolldown has emitted the map, and Vite has yet to inline it in HTML.
+        order: 'pre',
+        handler(opts, bundle) {
+          const suffixedPreloads = suffixedPreloadsByOutput.get(opts)
+          if (!suffixedPreloads) return
+          suffixedPreloadsByOutput.delete(opts)
+
+          const { config } = this.environment
+          const importMap = getImportMap(bundle, config)
+          if (!importMap) return
+          const { imports } = importMap.content
+          const aliases = new Map(
+            Object.entries(imports).map(([alias, url]) => [url, alias]),
+          )
+          const finalFileNames = new Map<string, string>()
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type === 'chunk') {
+              finalFileNames.set(chunk.preliminaryFileName, chunk.fileName)
+            }
+          }
+          for (const dep of suffixedPreloads) {
+            const { file, postfix } = splitFileAndPostfix(dep)
+            const fileName = finalFileNames.get(path.posix.normalize(file))
+            if (fileName) {
+              const url = config.base + fileName
+              const alias = aliases.get(url)
+              if (alias) imports[alias + postfix] ??= url + postfix
+            }
+          }
+          importMap.asset.source = JSON.stringify(importMap.content)
+        },
+      },
+    },
     perEnvironmentPlugin('native:import-analysis-build', (environment) => {
-      const preloadCode = getPreloadCode(
-        environment,
-        !!renderBuiltUrl,
-        isRelativeBase,
+      const { base, experimental } = environment.config
+      const hasConfigCallback = !!experimental.renderBuiltUrl
+      const hasHook = hasPreloadRenderBuiltUrlHook(
+        environment.getTopLevelConfig(),
       )
+      const isRelativeBase = base === './' || base === ''
       return nativeBuildImportAnalysisPlugin({
-        preloadCode,
+        preloadCode: getPreloadCode(
+          environment,
+          hasConfigCallback,
+          isRelativeBase,
+          hasHook,
+        ),
         insertPreload: getInsertPreload(environment),
-        // this field looks redundant, put a dummy value for now
-        optimizeModulePreloadRelativePaths: false,
-        renderBuiltUrl: !!renderBuiltUrl,
+        renderBuiltUrl: hasConfigCallback || hasHook,
         isRelativeBase,
       })
     }),

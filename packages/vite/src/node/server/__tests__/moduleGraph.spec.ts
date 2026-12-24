@@ -1,9 +1,109 @@
-import { describe, expect, it } from 'vitest'
+import { stringifyModuleId } from 'rolldown/utils'
+import { describe, expect, it, vi } from 'vitest'
 import type { ModuleNode } from '../mixedModuleGraph'
 import { ModuleGraph } from '../mixedModuleGraph'
 import { EnvironmentModuleGraph } from '../moduleGraph'
+import { withModuleUrlAttributes } from '../moduleUrl'
 
 describe('moduleGraph', () => {
+  for (const importAttributes of [true, false]) {
+    it(`encodes effective attributes in ModuleURLs with importAttributes=${importAttributes}`, async () => {
+      const requestAttributes = { kind: 'requested' }
+      const attributes = { kind: 'resolved' }
+      const rawId = '/root/x.ts?raw'
+      const resolveId = vi.fn(async () => ({ id: rawId, attributes }))
+      const moduleGraph = new EnvironmentModuleGraph(
+        'client',
+        resolveId,
+        importAttributes,
+      )
+      const rawModuleUrl = withModuleUrlAttributes('/x?raw', requestAttributes)
+
+      expect(await moduleGraph._resolveUrl(rawModuleUrl)).toMatchObject({
+        moduleUrl: importAttributes
+          ? withModuleUrlAttributes('/x.ts?raw', requestAttributes)
+          : rawModuleUrl.replace('/x?', '/x.ts?'),
+        id: importAttributes
+          ? stringifyModuleId(rawId, requestAttributes)
+          : rawId,
+        rawId,
+        attributes: importAttributes ? requestAttributes : {},
+      })
+      expect(resolveId).toHaveBeenCalledExactlyOnceWith(
+        importAttributes ? '/x?raw' : rawModuleUrl,
+        importAttributes ? requestAttributes : undefined,
+      )
+      expect(await moduleGraph._resolveUrl('/x?raw')).toMatchObject({
+        moduleUrl: importAttributes
+          ? withModuleUrlAttributes('/x.ts?raw', attributes)
+          : '/x.ts?raw',
+        id: importAttributes ? stringifyModuleId(rawId, attributes) : rawId,
+      })
+    })
+  }
+
+  it('shares pending resolutions by URL and requested attributes', async () => {
+    const url = '/entry?raw'
+    const id = '/root/entry.ts?raw'
+    const firstAttributes = { kind: 'first', lang: 'en' }
+    const secondAttributes = { kind: 'second', lang: 'en' }
+    const firstUrl = withModuleUrlAttributes(url, firstAttributes)
+    const secondUrl = withModuleUrlAttributes(url, secondAttributes)
+    const resolveId = vi.fn(async () => ({ id }))
+    const moduleGraph = new EnvironmentModuleGraph('client', resolveId, true)
+
+    const first = moduleGraph.ensureEntryFromUrl(firstUrl)
+    const reordered = moduleGraph.ensureEntryFromUrl(
+      withModuleUrlAttributes(url, { lang: 'en', kind: 'first' }),
+    )
+    const second = moduleGraph.ensureEntryFromUrl(secondUrl)
+
+    const [firstModule, reorderedModule, secondModule] = await Promise.all([
+      first,
+      reordered,
+      second,
+    ])
+    expect(firstModule).toBe(reorderedModule)
+    expect(firstModule).not.toBe(secondModule)
+    expect(await moduleGraph.getModuleByUrl(firstUrl)).toBe(firstModule)
+    expect(await moduleGraph.getModuleByUrl(secondUrl)).toBe(secondModule)
+    expect(resolveId).toHaveBeenNthCalledWith(1, url, firstAttributes)
+    expect(resolveId).toHaveBeenNthCalledWith(2, url, secondAttributes)
+  })
+
+  it('keeps pre-resolved URLs with different attributes separate', async () => {
+    const url = '/x.js'
+    const firstAttributes = { kind: 'first' }
+    const secondAttributes = { kind: 'second' }
+    const firstUrl = withModuleUrlAttributes(url, firstAttributes)
+    const secondUrl = withModuleUrlAttributes(url, secondAttributes)
+    const resolveId = vi.fn(async () => null)
+    const moduleGraph = new EnvironmentModuleGraph('client', resolveId, true)
+    const first = await moduleGraph._ensureEntryFromUrl(firstUrl, true, {
+      id: url,
+      attributes: firstAttributes,
+    })
+    const plain = await moduleGraph._ensureEntryFromUrl(url, true, { id: url })
+    const second = await moduleGraph._ensureEntryFromUrl(secondUrl, true, {
+      id: url,
+      attributes: secondAttributes,
+    })
+
+    expect(first).toMatchObject({
+      id: stringifyModuleId(url, firstAttributes),
+      attributes: firstAttributes,
+    })
+    expect(plain).toMatchObject({ id: url, attributes: {} })
+    expect(second).toMatchObject({
+      id: stringifyModuleId(url, secondAttributes),
+      attributes: secondAttributes,
+    })
+    expect(await moduleGraph.getModuleByUrl(firstUrl)).toBe(first)
+    expect(await moduleGraph.getModuleByUrl(url)).toBe(plain)
+    expect(await moduleGraph.getModuleByUrl(secondUrl)).toBe(second)
+    expect(resolveId).not.toHaveBeenCalled()
+  })
+
   describe('invalidateModule', () => {
     it('removes an ssr error', async () => {
       const moduleGraph = new EnvironmentModuleGraph('ssr', async (url) => ({
@@ -14,9 +114,9 @@ describe('moduleGraph', () => {
       const entryModule = await moduleGraph.ensureEntryFromUrl(entryUrl, false)
       entryModule.ssrError = new Error(`unable to execute module`)
 
-      expect(entryModule.ssrError).to.be.a('error')
+      expect(entryModule.ssrError).toBeInstanceOf(Error)
       moduleGraph.invalidateModule(entryModule)
-      expect(entryModule.ssrError).toBe(null)
+      expect(entryModule.ssrError).toBeNull()
     })
 
     it('ensureEntryFromUrl should based on resolvedId', async () => {
@@ -32,7 +132,7 @@ describe('moduleGraph', () => {
       const mod1 = await moduleGraph.ensureEntryFromUrl('/x.js', false)
       mod1.meta = meta
       const mod2 = await moduleGraph.ensureEntryFromUrl('/xx.js', false)
-      expect(mod2.meta).to.equal(meta)
+      expect(mod2.meta).toStrictEqual(meta)
     })
 
     it('ensure backward compatibility', async () => {
@@ -83,7 +183,7 @@ describe('moduleGraph', () => {
 
       const module1importers = module1.importers
       const module1importersValues = [...module1importers.values()]
-      expect(module1importersValues.length).toBe(importersUrls.length)
+      expect(module1importersValues).toHaveLength(importersUrls.length)
       expect(module1importersValues[1]._clientModule).toBe(
         clientModule1importersValues[1],
       )
@@ -96,7 +196,7 @@ describe('moduleGraph', () => {
         moduleGraph.invalidateModule(imp)
         module1importersFromForEach.push(imp)
       })
-      expect(module1importersFromForEach.length).toBe(importersUrls.length)
+      expect(module1importersFromForEach).toHaveLength(importersUrls.length)
       expect(module1importersFromForEach[1]._clientModule).toBe(
         clientModule1importersValues[1],
       )

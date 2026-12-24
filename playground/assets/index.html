@@ -219,6 +219,10 @@
   <img
     class="encodeURI"
     src="./nested/%E3%83%86%E3%82%B9%E3%83%88-%E6%B8%AC%E8%A9%A6-white%20space.png"
+    srcset="
+      ./nested/%E3%83%86%E3%82%B9%E3%83%88-%E6%B8%AC%E8%A9%A6-white%20space.png 1x,
+      ./nested/%E3%83%86%E3%82%B9%E3%83%88-%E6%B8%AC%E8%A9%A6-white%20space.png 2x
+    "
   />
 </div>
 
@@ -319,6 +323,9 @@
 
 <h2>?url import with css</h2>
 <code class="url-css"></code>
+
+<h2>?url import HMR</h2>
+<code class="query-hmr-url"></code>
 
 <h2>new URL('...', import.meta.url)</h2>
 <img class="import-meta-url-img" />
@@ -635,6 +642,12 @@
 
   import cssUrl from './css/icons.css?url'
   text('.url-css', cssUrl)
+
+  import queryHmrUrl from './nested/query-hmr-url.png?url'
+  text('.query-hmr-url', queryHmrUrl)
+  import.meta.hot?.accept('./nested/query-hmr-url.png?url', (m) => {
+    text('.query-hmr-url', m.default)
+  })
 
   import cssUrlUrl from './css/css-url-url.css?url'
   const linkTag = document.createElement('link')

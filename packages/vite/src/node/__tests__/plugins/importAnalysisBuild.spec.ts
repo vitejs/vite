@@ -1,12 +1,18 @@
-import { init, parse as parseImports } from 'es-module-lexer'
 import { beforeAll, describe, expect, test } from 'vitest'
+import { promiseWithResolvers } from '../../../shared/utils'
 import {
+  initEsModuleLexer,
+  parseWithEsModuleLexer,
+} from '../../es-module-lexer'
+import {
+  isCssPreloadUrl,
   matchImportsToPreloadMarkers,
   preloadMarker,
+  preloadOnce,
 } from '../../plugins/importAnalysisBuild'
 
 beforeAll(async () => {
-  await init
+  await initEsModuleLexer()
 })
 
 // the start position of every `__VITE_PRELOAD__` marker, in source order
@@ -22,9 +28,11 @@ function markerPositions(code: string): number[] {
   return positions
 }
 
-// pair dynamic imports with markers the way the plugin does (see `generateBundle`)
+// pair dynamic imports with markers the way the plugin does (see `renderBundle`)
 function match(code: string) {
-  const imports = parseImports(code)[0].filter((i) => i.d > -1)
+  const imports = parseWithEsModuleLexer(code)[0].filter(
+    (i) => i.type === 'dynamic',
+  )
   return matchImportsToPreloadMarkers(code, imports)
 }
 
@@ -63,5 +71,69 @@ describe('matchImportsToPreloadMarkers', () => {
     const code = `const x = ${preloadMarker};import('a')`
     const [marker] = markerPositions(code)
     expect(match(code)).toStrictEqual([marker])
+  })
+})
+
+describe('isCssPreloadUrl', () => {
+  test('detects css assets with query strings or hashes', () => {
+    const cases: ReadonlyArray<[string, boolean]> = [
+      ['https://example.com/assets/lazy.css', true],
+      ['https://example.com/assets/lazy.css?dpl=123', true],
+      ['https://example.com/assets/lazy.css#hash', true],
+      ['https://example.com/assets/lazy.js?file=.css', false],
+    ]
+    for (const [input, expected] of cases) {
+      const inputUrl = new URL(input)
+      expect(isCssPreloadUrl(inputUrl)).toBe(expected)
+    }
+  })
+})
+
+describe('preloadOnce', () => {
+  test('shares an in-flight preload and does not preload again after it settles', async () => {
+    const seen = {}
+    const { promise, resolve } = promiseWithResolvers<void>()
+    let preloadCount = 0
+    const preload = () => {
+      preloadCount++
+      return promise
+    }
+
+    const first = preloadOnce(seen, 'style.css', preload)
+    const second = preloadOnce(seen, 'style.css', preload)
+
+    expect(second).toBe(first)
+    expect(preloadCount).toBe(1)
+
+    resolve()
+    await expect(first).resolves.toBeUndefined()
+    expect(preloadOnce(seen, 'style.css', preload)).toBeUndefined()
+    expect(preloadCount).toBe(1)
+  })
+
+  test('shares a preload rejection with every waiter and retries later', async () => {
+    const seen = {}
+    const { promise, reject } = promiseWithResolvers<void>()
+    const error = new Error('failed to preload')
+    let preloadCount = 0
+    const preload = () => {
+      preloadCount++
+      return preloadCount === 1 ? promise : Promise.resolve()
+    }
+
+    const first = preloadOnce(seen, 'style.css', preload)
+    const second = preloadOnce(seen, 'style.css', preload)
+    reject(error)
+
+    expect(await Promise.allSettled([first, second])).toStrictEqual([
+      { status: 'rejected', reason: error },
+      { status: 'rejected', reason: error },
+    ])
+    expect(preloadCount).toBe(1)
+
+    await expect(
+      preloadOnce(seen, 'style.css', preload),
+    ).resolves.toBeUndefined()
+    expect(preloadCount).toBe(2)
   })
 })

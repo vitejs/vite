@@ -6,6 +6,7 @@ import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import { mapFileCommentRegex } from 'convert-source-map'
 import { describe, expect, test, vi } from 'vitest'
 import {
+  bundledDevUnsupported,
   extractSourcemap,
   findAssetFile,
   formatSourcemapForSnapshot,
@@ -23,13 +24,20 @@ function escapeRegex(str: string): string {
   return str.replace(escapeRegexRE, '\\$&')
 }
 
+const projectFileServingUnsupported = bundledDevUnsupported(
+  'bundled dev serves only the bundle output and the public directory, never a single project file',
+)
+const clientOptimizerUnsupported = bundledDevUnsupported(
+  'bundled dev has no dep optimizer for the client environment, so there is no client `.vite/deps` metadata',
+)
+
 async function getDepJs(entry: string, depIdFragment: string) {
   const res = await page.request.get(new URL(entry, page.url()).href)
   const js = await res.text()
   const depUrlMatch = js.match(
     new RegExp(`from\\s+"([^"]*${depIdFragment}[^"]*)"`),
   )
-  expect(depUrlMatch).toBeTruthy()
+  expect(depUrlMatch).not.toBeNull()
 
   const depUrl = depUrlMatch![1]
   expect(depUrl).toContain('/deps/')
@@ -70,24 +78,21 @@ function expectConsoleLogArgumentMapsToOriginalX(
 }
 
 async function getServedEntryChunk() {
-  const srcMatches = await vi.waitFor(
-    async () => {
-      const html = await (await page.request.get(page.url())).text()
-      const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
-        // the server also injects its client runtime as a script tag (vitejs/vite#23161)
-        .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
-      expect(matches.length).toBeGreaterThan(0)
-      return matches
-    },
-    { timeout: 10_000 },
-  )
+  const srcMatches = await vi.waitFor(async () => {
+    const html = await (await page.request.get(page.url())).text()
+    const matches = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)]
+      // the server also injects its client runtime as a script tag (vitejs/vite#23161)
+      .filter(([, src]) => !src.endsWith('/bundledDevClient.mjs'))
+    expect(matches.length).toBeGreaterThan(0)
+    return matches
+  }, 10_000)
   // every bundled-dev check reads the map of this one chunk. Fail here and now
   // if the dev bundle ever starts splitting the entry into more chunks.
   expect(srcMatches).toHaveLength(1)
   const entryUrl = new URL(srcMatches[0][1], page.url())
   const js = await (await page.request.get(entryUrl.href)).text()
   const mapUrlMatch = js.match(/^\/\/# sourceMappingURL=(\S+)$/m)
-  expect(mapUrlMatch).toBeTruthy()
+  expect(mapUrlMatch).not.toBeNull()
   const mapRes = await page.request.get(new URL(mapUrlMatch![1], entryUrl).href)
   expect(mapRes.status()).toBe(200)
   return { js, map: await mapRes.json() }
@@ -155,9 +160,9 @@ if (!isBuild) {
     `)
   })
 
-  // bundled dev does not inject fallback sourcemap, so this test is irrelevant
-  test.skipIf(isBundledDev)(
+  test(
     'js with inline sourcemap injected by a plugin',
+    projectFileServingUnsupported,
     async () => {
       const res = await page.request.get(
         new URL('./foo-with-sourcemap.js', page.url()).href,
@@ -212,9 +217,7 @@ if (!isBuild) {
     `)
   })
 
-  // This test is for the import-analysis plugin (#14232), which does not run
-  // in bundled dev.
-  test.skipIf(isBundledDev)('multiline import', async () => {
+  test('multiline import', projectFileServingUnsupported, async () => {
     const res = await page.request.get(
       new URL('./with-multiline-import.ts', page.url()).href,
     )
@@ -273,7 +276,7 @@ if (!isBuild) {
     const js = await res.text()
     // Find the rewritten import URL for the malicious dep
     const depUrlMatch = js.match(/from\s+"([^"]*malicious-sourcemap[^"]*)"/)
-    expect(depUrlMatch).toBeTruthy()
+    expect(depUrlMatch).not.toBeNull()
     const depUrl = depUrlMatch![1]
     const depRes = await page.request.get(new URL(depUrl, page.url()).href)
     const depJs = await depRes.text()
@@ -284,11 +287,9 @@ if (!isBuild) {
     )
   })
 
-  // bundled dev has no dep optimizer by design, so `/node_modules/.vite/deps/`
-  // does not exist. The dep is still bundled, and the test above scans the
-  // whole map, so the no-leak check still covers it.
-  test.skipIf(isBundledDev)(
+  test(
     'should not leak file contents via sourcemap path traversal in optimized deps',
+    clientOptimizerUnsupported,
     async () => {
       const res = await page.request.get(
         new URL('./optimized-malicious-import.js', page.url()).href,
@@ -296,7 +297,7 @@ if (!isBuild) {
       const js = await res.text()
       // Find the rewritten import URL for the optimized malicious dep
       const depUrlMatch = js.match(/from\s+"([^"]*optimized-malicious[^"]*)"/)
-      expect(depUrlMatch).toBeTruthy()
+      expect(depUrlMatch).not.toBeNull()
       const depUrl = depUrlMatch![1]
       // Ensure the dep was actually optimized (served from .vite/deps)
       expect(depUrl).toContain('.vite/deps')
@@ -313,10 +314,9 @@ if (!isBuild) {
     },
   )
 
-  // bundled dev: these cases only apply with the dep optimizer. The test
-  // plugins act on `/deps/` URLs, which do not exist under bundled dev.
-  test.skipIf(isBundledDev)(
+  test(
     'babel-transformed downleveled optimized dep maps to the correct original name',
+    clientOptimizerUnsupported,
     async () => {
       const depJs = await getDepJs(
         './optimized-class-field-import-babel.js',
@@ -330,8 +330,9 @@ if (!isBuild) {
     },
   )
 
-  test.skipIf(isBundledDev)(
+  test(
     'oxc-transformed downleveled optimized dep maps to the correct original name',
+    clientOptimizerUnsupported,
     async () => {
       const depJs = await getDepJs(
         './optimized-class-field-import-oxc.js',
@@ -361,7 +362,11 @@ describe.runIf(isBuild)('build tests', () => {
         SourceMap {
           content: {
             "debugId": "00000000-0000-0000-0000-000000000000",
-            "mappings": ";mrCAAA,aAAO,qDAEP,QAAQ,IAAI,uBAAuB",
+            "mappings": "A,uuDAAAA,MAAA,OAAO,6BAAAC,EAAA,CAAA,EAAA,CAAA,CAAA,CAAA,EAEP,QAAQ,IAAI,uBAAuB,E",
+            "names": [
+              "__vitePreload",
+              "__vite__mapDeps",
+            ],
             "sources": [
               "../../after-preload-dynamic.js",
             ],
@@ -373,7 +378,7 @@ describe.runIf(isBuild)('build tests', () => {
             ],
             "version": 3,
           },
-          visualization: "https://evanw.github.io/source-map-visualization/#MTU3NABjb25zdCBfX3ZpdGVfX21hcERlcHM9KGksbT1fX3ZpdGVfX21hcERlcHMsZD0obS5mfHwobS5mPVsiYXNzZXRzL2R5bmFtaWMtZm9vLUJ3aFpUa3RCLmpzIiwiYXNzZXRzL2R5bmFtaWMtZm9vLURzcUtSckV5LmNzcyJdKSkpPT5pLm1hcChpPT5kW2ldKTsKdmFyIGU9ZnVuY3Rpb24oZSl7cmV0dXJuYC9gK2V9LHQ9e30sbj1mdW5jdGlvbihuLHIsaSl7bGV0IGE9UHJvbWlzZS5yZXNvbHZlKCk7aWYociYmci5sZW5ndGg+MCl7bGV0IG49ZG9jdW1lbnQuZ2V0RWxlbWVudHNCeVRhZ05hbWUoYGxpbmtgKSxvPWRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYG1ldGFbcHJvcGVydHk9Y3NwLW5vbmNlXWApLHM9bz8ubm9uY2V8fG8/LmdldEF0dHJpYnV0ZShgbm9uY2VgKTtmdW5jdGlvbiBjKGUpe3JldHVybiBQcm9taXNlLmFsbChlLm1hcChlPT5Qcm9taXNlLnJlc29sdmUoZSkudGhlbihlPT4oe3N0YXR1czpgZnVsZmlsbGVkYCx2YWx1ZTplfSksZT0+KHtzdGF0dXM6YHJlamVjdGVkYCxyZWFzb246ZX0pKSkpfWZ1bmN0aW9uIGwoZSl7cmV0dXJuIGltcG9ydC5tZXRhLnJlc29sdmU/aW1wb3J0Lm1ldGEucmVzb2x2ZShlKTpuZXcgVVJMKGUsaW1wb3J0Lm1ldGEudXJsKS5ocmVmfWE9YyhyLm1hcChyPT57aWYocj1lKHIsaSkscj1sKHIpLHIgaW4gdClyZXR1cm47dFtyXT0hMDtsZXQgYT1yLmVuZHNXaXRoKGAuY3NzYCk7Zm9yKGxldCBlPW4ubGVuZ3RoLTE7ZT49MDtlLS0pe2xldCB0PW5bZV07aWYodC5ocmVmPT09ciYmKCFhfHx0LnJlbD09PWBzdHlsZXNoZWV0YCkpcmV0dXJufWxldCBvPWRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoYGxpbmtgKTtpZihvLnJlbD1hP2BzdHlsZXNoZWV0YDpgbW9kdWxlcHJlbG9hZGAsYXx8KG8uYXM9YHNjcmlwdGApLG8uY3Jvc3NPcmlnaW49YGAsby5ocmVmPXIscyYmby5zZXRBdHRyaWJ1dGUoYG5vbmNlYCxzKSxkb2N1bWVudC5oZWFkLmFwcGVuZENoaWxkKG8pLGEpcmV0dXJuIG5ldyBQcm9taXNlKChlLHQpPT57by5hZGRFdmVudExpc3RlbmVyKGBsb2FkYCxlKSxvLmFkZEV2ZW50TGlzdGVuZXIoYGVycm9yYCwoKT0+dChFcnJvcihgVW5hYmxlIHRvIHByZWxvYWQgQ1NTIGZvciAke3J9YCkpKX0pfSkuZmlsdGVyKGU9PmUhPT12b2lkIDApKX1mdW5jdGlvbiBvKGUpe2xldCB0PW5ldyBFdmVudChgdml0ZTpwcmVsb2FkRXJyb3JgLHtjYW5jZWxhYmxlOiEwfSk7aWYodC5wYXlsb2FkPWUsd2luZG93LmRpc3BhdGNoRXZlbnQodCksIXQuZGVmYXVsdFByZXZlbnRlZCl0aHJvdyBlfXJldHVybiBhLnRoZW4oZT0+e2ZvcihsZXQgdCBvZiBlfHxbXSl0LnN0YXR1cz09PWByZWplY3RlZGAmJm8odC5yZWFzb24pO3JldHVybiBuKCkuY2F0Y2gobyl9KX07bigoKT0+aW1wb3J0KGAuL2R5bmFtaWMtZm9vLUJ3aFpUa3RCLmpzYCksX192aXRlX19tYXBEZXBzKFswLDFdKSksY29uc29sZS5sb2coYGFmdGVyIHByZWxvYWQgZHluYW1pY2ApO2V4cG9ydHtuIGFzIHR9OwovLyMgZGVidWdJZD04OGVlZDVlNC01MDM5LTQzYTYtYjA3NC1iMTRhZGFlYTM0ZWQKLy8jIHNvdXJjZU1hcHBpbmdVUkw9YWZ0ZXItcHJlbG9hZC1keW5hbWljLUNJN3RYa1VELmpzLm1hcDI1MQB7ImRlYnVnSWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAiLCJtYXBwaW5ncyI6IjttckNBQUEsYUFBTyxxREFFUCxRQUFRLElBQUksdUJBQXVCIiwic291cmNlcyI6WyIuLi8uLi9hZnRlci1wcmVsb2FkLWR5bmFtaWMuanMiXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0KCcuL2R5bmFtaWMvZHluYW1pYy1mb28nKVxuXG5jb25zb2xlLmxvZygnYWZ0ZXIgcHJlbG9hZCBkeW5hbWljJylcbiJdLCJ2ZXJzaW9uIjozfQ=="
+          visualization: "https://evanw.github.io/source-map-visualization/#MTk3OQBjb25zdCBlPSh0LG49ZSxyPW4uZnx8PVtgYXNzZXRzL2R5bmFtaWMtZm9vLUN5Nmx5c2xmLmpzYCxgYXNzZXRzL2R5bmFtaWMtZm9vLURzcUtSckV5LmNzc2BdKT0+dC5tYXAoZT0+cltlXSk7dmFyIHQ9YG1vZHVsZXByZWxvYWRgLG49e30scj17fSxpPWZ1bmN0aW9uKGUsdCxuKXtpZih0IGluIGUpcmV0dXJuIGVbdF07bGV0IHI9bigpO2lmKCFyKXtlW3RdPXZvaWQgMDtyZXR1cm59bGV0IGk9ci50aGVuKCgpPT57ZVt0XT12b2lkIDB9LG49Pnt0aHJvdyBkZWxldGUgZVt0XSxufSk7cmV0dXJuIGVbdF09aSxpfSxhPWZ1bmN0aW9uKGUsYSxvKXtsZXQgcz1Qcm9taXNlLnJlc29sdmUoKTtpZihhJiZhLmxlbmd0aD4wKXtsZXQgZSxjPWRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoYG1ldGFbcHJvcGVydHk9Y3NwLW5vbmNlXWApLGw9Yz8ubm9uY2V8fGM/LmdldEF0dHJpYnV0ZShgbm9uY2VgKTtzPWZ1bmN0aW9uKGUpe3JldHVybiBQcm9taXNlLmFsbChlLm1hcChlPT5Qcm9taXNlLnJlc29sdmUoZSkudGhlbihlPT4oe3N0YXR1czpgZnVsZmlsbGVkYCx2YWx1ZTplfSksZT0+KHtzdGF0dXM6YHJlamVjdGVkYCxyZWFzb246ZX0pKSkpfShhLm1hcChhPT57dmFyIHM7YT1mdW5jdGlvbihlKXtyZXR1cm5gL2ArZX0oYSxvKTtsZXQgYz0ocz1hLGltcG9ydC5tZXRhLnJlc29sdmU/bmV3IFVSTChpbXBvcnQubWV0YS5yZXNvbHZlKHMpKTpuZXcgVVJMKHMsaW1wb3J0Lm1ldGEudXJsKSksdT1jLnBhdGhuYW1lLmVuZHNXaXRoKGAuY3NzYCk7cmV0dXJuIGkobixjLmhyZWYsKCk9PntpZihlPT09dm9pZCAwKXtlPXthbGw6bmV3IFNldCxzdHlsZXM6bmV3IFNldH07bGV0IHQ9ZG9jdW1lbnQuZ2V0RWxlbWVudHNCeVRhZ05hbWUoYGxpbmtgKTtmb3IobGV0IG49dC5sZW5ndGgtMTtuPj0wO24tLSl7bGV0IHI9dFtuXTtlLmFsbC5hZGQoci5ocmVmKSxyLnJlbD09PWBzdHlsZXNoZWV0YCYmZS5zdHlsZXMuYWRkKHIuaHJlZil9fWxldCBuPXU/ZS5zdHlsZXM6ZS5hbGwsaT11P3JbYy5ocmVmXTp2b2lkIDA7aWYoIWkmJm4uaGFzKGMuaHJlZikpcmV0dXJuO2xldCBhPWRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoYGxpbmtgKTtpZihhLnJlbD11P2BzdHlsZXNoZWV0YDp0LHV8fChhLmFzPWBzY3JpcHRgKSxhLmNyb3NzT3JpZ2luPWBgLGEuaHJlZj1jLmhyZWYsbCYmYS5zZXRBdHRyaWJ1dGUoYG5vbmNlYCxsKSxpJiZkZWxldGUgcltjLmhyZWZdLGk/LmlzQ29ubmVjdGVkP2kucmVwbGFjZVdpdGgoYSk6ZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChhKSx1KXJldHVybiBuZXcgUHJvbWlzZSgoZSx0KT0+e2xldCBuPWk9PnthLnJlbW92ZUV2ZW50TGlzdGVuZXIoYGxvYWRgLG4pLGEucmVtb3ZlRXZlbnRMaXN0ZW5lcihgZXJyb3JgLG4pLGkudHlwZT09PWBlcnJvcmA/KHJbYy5ocmVmXT1hLHQoRXJyb3IoYFVuYWJsZSB0byBwcmVsb2FkIENTUyBmb3IgJHtjfWApKSk6ZShpKX07YS5hZGRFdmVudExpc3RlbmVyKGBsb2FkYCxuKSxhLmFkZEV2ZW50TGlzdGVuZXIoYGVycm9yYCxuKX0pfSl9KS5maWx0ZXIoZT0+ZSE9PXZvaWQgMCkpfWZ1bmN0aW9uIGMoZSl7bGV0IHQ9bmV3IEV2ZW50KGB2aXRlOnByZWxvYWRFcnJvcmAse2NhbmNlbGFibGU6ITB9KTtpZih0LnBheWxvYWQ9ZSx3aW5kb3cuZGlzcGF0Y2hFdmVudCh0KSwhdC5kZWZhdWx0UHJldmVudGVkKXRocm93IGV9cmV0dXJuIHMudGhlbih0PT57Zm9yKGxldCBlIG9mIHR8fFtdKWUuc3RhdHVzPT09YHJlamVjdGVkYCYmYyhlLnJlYXNvbik7cmV0dXJuIGUoKS5jYXRjaChjKX0pfTthKCgpPT5pbXBvcnQoYC4vZHluYW1pYy1mb28tQ3k2bHlzbGYuanNgKSxlKFswLDFdKSksY29uc29sZS5sb2coYGFmdGVyIHByZWxvYWQgZHluYW1pY2ApO2V4cG9ydHthIGFzIHR9OwovLyMgZGVidWdJZD0zNzE1NzAwZC1jMTQyLTRiMTEtYTVkNC1mZDRhZTM0MDVhOGEKLy8jIHNvdXJjZU1hcHBpbmdVUkw9YWZ0ZXItcHJlbG9hZC1keW5hbWljLTNGWEFOd1VJLmpzLm1hcDM0MAB7ImRlYnVnSWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAiLCJtYXBwaW5ncyI6IkEsdXVEQUFBQSxNQUFBLE9BQU8sNkJBQUFDLEVBQUEsQ0FBQSxFQUFBLENBQUEsQ0FBQSxDQUFBLEVBRVAsUUFBUSxJQUFJLHVCQUF1QixFIiwibmFtZXMiOlsiX192aXRlUHJlbG9hZCIsIl9fdml0ZV9fbWFwRGVwcyJdLCJzb3VyY2VzIjpbIi4uLy4uL2FmdGVyLXByZWxvYWQtZHluYW1pYy5qcyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQoJy4vZHluYW1pYy9keW5hbWljLWZvbycpXG5cbmNvbnNvbGUubG9nKCdhZnRlciBwcmVsb2FkIGR5bmFtaWMnKVxuIl0sInZlcnNpb24iOjN9"
         }
       `)
     // verify sourcemap comment is preserved at the last line
@@ -401,9 +406,9 @@ describe.runIf(isBuild)('build tests', () => {
 
   test('__vite__mapDeps injected after banner', async () => {
     const js = findAssetFile(/after-preload-dynamic-hashbang-[-\w]{8}\.js$/)
-    expect(js.split('\n').slice(0, 2)).toEqual([
+    expect(js.split('\n').slice(0, 2)).toStrictEqual([
       '#!/usr/bin/env node',
-      expect.stringContaining('const __vite__mapDeps=(i'),
+      expect.stringMatching(/^const [a-zA-Z]=\([a-zA-Z]/),
     ])
   })
 
@@ -420,7 +425,10 @@ describe.runIf(isBuild)('build tests', () => {
         SourceMap {
           content: {
             "debugId": "00000000-0000-0000-0000-000000000000",
-            "mappings": "AAEA,SAAS,GAAO,CACd,EAAU,CACZ,CAEA,SAAS,GAAY,CAEnB,QAAQ,MAAM,qBAAA,CAAA,MAAA,MAAA,CAAwC,CACxD,CAEA,EAAK",
+            "mappings": "AAQE,QAAQ,MAAM,qBAAA,CAAAA,MAAA,MAAA,CAAwC",
+            "names": [
+              ""hello"",
+            ],
             "sources": [
               "../../with-define-object.ts",
             ],
@@ -441,7 +449,7 @@ describe.runIf(isBuild)('build tests', () => {
             ],
             "version": 3,
           },
-          visualization: "https://evanw.github.io/source-map-visualization/#MTkwAGZ1bmN0aW9uIGUoKXt0KCl9ZnVuY3Rpb24gdCgpe2NvbnNvbGUudHJhY2UoYHdpdGgtZGVmaW5lLW9iamVjdGAse2hlbGxvOmB0ZXN0YH0pfWUoKTsKLy8jIGRlYnVnSWQ9NjRlNzI1NTUtMTk0Zi00MTRkLTk1MzUtOWVmYjI1ZTQyZmI2Ci8vIyBzb3VyY2VNYXBwaW5nVVJMPXdpdGgtZGVmaW5lLW9iamVjdC1CazV5VlZHVS5qcy5tYXA1MTAAeyJkZWJ1Z0lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibWFwcGluZ3MiOiJBQUVBLFNBQVMsR0FBTyxDQUNkLEVBQVUsQ0FDWixDQUVBLFNBQVMsR0FBWSxDQUVuQixRQUFRLE1BQU0scUJBQUEsQ0FBQSxNQUFBLE1BQUEsQ0FBd0MsQ0FDeEQsQ0FFQSxFQUFLIiwic291cmNlcyI6WyIuLi8uLi93aXRoLWRlZmluZS1vYmplY3QudHMiXSwic291cmNlc0NvbnRlbnQiOlsiLy8gdGVzdCBjb21wbGljYXRlZCBzdGFjayBzaW5jZSBicm9rZW4gc291cmNlbWFwXG4vLyBtaWdodCBzdGlsbCBsb29rIGNvcnJlY3Qgd2l0aCBhIHNpbXBsZSBjYXNlXG5mdW5jdGlvbiBtYWluKCkge1xuICBtYWluSW5uZXIoKVxufVxuXG5mdW5jdGlvbiBtYWluSW5uZXIoKSB7XG4gIC8vIEB0cy1leHBlY3QtZXJyb3IgXCJkZWZpbmVcIlxuICBjb25zb2xlLnRyYWNlKCd3aXRoLWRlZmluZS1vYmplY3QnLCBfX3Rlc3REZWZpbmVPYmplY3QpXG59XG5cbm1haW4oKVxuIl0sInZlcnNpb24iOjN9"
+          visualization: "https://evanw.github.io/source-map-visualization/#MTU2AGNvbnNvbGUudHJhY2UoYHdpdGgtZGVmaW5lLW9iamVjdGAse2hlbGxvOmB0ZXN0YH0pOwovLyMgZGVidWdJZD1kMjA0YThkYS0wMWZiLTQ1NjYtYjkxMy1lM2YxMzY5NDQ1ZDUKLy8jIHNvdXJjZU1hcHBpbmdVUkw9d2l0aC1kZWZpbmUtb2JqZWN0LURTQktqYUFmLmpzLm1hcDQ3MQB7ImRlYnVnSWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAiLCJtYXBwaW5ncyI6IkFBUUUsUUFBUSxNQUFNLHFCQUFBLENBQUFBLE1BQUEsTUFBQSxDQUF3QyIsIm5hbWVzIjpbIlwiaGVsbG9cIiJdLCJzb3VyY2VzIjpbIi4uLy4uL3dpdGgtZGVmaW5lLW9iamVjdC50cyJdLCJzb3VyY2VzQ29udGVudCI6WyIvLyB0ZXN0IGNvbXBsaWNhdGVkIHN0YWNrIHNpbmNlIGJyb2tlbiBzb3VyY2VtYXBcbi8vIG1pZ2h0IHN0aWxsIGxvb2sgY29ycmVjdCB3aXRoIGEgc2ltcGxlIGNhc2VcbmZ1bmN0aW9uIG1haW4oKSB7XG4gIG1haW5Jbm5lcigpXG59XG5cbmZ1bmN0aW9uIG1haW5Jbm5lcigpIHtcbiAgLy8gQHRzLWV4cGVjdC1lcnJvciBcImRlZmluZVwiXG4gIGNvbnNvbGUudHJhY2UoJ3dpdGgtZGVmaW5lLW9iamVjdCcsIF9fdGVzdERlZmluZU9iamVjdClcbn1cblxubWFpbigpXG4iXSwidmVyc2lvbiI6M30="
         }
       `)
   })
@@ -482,7 +490,7 @@ describe.runIf(isBuild)('build tests', () => {
       expect(
         sourceDebugId,
         'Debug ID in source didnt match debug ID in sourcemap',
-      ).toEqual(mapDebugId)
+      ).toBe(mapDebugId)
     }
   })
 })

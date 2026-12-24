@@ -320,7 +320,8 @@ That said, Vite does provide built-in support for `.scss`, `.sass`, `.less`, `.s
 
 ```bash
 # .scss and .sass
-npm add -D sass-embedded # or sass
+npm add -D sass-embedded # recommended for performance
+npm add -D sass # if the platform is not supported
 
 # .less
 npm add -D less
@@ -402,6 +403,8 @@ import 'vite/client'
 // Web Workers inlined as base64 strings at build time
 import InlineWorker from './worker.js?worker&inline'
 ```
+
+With `experimental.importAttributes` enabled, you can also import the contents of an asset as a UTF-8 string with `with { type: 'text' }` or as a `Uint8Array` with `with { type: 'bytes' }`.
 
 More details in [Static Asset Handling](./assets).
 
@@ -594,6 +597,19 @@ const modules = import.meta.glob('./dir/*.js', {
 })
 ```
 
+#### Import Attributes
+
+With `experimental.importAttributes` enabled, use the `with` option to pass attributes to each generated import.
+
+```js
+const loadMessages = import.meta.glob('./messages/*.txt', {
+  import: 'default',
+  with: { type: 'text' },
+})
+
+const english = await loadMessages['./messages/en.txt']()
+```
+
 #### Base Path
 
 You can also use the `base` option to provide base path for the imports:
@@ -648,7 +664,7 @@ Note that:
 Similar to [glob import](#glob-import), Vite also supports dynamic import with variables.
 
 ```ts
-const module = await import(`./dir/${file}.js`)
+const module = await import(`./dir/${file}.js`, { with: { type: 'bytes' } })
 ```
 
 Note that variables only represent file names one level deep. If `file` is `'foo/bar'`, the import would fail. For more advanced usage, you can use the [glob import](#glob-import) feature.
@@ -658,14 +674,21 @@ Also note that the dynamic import must match the following rules to be bundled:
 - Imports must start with `./` or `../` or `#`: ``import(`./dir/${foo}.js`)`` is valid, but ``import(`${foo}.js`)`` is not.
 - Imports must end with a file extension: ``import(`./dir/${foo}.js`)`` is valid, but ``import(`./dir/${foo}`)`` is not.
 - Imports to the own directory must specify a file name pattern: ``import(`./prefix-${foo}.js`)`` is valid, but ``import(`./${foo}.js`)`` is not.
+- The `with` option is an object literal only containing string literal values
 
 These rules are enforced to prevent accidentally importing files that are not intended to be bundled. For example, without these rules, `import(foo)` would bundle everything in the file system.
 
 ## WebAssembly
 
-Vite supports importing pre-compiled `.wasm` files in two ways: directly as an [ES module](#esm-integration) when you only need the module's exports, or with [`?init`](#manual-initialization) when you need explicit control over instantiation.
+Vite supports importing pre-compiled `.wasm` files in two ways: directly as an [ES module](#as-es-module) when you only need the module's exports, or with [source phase imports](#with-source-phase-import) when you need explicit control over instantiation.
 
-### ESM Integration
+::: warning For SSR build, Node.js compatible runtimes are only supported
+
+Due to the lack of a universal way to load a file, the internal implementation for direct `.wasm` imports, source phase imports, and `.wasm?init` relies on the `node:fs` module. This means that these features will only work in Node.js compatible runtimes for SSR builds.
+
+:::
+
+### As ES Module
 
 A `.wasm` file can be imported directly. Vite reads the module's imports and exports from the binary, instantiates it, and re-exposes its exports as named ES module exports:
 
@@ -679,6 +702,8 @@ If the WebAssembly module declares imports of its own, Vite resolves them from J
 
 This follows the [WebAssembly/ES Module Integration proposal](https://github.com/WebAssembly/esm-integration). Because a WebAssembly module is instantiated asynchronously, a directly imported `.wasm` file behaves as an async module and requires top-level `await` support.
 
+Modules are compiled with the [JS String Builtins](https://github.com/WebAssembly/js-string-builtins) and [Imported String Constants](https://github.com/WebAssembly/js-string-builtins) proposals enabled, matching the WebAssembly/ES Module Integration loader.
+
 ::: tip TypeScript support
 
 Since the types of `.wasm` files are unknown, TypeScript will report errors like `Module '"*.wasm"' has no exported member 'add'`. To fix this, enable [`allowArbitraryExtensions`](https://www.typescriptlang.org/tsconfig/#allowArbitraryExtensions) in your `tsconfig.json` and create a declaration file next to your `.wasm` file. With `allowArbitraryExtensions` enabled, TypeScript will look for a declaration file named `{filename}.d.wasm.ts` when resolving a `.wasm` import. For example, for `add.wasm`, create `add.d.wasm.ts`:
@@ -689,9 +714,59 @@ export function add(a: number, b: number): number
 
 :::
 
+### With Source Phase Import
+
+The ESM Integration proposal also defines [source phase imports](https://github.com/tc39/proposal-source-phase-imports) for `.wasm` files, giving you the compiled [`WebAssembly.Module`](https://developer.mozilla.org/en-US/docs/WebAssembly/JavaScript_interface/Module) without instantiating it, leaving instantiation entirely to you. Note that this syntax requires TypeScript 7.1+.
+
+```js
+import source mod from './example.wasm'
+
+// `mod` is a `WebAssembly.Module`; instantiate it whenever (and however) you like
+const instance = await WebAssembly.instantiate(mod)
+instance.exports.test()
+```
+
+Because you own the `WebAssembly.Instance`, you can satisfy the module's own imports and instantiate it as many times as needed:
+
+```js
+import source mod from './example.wasm'
+
+const instance = await WebAssembly.instantiate(mod, {
+  './imports.js': {
+    someFunc: () => {
+      /* ... */
+    },
+  },
+})
+```
+
+The dynamic form resolves to the `WebAssembly.Module` as well:
+
+```js
+const mod = await import.source('./example.wasm')
+```
+
+### Getting the URL
+
+If you need access to the URL to the Wasm file, use an [explicit URL import](./assets#explicit-url-imports) to resolve the asset:
+
+```js twoslash
+import 'vite/client'
+// ---cut---
+import wasmUrl from 'foo.wasm?url'
+
+const main = () => {
+  // use `wasmUrl`
+}
+
+main()
+```
+
+::: details Deprecated `.wasm?init`
+
 ### Manual Initialization
 
-When you need control over when and how the module is instantiated, import it with `?init`. The default export will be an initialization function that returns a Promise of the [`WebAssembly.Instance`](https://developer.mozilla.org/en-US/docs/WebAssembly/JavaScript_interface/Instance):
+Vite supports a non-standard `.wasm?init` import. The default export will be an initialization function that returns a Promise of the [`WebAssembly.Instance`](https://developer.mozilla.org/en-US/docs/WebAssembly/JavaScript_interface/Instance):
 
 ```js twoslash
 import 'vite/client'
@@ -720,32 +795,7 @@ init({
 })
 ```
 
-In the production build, `.wasm` files smaller than `assetsInlineLimit` will be inlined as base64 strings. Otherwise, they will be treated as a [static asset](./assets) and fetched on-demand.
-
-::: warning For SSR build, Node.js compatible runtimes are only supported
-
-Due to the lack of a universal way to load a file, the internal implementation for both direct `.wasm` imports and `.wasm?init` relies on the `node:fs` module. This means that these features will only work in Node.js compatible runtimes for SSR builds.
-
 :::
-
-### Accessing the WebAssembly Module
-
-If you need access to the `Module` object, e.g. to instantiate it multiple times, use an [explicit URL import](./assets#explicit-url-imports) to resolve the asset, and then perform the instantiation:
-
-```js twoslash
-import 'vite/client'
-// ---cut---
-import wasmUrl from 'foo.wasm?url'
-
-const main = async () => {
-  const responsePromise = fetch(wasmUrl)
-  const { module, instance } =
-    await WebAssembly.instantiateStreaming(responsePromise)
-  /* ... */
-}
-
-main()
-```
 
 ## Web Workers
 
@@ -803,7 +853,7 @@ See [Worker Options](/config/worker-options.md) for details on configuring the b
 
 To deploy CSP, certain directives or configs must be set due to Vite's internals.
 
-### [`'nonce-{RANDOM}'`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy/Sources#nonce-base64-value)
+### [`'nonce-{RANDOM}'`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy/Sources#nonce-nonce_value)
 
 When [`html.cspNonce`](/config/shared-options#html-cspnonce) is set, Vite adds a nonce attribute with the specified value to any `<script>` and `<style>` tags, as well as `<link>` tags for stylesheets and module preloading. Additionally, when this option is set, Vite will inject a meta tag (`<meta property="csp-nonce" nonce="PLACEHOLDER" />`).
 
@@ -875,9 +925,6 @@ Vite automatically generates `<link rel="modulepreload">` directives for entry c
 
 In real world applications, Rollup often generates "common" chunks - code that is shared between two or more other chunks. Combined with dynamic imports, it is quite common to have the following scenario:
 
-<script setup>
-import graphSvg from '../images/graph.svg?raw'
-</script>
 <svg-image :svg="graphSvg" />
 
 In the non-optimized scenarios, when async chunk `A` is imported, the browser will have to request and parse `A` before it can figure out that it also needs the common chunk `C`. This results in an extra network roundtrip:
@@ -911,3 +958,24 @@ By utilizing the import maps feature, this issue can be avoided. When this optim
 Note that this optimization currently does not apply to CSS and assets. If you update an asset, the chunks that reference it will be invalidated. That said, the invalidation would not cascade and the chunk importing the invalidated chunk would not be invalidated.
 
 To enable this feature, set [`build.chunkImportMap`](/config/build-options.md#build-chunkimportmap) to `true`.
+
+<script setup>
+import { useRouter } from 'vitepress'
+import { watchPostEffect } from 'vue'
+import graphSvg from '../images/graph.svg?raw'
+
+const router = useRouter()
+const hashRedirects = new Map([
+  ['#esm-integration', '#as-es-module'],
+  ['#accessing-the-webassembly-module', '#getting-the-url'],
+])
+
+watchPostEffect(() => {
+  const hash = hashRedirects.get(router.route.hash)
+  if (typeof window !== 'undefined' && hash) {
+    void router.go(`${location.pathname}${location.search}${hash}`, {
+      replace: true,
+    })
+  }
+})
+</script>

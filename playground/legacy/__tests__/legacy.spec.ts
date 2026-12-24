@@ -19,9 +19,7 @@ test('should work', async () => {
   await expect.poll(() => page.textContent('#app')).toMatch('Hello')
 })
 
-// bundled dev: import.meta.env.LEGACY is not replaced — needs a fix in vite's
-// legacy-env define handling (vitejs/vite#23028)
-test.skipIf(isBundledDev)('import.meta.env.LEGACY', async () => {
+test('import.meta.env.LEGACY', async () => {
   await expect
     .poll(() => page.textContent('#env'))
     .toMatch(isBuild ? 'true' : 'false')
@@ -107,12 +105,26 @@ test('asset url', async () => {
 })
 
 describe.runIf(isBuild)('build', () => {
+  test('renderBuiltUrl rewrites script URLs injected by the legacy plugin', () => {
+    const html = readFile('dist/nested/index.html')
+
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /data-src="\.\.\/assets\/[^"/]+-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+  })
+
   test('should generate correct manifest', async () => {
     const manifest = readManifest()
     // legacy polyfill
-    expect(manifest['../../vite/legacy-polyfills-legacy']).toBeDefined()
-    expect(manifest['../../vite/legacy-polyfills-legacy'].src).toBe(
-      '../../vite/legacy-polyfills-legacy',
+    expect(manifest['vite/legacy-polyfills-legacy']).toBeDefined()
+    expect(manifest['vite/legacy-polyfills-legacy'].src).toBe(
+      'vite/legacy-polyfills-legacy',
     )
     expect(manifest['custom0-legacy.js'].file).toMatch(
       /chunk-X-legacy\.[-\w]{8}.js/,
@@ -124,10 +136,8 @@ describe.runIf(isBuild)('build', () => {
       /chunk-X-legacy[-\w]{8}.js/,
     )
     // modern polyfill
-    expect(manifest['../../vite/legacy-polyfills']).toBeDefined()
-    expect(manifest['../../vite/legacy-polyfills'].src).toBe(
-      '../../vite/legacy-polyfills',
-    )
+    expect(manifest['vite/legacy-polyfills']).toBeDefined()
+    expect(manifest['vite/legacy-polyfills'].src).toBe('vite/legacy-polyfills')
   })
 
   test('should minify legacy chunks', async () => {
@@ -157,10 +167,9 @@ describe.runIf(isBuild)('build', () => {
     expect(mainLegacyChunk).not.toMatch(/\w\?\.\w/)
   })
 
-  test('should emit css file', async () => {
-    expect(
-      listAssets().some((filename) => filename.endsWith('.css')),
-    ).toBeTruthy()
+  test('minifies CSS for the IE 11 target', () => {
+    const { file } = readManifest()['style.css']
+    expect(readFile(`dist/${file}`)).toContain('-ms-user-select:none')
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {
@@ -169,22 +178,16 @@ describe.runIf(isBuild)('build', () => {
   })
 
   test('should generate legacy sourcemap file', async () => {
-    expect(
-      listAssets().some((filename) =>
-        /chunk-main-legacy\.[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-legacy-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/chunk-main-legacy\.[-\w]{8}\.js\.map$/),
+    )
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-legacy-[-\w]{8}\.js\.map$/),
+    )
     // also for modern polyfills
-    expect(
-      listAssets().some((filename) =>
-        /polyfills-[-\w]{8}\.js\.map$/.test(filename),
-      ),
-    ).toBeTruthy()
+    expect(listAssets()).toContainEqual(
+      expect.stringMatching(/polyfills-[-\w]{8}\.js\.map$/),
+    )
   })
 
   test('should have only modern entry files guarded', async () => {

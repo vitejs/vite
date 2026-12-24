@@ -3,11 +3,12 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
   addFile,
+  bundledDevTodo,
   editFile,
   findAssetFile,
   isBuild,
-  isBundledDev,
   page,
+  readFile,
   removeFile,
 } from '~utils'
 
@@ -108,6 +109,19 @@ test('import glob raw', async () => {
   )
 })
 
+test('imports a JSON file as text with an eager glob', async () => {
+  await expect
+    .poll(() => page.textContent('.glob-with-eager'))
+    .toBe(readFile('root/dir/baz.json'))
+})
+
+test('imports a JSON file as text with a lazy glob', async () => {
+  await page.locator('.load-glob-with-lazy').click()
+  await expect
+    .poll(() => page.textContent('.glob-with-lazy'))
+    .toBe(readFile('root/dir/baz.json'))
+})
+
 test('import property access', async () => {
   expect(await page.textContent('.property-access')).toBe(
     JSON.stringify(rawResult['/dir/baz.json'], null, 2),
@@ -132,8 +146,13 @@ test('import glob in package', async () => {
   )
 })
 
+const globFileAddRemoveTodo = bundledDevTodo(
+  '`import.meta.glob` does not see a file that is created or deleted after the server starts: Rolldown supports the `hotUpdate` hook only for Rust plugins, and the hook stays off (`experimental.devMode.hotUpdate`) until its JS-side adapter lands',
+  { vite: [22956], rolldown: [10065] },
+)
+
 if (!isBuild) {
-  test.skipIf(isBundledDev)('hmr for adding/removing files', async () => {
+  test('hmr for adding/removing files', globFileAddRemoveTodo, async () => {
     const resultElement = page.locator('.result')
 
     addFile('root/dir/a.js', '')
@@ -198,8 +217,9 @@ if (!isBuild) {
     expect(response.status()).toBe(-1)
   })
 
-  test.skipIf(isBundledDev)(
+  test(
     'hmr for adding/removing files in package',
+    globFileAddRemoveTodo,
     async () => {
       const resultElement = page.locator('.in-package')
 
@@ -215,8 +235,9 @@ if (!isBuild) {
     },
   )
 
-  test.skipIf(isBundledDev)(
+  test(
     'hmr for adding/removing files with array patterns and exclusions',
+    globFileAddRemoveTodo,
     async () => {
       const resultElement = page.locator('.array-result')
       await expect
@@ -324,13 +345,13 @@ test('escapes special chars in globs without mangling user supplied glob suffix'
       const text = await page.textContent('.escape-relative')
       return text.split('\n').sort()
     })
-    .toEqual(expectedNames)
+    .toStrictEqual(expectedNames)
   await expect
     .poll(async () => {
       const text = await page.textContent('.escape-alias')
       return text.split('\n').sort()
     })
-    .toEqual(expectedNames)
+    .toStrictEqual(expectedNames)
 })
 
 test('escape literal parenthesis in glob pattern', async () => {

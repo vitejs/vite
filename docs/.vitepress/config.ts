@@ -1,4 +1,3 @@
-import path from 'node:path'
 import { transformerTwoslash } from '@shikijs/vitepress-twoslash'
 import type { FooterLink } from '@voidzero-dev/vitepress-theme'
 import { extendConfig } from '@voidzero-dev/vitepress-theme/config'
@@ -113,12 +112,6 @@ const config = defineConfig({
 
   themeConfig: {
     variant: 'vite',
-    banner: {
-      id: 'cloudflare-supports-vite',
-      text: `Cloudflare supports Vite's mission`,
-      url: '/blog/cloudflare-supports-vite',
-    },
-
     editLink: {
       pattern: 'https://github.com/vitejs/vite/edit/main/docs/:path',
       text: 'Suggest changes to this page',
@@ -544,14 +537,6 @@ const config = defineConfig({
     },
   },
   vite: {
-    resolve: {
-      alias: {
-        '@components/oss/TopBanner.vue': path.resolve(
-          import.meta.dirname,
-          'theme/components/TopBanner.vue',
-        ),
-      },
-    },
     plugins: [
       groupIconVitePlugin({
         customIcon: {

@@ -32,6 +32,7 @@ export default defineConfig({
       '@vitejs/test-dep-cjs-for-injected-import',
     ],
     exclude: [
+      '@vitejs/test-excluded-optional-peer',
       '@vitejs/test-nested-exclude',
       '@vitejs/test-dep-non-optimized',
       '@vitejs/test-dep-esm-external',
@@ -49,7 +50,11 @@ export default defineConfig({
         },
       ],
     },
-    entries: ['index.html', 'unused-split-entry.js'],
+    entries: ['index.html', 'unused-split-entry.js', 'import-attributes.html'],
+  },
+
+  server: {
+    fs: { allow: ['import-attributes.html'] },
   },
 
   build: {
@@ -57,9 +62,12 @@ export default defineConfig({
     minify: false,
   },
 
+  experimental: { importAttributes: true },
+
   plugins: [
     testVue(),
     notjs(),
+    svelteDeepImport(),
     virtualModulePlugin(),
     injectImportIntoOptimizedDep(),
     {
@@ -97,6 +105,44 @@ export default defineComponent({
       // fallback to empty module for other vue files
       if (!id.startsWith('\0') && id.endsWith('.vue')) {
         return { code: `export default {}` }
+      }
+    },
+  }
+}
+
+function svelteDeepImport() {
+  const transformSvelte = (code) =>
+    code.match(/<script>([\s\S]*)<\/script>/)?.[1]
+
+  return {
+    name: 'svelte-deep-import',
+    config() {
+      return {
+        optimizeDeps: {
+          extensions: ['.svelte'],
+          rolldownOptions: {
+            plugins: [
+              {
+                name: 'svelte-deep-import-optimizer',
+                transform: {
+                  filter: { id: /\.svelte$/ },
+                  handler(code) {
+                    const transformed = transformSvelte(code)
+                    if (transformed) {
+                      return { code: transformed, moduleType: 'js' }
+                    }
+                  },
+                },
+              },
+            ],
+          },
+        },
+      }
+    },
+    transform(code, id) {
+      if (id.endsWith('.svelte')) {
+        const transformed = transformSvelte(code)
+        if (transformed) return { code: transformed }
       }
     },
   }

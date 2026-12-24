@@ -1,0 +1,38 @@
+<p class="plain"></p>
+<p class="attributed"></p>
+<p class="reexported"></p>
+<p class="namespace"></p>
+<p class="virtual"></p>
+<p class="external"></p>
+<p class="bare"></p>
+<p class="alias"></p>
+<p class="forwarded"></p>
+
+<script type="module">
+  import { moduleValue as bare } from '@vitejs/test-import-attribute-dep' with {
+    kind: 'bare',
+  }
+  import { moduleValue as alias } from 'attribute-dep-alias' with {
+    kind: 'alias',
+  }
+  import external from 'data:application/json,%22native%22' with { type: 'json' }
+  import { moduleValue as forwarded } from 'virtual:forward-attribute-dep' with {
+    kind: 'forwarded',
+  }
+  import * as variants from './attribute-variants.js'
+
+  function render(variants) {
+    document.querySelector('.plain').textContent = variants.plain
+    document.querySelector('.attributed').textContent = variants.attributed
+    document.querySelector('.reexported').textContent = variants.reexported
+    document.querySelector('.namespace').textContent = variants.namespace.value
+    document.querySelector('.virtual').textContent = variants.virtual
+  }
+
+  render(variants)
+  document.querySelector('.external').textContent = external
+  document.querySelector('.bare').textContent = bare
+  document.querySelector('.alias').textContent = alias
+  document.querySelector('.forwarded').textContent = forwarded
+  if (import.meta.hot) import.meta.hot.accept('./attribute-variants.js', render)
+</script>

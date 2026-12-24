@@ -45,9 +45,12 @@ export function licensePlugin(): Plugin {
   return {
     name: 'vite:license',
 
+    applyToEnvironment(environment) {
+      return environment.config.build.license !== false
+    },
+
     generateBundle(_, bundle) {
       const licenseOption = this.environment.config.build.license
-      if (licenseOption === false) return
 
       const packageCache: PackageCache = new Map()
       // Track license via a key to its license entry.
@@ -69,6 +72,7 @@ export function licensePlugin(): Plugin {
           if (!pkgData) continue
 
           // Grab the package.json keys and check if already exists in the licenses
+          // oxlint-disable-next-line typescript/no-useless-default-assignment -- version might be actually missing
           const { name, version = '0.0.0', license } = pkgData.data
           const key = `${name}@${version}`
           if (licenses[key]) continue
@@ -140,11 +144,11 @@ The app bundles dependencies which contain the following licenses:
 }
 
 function findLicenseFile(pkgDir: string) {
-  const files = fs.readdirSync(pkgDir)
-  const matchedFile = files.find((file) =>
-    licenseFiles.some((re) => re.test(file)),
+  const files = fs.readdirSync(pkgDir, { withFileTypes: true })
+  const matchedFile = files.find(
+    (file) => file.isFile() && licenseFiles.some((re) => re.test(file.name)),
   )
   if (matchedFile) {
-    return path.join(pkgDir, matchedFile)
+    return path.join(pkgDir, matchedFile.name)
   }
 }
