@@ -271,6 +271,10 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   ): OxcTransformOptions => {
     const result: OxcTransformOptions = {
       ...oxcTransformOptions,
+      decorator: {
+        lower: true,
+        ...oxcTransformOptions.decorator,
+      },
       // Use ESM imports for Oxc runtime helpers
       sourceType: 'module',
       sourcemap:
