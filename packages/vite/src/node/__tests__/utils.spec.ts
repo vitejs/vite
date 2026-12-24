@@ -23,6 +23,8 @@ import {
   injectQuery,
   isFileReadable,
   isInNodeModules,
+  isNodeBuiltin,
+  isNodeLikeBuiltin,
   isParentDirectory,
   mergeWithDefaults,
   normalizePath,
@@ -32,6 +34,7 @@ import {
   removeTimestampQuery,
   resolveHostname,
   resolveServerUrls,
+  safeRealpathSync,
 } from '../utils'
 
 // Test certificate for SAN parsing (localhost, foo.localhost, *.vite.localhost)
@@ -109,6 +112,14 @@ describe('isInNodeModules', () => {
   })
 })
 
+describe('isNodeLikeBuiltin', () => {
+  test('bun is a runtime builtin, not a node builtin', () => {
+    expect(isNodeLikeBuiltin('bun')).toBe(true)
+    expect(isNodeLikeBuiltin('bun:sqlite')).toBe(true)
+    expect(isNodeBuiltin('bun')).toBe(false)
+  })
+})
+
 describe('isParentDirectory', () => {
   const cases = {
     '/parent': {
@@ -135,6 +146,21 @@ describe('isParentDirectory', () => {
     }
   }
 })
+
+test.runIf(isWindows)(
+  'safeRealpathSync preserves Windows drive letter case',
+  () => {
+    const realPath = fs.realpathSync.native(process.execPath)
+
+    const drive = realPath[0]
+    const rest = realPath.slice(2)
+    for (const driveLetter of [drive.toLowerCase(), drive.toUpperCase()]) {
+      expect(safeRealpathSync(`${driveLetter}:\\.${rest}`)).toBe(
+        `${driveLetter}:${rest}`,
+      )
+    }
+  },
+)
 
 describe('injectQuery', () => {
   if (isWindows) {
@@ -622,7 +648,29 @@ describe('isFileReadable', () => {
     expect(isFileReadable(testFile)).toBe(true)
   })
 
+  test('directory', () => {
+    expect(isFileReadable(path.dirname(testFile))).toBe(false)
+  })
+
   if (process.platform !== 'win32') {
+    test('character device', () => {
+      expect(isFileReadable('/dev/null')).toBe(false)
+    })
+
+    test('follows symlinks to files and directories', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-readable-'))
+      try {
+        const fileLink = path.join(dir, 'file')
+        const dirLink = path.join(dir, 'dir')
+        fs.symlinkSync(testFile, fileLink)
+        fs.symlinkSync(path.dirname(testFile), dirLink)
+        expect(isFileReadable(fileLink)).toBe(true)
+        expect(isFileReadable(dirLink)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
     test('file with read-only permission', async () => {
       fs.chmodSync(testFile, '400')
       expect(isFileReadable(testFile)).toBe(true)

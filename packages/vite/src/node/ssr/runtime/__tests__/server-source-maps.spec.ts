@@ -178,7 +178,7 @@ describe('module runner initialization', () => {
       const mod = await entry.load()
 
       expect(fetchModule).toHaveBeenCalledWith(
-        expect.stringContaining('/@vite/lazy?'),
+        expect.stringMatching(/^\/__rolldown_hmr_patch\.js\?.*&l=/),
         undefined,
         expect.any(Object),
       )

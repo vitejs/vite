@@ -10,11 +10,12 @@ import { transformSync } from 'rolldown/utils'
 import type { FSWatcher } from '#dep-types/chokidar'
 import type { Environment } from '..'
 import { cleanUrl } from '../../shared/utils'
-import type { ResolvedConfig } from '../config'
+import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { JS_TYPES_RE } from '../constants'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { ViteDevServer } from '../server'
+import { isModuleTypeOverride } from '../server/moduleType'
 import { createFilter, ensureWatchedFile, normalizePath } from '../utils'
 import { type ESBuildOptions, getTSConfigResolutionCache } from './esbuild'
 
@@ -210,6 +211,35 @@ function shouldSkipWarning(warning: RolldownLog): boolean {
   return false
 }
 
+export function resolveNativeTransformPluginOptions(
+  config: ResolvedConfig & ResolvedEnvironmentOptions,
+): Parameters<typeof nativeTransformPlugin>[0] {
+  const {
+    jsxInject,
+    include = /\.(m?ts|[jt]sx)$/,
+    exclude = /\.js$/,
+    jsxRefreshInclude,
+    jsxRefreshExclude,
+    ...oxcOptions
+  } = config.oxc as OxcOptions
+
+  const transformOptions: OxcTransformOptions = oxcOptions
+  transformOptions.sourcemap =
+    config.command !== 'build' || !!config.build.sourcemap
+
+  return {
+    root: config.root,
+    tsconfig: config.tsconfig,
+    include,
+    exclude,
+    jsxRefreshInclude,
+    jsxRefreshExclude,
+    isServerConsumer: config.consumer === 'server',
+    jsxInject,
+    transformOptions,
+  }
+}
+
 export function oxcPlugin(config: ResolvedConfig): Plugin {
   const options = config.oxc as OxcOptions
   const {
@@ -242,6 +272,12 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   ): OxcTransformOptions => {
     const result: OxcTransformOptions = {
       ...oxcTransformOptions,
+      decorator: {
+        lower: true,
+        ...oxcTransformOptions.decorator,
+      },
+      // Use ESM imports for Oxc runtime helpers
+      sourceType: 'module',
       sourcemap:
         environment.mode !== 'build' || !!environment.config.build.sourcemap,
     }
@@ -283,38 +319,19 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
     name: 'vite:oxc',
     applyToEnvironment(environment) {
       if (environment.config.isBundled) {
-        const {
-          jsxInject,
-          include = /\.(m?ts|[jt]sx)$/,
-          exclude = /\.js$/,
-          jsxRefreshInclude,
-          jsxRefreshExclude,
-          ..._transformOptions
-        } = environment.config.oxc as Exclude<OxcOptions, false | undefined>
-
-        const transformOptions: OxcTransformOptions = _transformOptions
-        transformOptions.sourcemap =
-          environment.config.mode !== 'build' ||
-          !!environment.config.build.sourcemap
-
-        return nativeTransformPlugin({
-          root: environment.config.root,
-          tsconfig: environment.config.tsconfig,
-          include,
-          exclude,
-          jsxRefreshInclude,
-          jsxRefreshExclude,
-          isServerConsumer: environment.config.consumer === 'server',
-          jsxInject,
-          transformOptions,
-        })
+        return nativeTransformPlugin(
+          resolveNativeTransformPluginOptions(environment.config),
+        )
       }
       return true
     },
     configureServer(_server) {
       server = _server
     },
-    async transform(code, id) {
+    async transform(code, _id, { rawId: id, attributes }) {
+      if (isModuleTypeOverride(attributes.type)) {
+        return
+      }
       if (filter(id) || filter(cleanUrl(id)) || jsxRefreshFilter?.(id)) {
         const modifiedOxcTransformOptions = getModifiedOxcTransformOptions(
           oxcTransformOptions,

@@ -1,5 +1,4 @@
 import { setTimeout } from 'node:timers/promises'
-import getEtag from 'etag'
 import colors from 'picocolors'
 import type {
   OutputOptions,
@@ -8,10 +7,12 @@ import type {
   RolldownOutput,
 } from 'rolldown'
 import {
-  type BindingClientHmrUpdate,
+  type BindingHmrUpdate,
   type DevEngine,
+  type DevOutputInfo,
   dev,
 } from 'rolldown/experimental'
+import type { BundledDevStatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
@@ -29,12 +30,25 @@ import {
 } from '../utils'
 import { convertToDevWatchOptions } from '../watch'
 import type { DevEnvironment } from './environment'
+import { getEtag } from './etag'
 import { type NormalizedHotChannelClient, debugHmr, getShortName } from './hmr'
+import {
+  HaveQueryStore,
+  PayloadMapStore,
+} from './middlewares/bundledDevPayload'
 import { prepareError } from './middlewares/error'
 
 const debug = createDebugger('vite:full-bundle-mode')
 
-type HmrOutput = BindingClientHmrUpdate['update']
+/**
+ * The code of a pulled payload (an HMR update, a lazy `import()` or a
+ * `loadDynamic`), and its sourcemap as JSON. The code has no
+ * `sourceMappingURL` comment: the server that serves it adds one.
+ */
+export type BundledDevPayload = {
+  code: string
+  map: string | undefined
+}
 
 type MemoryFile = {
   source: string | Uint8Array
@@ -82,7 +96,6 @@ export class BundledDev {
   private staticFiles = new Map<string, MemoryFile>()
   private initialBuildCompleted = false
   private _closed = false
-  private clients = new Clients()
   private debouncedFullReload = debounce(20, () => {
     this.environment.hot.send({ type: 'full-reload', path: '*' })
     this.environment.logger.info(colors.green(`page reload`), {
@@ -90,27 +103,44 @@ export class BundledDev {
     })
   })
 
-  private fullReloadPending = false
+  /** connected clients that show the bundling-fallback page */
+  private fallbackClients = new Set<NormalizedHotChannelClient>()
 
-  private reloadNeededClientIds = new Set<string>()
+  private pendingReloads = new PendingReloads()
+  private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
-    if (this.lastBuildError || this.reloadNeededClientIds.size === 0) return
-    for (const clientId of this.reloadNeededClientIds) {
-      this.clients.get(clientId)?.send({ type: 'full-reload', path: '*' })
+    if (this.environment.config.server.hmr === false) return
+    const clients = this.pendingReloads.takeClients()
+    if (clients.length === 0) return
+    for (const client of clients) {
+      client.send({ type: 'full-reload', path: '*' })
     }
-    this.reloadNeededClientIds.clear()
     this.environment.logger.info(colors.green(`page reload`), {
       timestamp: true,
     })
   })
 
+  /** also set by a failed HMR update */
   private lastBuildError: Error | null = null
 
   memoryFiles: MemoryFiles = new MemoryFiles()
+  patchMaps: PayloadMapStore = new PayloadMapStore('p')
+  lazyMaps: PayloadMapStore = new PayloadMapStore('l')
+  haveQueries: HaveQueryStore = new HaveQueryStore()
+  /**
+   * The HMR generation of the stored output. A page that loads this output
+   * starts at it (`DevRuntime.setOutputGeneration`).
+   */
+  outputGeneration: number | undefined
   facadeToChunk: Map<string, string> = new Map()
   private entryResolver?: (id: string) => Promise<string | undefined>
 
   constructor(private environment: DevEnvironment) {}
+
+  /** The sourcemap of the payload served lately for the patch request query `query` */
+  getPayloadMap(query: string): string | undefined {
+    return this.patchMaps.getByQuery(query) ?? this.lazyMaps.getByQuery(query)
+  }
 
   private get devEngine(): DevEngine {
     if (!this._devEngine) {
@@ -118,8 +148,6 @@ export class BundledDev {
     }
     return this._devEngine
   }
-
-  private pendingPayloadFilenames = new Set<string>()
 
   get hasBuildOutput(): boolean {
     return this.memoryFiles.size > this.staticFiles.size
@@ -153,120 +181,34 @@ export class BundledDev {
         : rolldownOptions.output
     )!
 
-    this.environment.hot.on(
-      'vite:client-connected',
-      async (payload, client) => {
-        this.clients.setupIfNeeded(client, payload.clientId)
-        await this.devEngine.registerClient(payload.clientId)
-      },
-    )
-    this.environment.hot.on('vite:bundled-dev:payload-delivered', (payload) => {
-      this.markPayloadDelivered(payload.filename)
-    })
-    this.environment.hot.on('vite:client:connect', (_payload, client) => {
-      // Replay the cached build error to freshly connected clients.
-      if (this.lastBuildError) {
-        debug?.('REPLAY: replaying last build error to newly connected client')
-
-        client.send({
-          type: 'error',
-          err: prepareError(this.lastBuildError),
-        })
+    this.environment.hot.on('vite:client-connected', (payload, client) => {
+      client.send(this.state())
+      if (payload.fallback) {
+        this.fallbackClients.add(client)
+        void this.reloadFallbackClients()
       }
     })
     this.environment.hot.on('vite:client:disconnect', (_payload, client) => {
-      const clientId = this.clients.delete(client)
-      if (clientId) {
-        this.devEngine.removeClient(clientId)
-        this.reloadNeededClientIds.delete(clientId)
-      }
+      this.fallbackClients.delete(client)
+      this.pendingReloads.dropClient(client)
     })
     this.environment.hot.on(
       'vite:bundled-dev:reload-needed',
       (payload, client) => {
-        const clientId = this.clients.getId(client)
-        if (!clientId) return
-        debug?.(
-          `TRIGGER: client ${clientId} requested a page reload (${payload.reason})`,
-        )
+        debug?.(`TRIGGER: a client requested a page reload (${payload.reason})`)
         this.environment.logger.info(
           colors.green(`bundling for page reload `) +
             colors.dim(payload.reason),
           { clear: true, timestamp: true },
         )
-        this.reloadNeededClientIds.add(clientId)
+        this.pendingReloads.requestClient(client)
         this.ensureOutputAndFlushReloadNeeded()
       },
     )
 
     this._devEngine = await dev(rolldownOptions, outputOptions, {
-      onHmrUpdates: (result) => {
-        if (result instanceof Error) {
-          this.environment.logger.error(
-            colors.red(`✘ Build error: ${result.message}`),
-            {
-              error: result,
-            },
-          )
-          // TODO: send to the specific client
-          for (const client of this.clients.getAll()) {
-            client.send({
-              type: 'error',
-              err: prepareError(result),
-            })
-          }
-          return
-        }
-        const { updates, changedFiles } = result
-        if (changedFiles.length === 0) {
-          return
-        }
-        if (updates.every((update) => update.update.type === 'Noop')) {
-          debug?.(`ignored file change for ${changedFiles.join(', ')}`)
-          return
-        }
-        for (const { clientId, update } of updates) {
-          const client = this.clients.get(clientId)
-          if (client) {
-            this.handleHmrOutput(client, changedFiles, update)
-          }
-        }
-        // an edit requested a reload but its rebuild failed, leaving the page
-        // waiting behind the error overlay. The fix produced this successful
-        // build — regenerate output now, or the page would never reload.
-        if (this.reloadNeededClientIds.size) {
-          this.ensureOutputAndFlushReloadNeeded()
-        }
-      },
-      onOutput: (result) => {
-        if (result instanceof Error) {
-          this.environment.logger.error(
-            colors.red(`✘ Build error: ${result.message}`),
-            {
-              error: result,
-            },
-          )
-          this.lastBuildError = result
-          this.fullReloadPending = false
-          this.environment.hot.send({
-            type: 'error',
-            err: prepareError(result),
-          })
-          return
-        }
-        this.lastBuildError = null
-
-        this.storeOutputFiles(result.output)
-
-        // Trigger a full reload if there's no error in the result and a reload is pending from HMR.
-        if (this.fullReloadPending) {
-          this.fullReloadPending = false
-          this.debouncedFullReload()
-        }
-        if (this.reloadNeededClientIds.size) {
-          this.debouncedReloadNeededFlush()
-        }
-      },
+      onHmrUpdates: (result) => this.handleHmrUpdates(result),
+      onOutput: (result, info) => this.handleOutput(result, info),
       onAdditionalAssets: (result) => {
         this.storeOutputFiles(result.output)
       },
@@ -284,18 +226,86 @@ export class BundledDev {
         debug?.('INITIAL: run error', e)
       },
     )
-    this.waitForInitialBuildFinish().then(() => {
-      if (this._closed) return
-      debug?.('INITIAL: build done')
-      this.initialBuildCompleted = true
-      if (!this.lastBuildError) {
-        this.environment.hot.send({
-          type: 'full-reload',
-          path: '*',
-          ifFallback: true,
-        })
-      }
-    })
+    this.waitForInitialBuildFinish().then(
+      () => {
+        if (this._closed) return
+        debug?.('INITIAL: build done')
+        this.initialBuildCompleted = true
+        void this.reloadFallbackClients()
+      },
+      (e) => {
+        // the dev engine rejects calls that are pending when it is closed
+        if (this._closed) return
+        this.environment.logger.error(
+          colors.red(`✘ Failed to wait for the initial build: ${e.message}`),
+          { error: e },
+        )
+      },
+    )
+  }
+
+  private handleHmrUpdates(
+    result: Error | { update: BindingHmrUpdate; changedFiles: string[] },
+  ): void {
+    if (result instanceof Error) {
+      this.environment.logger.error(
+        colors.red(`✘ Build error: ${result.message}`),
+        {
+          error: result,
+        },
+      )
+      this.lastBuildError = result
+      this.environment.hot.send(this.state())
+      return
+    }
+    const { update, changedFiles } = result
+    if (changedFiles.length === 0) {
+      return
+    }
+    if (update.type === 'Noop') {
+      debug?.(`ignored file change for ${changedFiles.join(', ')}`)
+      return
+    }
+    this.handleHmrUpdate(changedFiles, update)
+    // an edit requested a reload but its rebuild failed, leaving the page
+    // waiting behind the error overlay. The fix produced this successful
+    // build — regenerate output now, or the page would never reload.
+    if (this.pendingReloads.hasClients) {
+      this.ensureOutputAndFlushReloadNeeded()
+    }
+  }
+
+  private handleOutput(
+    result: Error | RolldownOutput,
+    info: DevOutputInfo | undefined,
+  ): void {
+    const reloadAll = this.pendingReloads.buildEnded(result instanceof Error)
+    if (result instanceof Error) {
+      this.environment.logger.error(
+        colors.red(`✘ Build error: ${result.message}`),
+        {
+          error: result,
+        },
+      )
+      this.lastBuildError = result
+      this.environment.hot.send(this.state())
+      return
+    }
+    this.lastBuildError = null
+
+    this.storeOutputFiles(result.output)
+    this.outputGeneration = info?.hmrGeneration
+    void this.reloadFallbackClients()
+
+    if (reloadAll) {
+      this.debouncedFullReload()
+    } else {
+      // a build that fixes an error can send no update
+      this.environment.hot.send(this.state())
+    }
+    if (this.pendingReloads.hasClients) {
+      this.debouncedReloadNeededFlush()
+    }
   }
 
   /**
@@ -328,6 +338,40 @@ export class BundledDev {
     }
   }
 
+  private state(): BundledDevStatePayload {
+    return {
+      type: 'bundled-dev-state',
+      gen: Math.max(this.lastPushGen, this.outputGeneration ?? -1),
+      outputGen: this.outputGeneration,
+      err: this.lastBuildError ? prepareError(this.lastBuildError) : undefined,
+    }
+  }
+
+  /**
+   * Reloads the fallback pages once the output is built and current. A page
+   * that connects after the build ended is reloaded at once.
+   */
+  private async reloadFallbackClients(): Promise<void> {
+    if (!this.initialBuildCompleted || this.fallbackClients.size === 0) return
+    try {
+      await this.devEngine.ensureCurrentBuildFinish()
+      let state = await this.devEngine.getBundleState()
+      // nothing else rebuilds the output that an HMR update left stale
+      if (state.hasStaleOutput && !state.lastBuildErrored) {
+        await this.devEngine.ensureLatestBuildOutput()
+        state = await this.devEngine.getBundleState()
+      }
+      if (this._closed || state.hasStaleOutput || state.lastBuildErrored) return
+    } catch {
+      // the server was closed meanwhile
+      return
+    }
+    for (const client of this.fallbackClients) {
+      client.send({ type: 'full-reload', path: '*', ifFallback: true })
+    }
+    this.fallbackClients.clear()
+  }
+
   private ensureOutputAndFlushReloadNeeded(): void {
     this.devEngine.ensureLatestBuildOutput().then(
       () => this.debouncedReloadNeededFlush(),
@@ -335,7 +379,14 @@ export class BundledDev {
     )
   }
 
-  async triggerBundleRegenerationIfStale(): Promise<boolean> {
+  /**
+   * Gets the output ready for a page load. When the output is stale, this
+   * waits for the rebuild, so the page loads the fresh output. Returns `true`
+   * when the page must get the fallback page instead: after an HMR-stage
+   * failure, a full rebuild starts, and every client reloads after the next
+   * build that succeeds.
+   */
+  async prepareOutputForPageLoad(): Promise<boolean> {
     const bundleState = await this.devEngine.getBundleState()
 
     // Trigger full build if the HMR errors,
@@ -348,79 +399,77 @@ export class BundledDev {
       debug?.(`TRIGGER: access after HMR-stage failure, forcing full rebuild`)
 
       this.devEngine.triggerFullBuild()
-      this.devEngine.ensureLatestBuildOutput().then(() => {
-        this.debouncedFullReload()
-      })
+      // if this build fails too, the build that fixes it sends no update
+      this.pendingReloads.requestAll()
       return true
     }
 
-    const shouldTrigger =
+    if (
       bundleState.hasStaleOutput &&
       !bundleState.lastBuildErrored &&
       this.initialBuildCompleted
-    if (shouldTrigger) {
-      this.devEngine.ensureLatestBuildOutput().then(() => {
-        this.debouncedFullReload()
-      })
-      debug?.(`TRIGGER: access to stale bundle, triggered bundle re-generation`)
+    ) {
+      debug?.(
+        `TRIGGER: access to stale bundle, waiting for bundle re-generation`,
+      )
+      // A failed rebuild keeps the stored output. The page loads it and gets
+      // the build error when it connects.
+      await this.devEngine.ensureLatestBuildOutput().catch(() => {})
     }
-    return shouldTrigger
-  }
-
-  async triggerLazyBundling(
-    moduleId: string | null,
-    clientId: string | null,
-  ): Promise<
-    | { code: string; filename: string; sourcemap: string | undefined }
-    | undefined
-  > {
-    if (!moduleId || !clientId) {
-      return
-    }
-    debug?.(
-      `TRIGGER-LAZY: trigger lazy bundling for module ${moduleId} for client ${clientId}`,
-    )
-    const result = await this.devEngine.compileEntry(moduleId, clientId)
-    this.pendingPayloadFilenames.add(result.filename)
-    // Serve the chunk's sourcemap, the same way an eager chunk's and an HMR
-    // patch's maps are served. The chunk's relative `sourceMappingURL` resolves
-    // against the URL it is imported from, `/@vite/lazy?...`, so register the map
-    // under that directory for the reference to reach it.
-    if (result.sourcemapFilename && result.sourcemap) {
-      this.memoryFiles.set(`@vite/${result.sourcemapFilename}`, {
-        source: result.sourcemap,
-      })
-    }
-    return {
-      filename: result.filename,
-      code: result.code + payloadDeliveredAck(result.filename),
-      sourcemap: result.sourcemap,
-    }
-  }
-
-  async resetClient(oldClientId: string, newClientId: string): Promise<void> {
-    const client = this.clients.get(oldClientId)
-    if (!client) {
-      throw new Error(`bundled dev client ${oldClientId} is not registered`)
-    }
-    this.clients.replace(client, newClientId)
-    this.reloadNeededClientIds.delete(oldClientId)
-    await this.devEngine.removeClient(oldClientId)
-    await this.devEngine.registerClient(newClientId)
+    return false
   }
 
   /**
-   * Called when the client reports that it evaluated a payload (the line appended
-   * by `payloadDeliveredAck`). Only then is the payload recorded on the server's
-   * per-client ship map, so later chunks may omit a module only if the client
-   * already registered it.
-   *
-   * Note: the payload filename is unique across all clients.
+   * Renders the payload a client pulls: for an HMR update, a lazy `import()`
+   * or a dynamic `import()` in a pulled module. `query` describes what the
+   * client holds; the runtime builds it (`DevRuntime.requestQuery`). A token
+   * `t` in it stands for a query the client sent before in a POST body.
+   * `lazy` is true when the query names lazy routes (`l`): their sourcemap
+   * stays in use as long as the route does.
    */
-  markPayloadDelivered(filename: string): void {
-    if (this.pendingPayloadFilenames.delete(filename)) {
-      this.devEngine.notifyPayloadDelivered(filename)
+  async renderPatch(
+    query: string,
+  ): Promise<{ payload: BundledDevPayload; lazy: boolean }> {
+    debug?.(`PATCH: render the hmr payload for ${query}`)
+    const have = this.resolveHaveQuery(query)
+    if (have === undefined) {
+      return {
+        payload: reloadNeededPayload(unknownHaveTokenReason),
+        lazy: false,
+      }
     }
+    const lazy = new URLSearchParams(have).has('l')
+    const result = await this.devEngine.renderPatch(have)
+    if (result.type === 'Reload') {
+      return { payload: reloadNeededPayload(result.reason), lazy }
+    }
+    return { payload: { code: result.code, map: result.sourcemap }, lazy }
+  }
+
+  /**
+   * The query a request stands for (see `HaveQueryStore.resolve`). A client
+   * that does not know the generation of its output leaves out `g`: it gets
+   * the generation of the stored output, the one it most likely loaded.
+   */
+  private resolveHaveQuery(query: string): string | undefined {
+    const have = this.haveQueries.resolve(query)
+    if (
+      have === undefined ||
+      this.outputGeneration === undefined ||
+      new URLSearchParams(have).has('g')
+    ) {
+      return have
+    }
+    return `${have}&g=${this.outputGeneration}`
+  }
+
+  /**
+   * A module runner replaced its runtime and fetches its entry again next.
+   * The output is built first when it is stale, as for a page load, so the
+   * runner does not start again from output whose generation is too old.
+   */
+  async resetClient(): Promise<void> {
+    await this.devEngine.ensureLatestBuildOutput()
   }
 
   async close(): Promise<void> {
@@ -512,7 +561,6 @@ export class BundledDev {
         ? rolldownOptions.experimental.devMode
         : {}),
       implement: '',
-      skipCommonRuntimeInjection: true,
     }
 
     // disable inlineConst optimization due to a bug in Rolldown
@@ -543,20 +591,13 @@ export class BundledDev {
     }
   }
 
-  private handleHmrOutput(
-    client: NormalizedHotChannelClient,
-    files: string[],
-    hmrOutput: HmrOutput,
-  ) {
-    if (hmrOutput.type === 'Noop') return
-
+  private handleHmrUpdate(files: string[], update: BindingHmrUpdate) {
+    if (this.environment.config.server.hmr === false) return
     const shortFile = files
       .map((file) => getShortName(file, this.environment.config.root))
       .join(', ')
-    if (hmrOutput.type === 'FullReload') {
-      const reason = hmrOutput.reason
-        ? colors.dim(` (${hmrOutput.reason})`)
-        : ''
+    if (update.type === 'FullReload') {
+      const reason = update.reason ? colors.dim(` (${update.reason})`) : ''
       this.environment.logger.info(
         colors.green(`trigger page reload `) + colors.dim(shortFile) + reason,
         { clear: true, timestamp: true },
@@ -564,47 +605,25 @@ export class BundledDev {
       // `import.meta.hot.invalidate()` is fully client-side now, so every server-sent
       // reload comes from a file change: defer it until the `onOutput` callback to
       // avoid error overlay flashes.
-      this.fullReloadPending = true
+      this.pendingReloads.requestAll()
       return
     }
+    if (update.type !== 'Changed') return
 
-    debug?.(`handle hmr output for ${shortFile}`, {
-      ...hmrOutput,
-      code: typeof hmrOutput.code === 'string' ? '[code]' : hmrOutput.code,
-    })
-
-    this.pendingPayloadFilenames.add(hmrOutput.filename)
-    this.memoryFiles.set(hmrOutput.filename, {
-      // ensure that the generated hmr patch contains ESM syntax
-      // this is to avoid attacks like GHSA-4v9v-hfq4-rm2v
-      // https://github.com/webpack/webpack-dev-server/security/advisories/GHSA-4v9v-hfq4-rm2v
-      // https://green.sapphi.red/blog/local-server-security-best-practices#_2-using-xssi-and-modifying-the-prototype
-      // https://green.sapphi.red/blog/local-server-security-best-practices#properly-check-the-request-origin
-      // we can also use `Cross-Origin Resource Policy` header instead of this
-      // but we cannot use `Sec-Fetch-*` headers as they are only sent to potentially-trustworthy origins
-      source:
-        hmrOutput.code +
-        payloadDeliveredAck(hmrOutput.filename) +
-        '\n; export {}',
-      sourcemapPath: hmrOutput.sourcemapFilename
-        ? normalizePath(hmrOutput.sourcemapFilename)
-        : undefined,
-    })
-    if (hmrOutput.sourcemapFilename && hmrOutput.sourcemap) {
-      this.memoryFiles.set(hmrOutput.sourcemapFilename, {
-        source: hmrOutput.sourcemap,
-      })
-    }
-    client.send({
+    debug?.(`handle hmr update for ${shortFile}`, update)
+    this.lastBuildError = null
+    this.lastPushGen = update.gen
+    // a client that misses a push sees a gap in `gen` and pulls the catch-up
+    this.environment.hot.send({
       type: 'bundled-dev-update',
-      changedIds: hmrOutput.changedIds,
-      url: hmrOutput.filename,
-      seq: hmrOutput.seq,
+      changedIds: update.changedIds,
+      staleIds: update.staleIds,
+      gen: update.gen,
     })
     const { formatted, truncated } = formatAndTruncateFileList(
-      hmrOutput.changedIds,
+      update.changedIds,
     )
-    if (truncated) debugHmr?.(`hmr update ${hmrOutput.changedIds.join(', ')}`)
+    if (truncated) debugHmr?.(`hmr update ${update.changedIds.join(', ')}`)
     this.environment.logger.info(
       colors.green(`hmr update `) + colors.dim(formatted),
       {
@@ -615,47 +634,49 @@ export class BundledDev {
   }
 }
 
-class Clients {
-  private clientToId = new Map<NormalizedHotChannelClient, string>()
-  private idToClient = new Map<string, NormalizedHotChannelClient>()
+/**
+ * Page reloads that wait for a build that succeeds. Until then the pages
+ * still run the output from before the change that needed the reload, so
+ * nothing here drops a request because a build failed.
+ */
+export class PendingReloads {
+  private all = false
+  private clients = new Set<NormalizedHotChannelClient>()
+  private lastBuildFailed = false
 
-  setupIfNeeded(client: NormalizedHotChannelClient, clientId: string) {
-    const id = this.clientToId.get(client)
-    if (id && id !== clientId) {
-      throw new Error(
-        'client ID conflict detected. Please restart the dev server.',
-      )
-    }
-    this.clientToId.set(client, clientId)
-    this.idToClient.set(clientId, client)
+  requestAll(): void {
+    this.all = true
   }
 
-  replace(client: NormalizedHotChannelClient, clientId: string): void {
-    const previousClientId = this.clientToId.get(client)
-    if (previousClientId) this.idToClient.delete(previousClientId)
-    this.clientToId.set(client, clientId)
-    this.idToClient.set(clientId, client)
+  requestClient(client: NormalizedHotChannelClient): void {
+    this.clients.add(client)
   }
 
-  get(id: string): NormalizedHotChannelClient | undefined {
-    return this.idToClient.get(id)
+  dropClient(client: NormalizedHotChannelClient): void {
+    this.clients.delete(client)
   }
 
-  getId(client: NormalizedHotChannelClient): string | undefined {
-    return this.clientToId.get(client)
+  get hasClients(): boolean {
+    return this.clients.size > 0
   }
 
-  getAll(): NormalizedHotChannelClient[] {
-    return [...this.idToClient.values()]
+  /**
+   * Call when a build ends. Returns true when the reload of every page is due
+   * now, and takes it together with the client reloads, which it covers.
+   */
+  buildEnded(failed: boolean): boolean {
+    this.lastBuildFailed = failed
+    if (failed || !this.all) return false
+    this.all = false
+    this.clients.clear()
+    return true
   }
 
-  delete(client: NormalizedHotChannelClient): string | undefined {
-    const id = this.clientToId.get(client)
-    if (id) {
-      this.clientToId.delete(client)
-      this.idToClient.delete(id)
-      return id
-    }
+  takeClients(): NormalizedHotChannelClient[] {
+    if (this.lastBuildFailed) return []
+    const clients = [...this.clients]
+    this.clients.clear()
+    return clients
   }
 }
 
@@ -670,14 +691,19 @@ function debounce(time: number, cb: () => void) {
   }
 }
 
+const unknownHaveTokenReason = 'the have-set token is unknown or expired'
+
 /**
- * The line appended to a lazy chunk or HMR patch so the client reports the
- * payload as delivered once its factories are registered. Placed after the
- * chunk's tail: if the tail throws, no report is sent and the next payload
- * simply re-ships those factories, which is safe (registration overwrites).
+ * The answer to a client that the dev engine cannot serve. It is served with
+ * status 200: a failed import would only reject the `import()` that made the
+ * request, and the page would not reload.
  */
-function payloadDeliveredAck(filename: string): string {
-  return `\n;__rolldown_runtime__.payloadDelivered(${JSON.stringify(filename)});`
+function reloadNeededPayload(reason: string): BundledDevPayload {
+  debug?.(`RELOAD-NEEDED: ${reason}`)
+  return {
+    code: `__rolldown_runtime__.reloadNeeded(${JSON.stringify(reason)});\nexport {}`,
+    map: undefined,
+  }
 }
 
 function isEmptyInput(input: RolldownOptions['input']): boolean {

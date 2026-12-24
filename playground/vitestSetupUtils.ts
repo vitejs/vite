@@ -97,6 +97,9 @@ export const watchBuilds: {
   completed: Map<string, number>
 }[] = []
 
+/** When build watch became idle; Infinity while a rebuild is pending or running. */
+export let watchIdleSince = Infinity
+
 export function setViteUrl(url: string): void {
   viteTestUrl = url
 }
@@ -125,6 +128,7 @@ export async function setupTest(suite: RunnerTestSuite) {
   viteTestUrl = ''
   watcher = undefined
   watchBuilds.length = 0
+  watchIdleSince = Infinity
   serverLogs.length = 0
   browserLogs.length = 0
   browserErrors.length = 0
@@ -258,7 +262,7 @@ async function loadConfig(configEnv: ConfigEnv) {
     logLevel: 'silent',
     configFile: false,
     server: {
-      fs: { allow: [] },
+      fs: { allow: [], strict: 'extended' },
       watch: {
         // During tests we edit the files too fast and sometimes chokidar
         // misses change events, so enforce polling for consistency
@@ -288,6 +292,7 @@ export async function startDefaultServe(): Promise<void> {
   await watcher?.close()
   watcher = undefined
   watchBuilds.length = 0
+  watchIdleSince = Infinity
   setupConsoleWarnCollector(serverLogs)
 
   if (!isBuild) {
@@ -298,6 +303,9 @@ export async function startDefaultServe(): Promise<void> {
       server.resolvedUrls.local[0],
       server.config.base,
     )
+    // hmr-full-bundle-mode asserts the fallback page itself.
+    const waitForBundledDev =
+      isBundledDev && testName !== 'hmr-full-bundle-mode'
     await page.goto(viteTestUrl)
     // bundled dev serves a self-reloading fallback page until the first
     // bundle completes; tests must not assert against that placeholder.
@@ -305,8 +313,7 @@ export async function startDefaultServe(): Promise<void> {
     // slow builds (e.g. many HTML inputs) don't race a fixed page timeout.
     // A playground whose first bundle fails keeps the fallback page, and its
     // tests are expected to handle that state themselves.
-    // hmr-full-bundle-mode is exempt — it asserts the fallback page itself.
-    if (isBundledDev && testName !== 'hmr-full-bundle-mode') {
+    if (waitForBundledDev) {
       // `initialBuildCompleted` / `lastBuildError` are private — the harness
       // reaches in rather than widening the public API for tests only.
       const bundledDev = viteServer.environments.client.bundledDev as any
@@ -316,7 +323,7 @@ export async function startDefaultServe(): Promise<void> {
           { timeout: 40_000 },
         )
       }
-      if (bundledDev?.initialBuildCompleted) {
+      if (bundledDev?.initialBuildCompleted && !bundledDev.lastBuildError) {
         await page
           .waitForFunction(
             () => !(globalThis as any).__vite_is_fallback_page__,
@@ -324,28 +331,8 @@ export async function startDefaultServe(): Promise<void> {
             { timeout: 15_000 },
           )
           .catch(() => {})
-        // TODO: workaround — an edit fired while no client is connected is
-        // dropped (vitejs/vite#23028). Remove this wait once the server
-        // buffers updates for clients that connect later. A page that never
-        // loads the client runtime (e.g. SSR-rendered pages) cannot register
-        // a client; a fully loaded page with no runtime counts as settled.
-        await vi.waitUntil(
-          async () => {
-            const state = await page
-              .evaluate(() => ({
-                loaded: document.readyState === 'complete',
-                hasRuntime: !!(globalThis as any).__rolldown_runtime__,
-                clientId: (globalThis as any).__rolldown_runtime__?.clientId,
-              }))
-              .catch(() => undefined)
-            if (!state) return false
-            if (state.clientId && bundledDev.clients?.get(state.clientId)) {
-              return true
-            }
-            return state.loaded && !state.hasRuntime
-          },
-          { timeout: 10_000 },
-        )
+        // no wait for the HMR connection: a late page catches up
+        await page.waitForFunction(() => document.readyState === 'complete')
       }
     }
   } else {
@@ -402,6 +389,7 @@ export async function startDefaultServe(): Promise<void> {
 function buildWatchPlugin(): Plugin {
   let subscribedWatcher: RolldownWatcher | undefined
   const onEvent = (event: RolldownWatcherEvent): void => {
+    watchIdleSince = event.code === 'END' ? performance.now() : Infinity
     for (const state of watchBuilds) {
       if (event.code === 'END') state.completed = state.written
       if (event.code === 'ERROR') state.written = state.completed
@@ -438,6 +426,7 @@ function buildWatchPlugin(): Plugin {
         watch: {
           ...watch,
           onInvalidate(id) {
+            watchIdleSince = Infinity
             const filename = path.normalize(id)
             state.invalidated.set(
               filename,

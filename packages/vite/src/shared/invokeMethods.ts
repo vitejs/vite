@@ -67,6 +67,12 @@ export interface ViteFetchResult {
    */
   rolldownModuleId?: string
   /**
+   * The HMR generation of the output this chunk is from. The runner starts
+   * Rolldown's runtime at it.
+   * @experimental
+   */
+  rolldownGeneration?: number
+  /**
    * Source map of `code` as a JSON string. Set when the runner asked for
    * `separateSourceMap` and the environment's `dev.sourcemapForDebugger` is
    * disabled, in which case `code` has no inline source map.
@@ -108,8 +114,6 @@ export type InvokeMethods = {
     >
   >
 
-  resetBundledDevClient: (
-    oldClientId: string,
-    newClientId: string,
-  ) => Promise<void>
+  /** waits until the output is fresh, before a runner fetches its entry again */
+  resetBundledDevClient: () => Promise<void>
 }

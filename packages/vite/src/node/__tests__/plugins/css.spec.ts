@@ -10,10 +10,12 @@ import {
   convertTargets,
   createCSSResolvers,
   cssPlugin,
+  cssPostPlugin,
   cssUrlRE,
   getEmptyChunkReplacer,
   hoistAtRules,
   injectInlinedCSS,
+  isArbitraryModuleNamespaceIdentifierNameSupported,
   preprocessCSS,
   resolveLibCssFilename,
 } from '../../plugins/css'
@@ -70,6 +72,34 @@ describe('search css url function', () => {
 })
 
 describe('css modules', () => {
+  test('includes arbitrary named exports for supported targets', async () => {
+    const code = await transformCssModuleToJs({
+      configFile: false,
+      build: {
+        target: 'es2022',
+      },
+    })
+
+    // `switch` is a valid IdentifierName, so it uses the unquoted ES2015 form;
+    // only `foo-bar` needs the quoted arbitrary-namespace form.
+    expect(code).toContain('_arbitrary0 as switch')
+    expect(code).toContain('_arbitrary1 as "foo-bar"')
+  })
+
+  test('includes keyword named exports for unsupported arbitrary name targets', async () => {
+    const code = await transformCssModuleToJs({
+      configFile: false,
+      build: {
+        target: 'es2021',
+      },
+    })
+
+    expect(code).toContain('_arbitrary0 as switch')
+    expect(code).toContain('"switch": "_switch_')
+    expect(code).not.toContain(' as "foo-bar"')
+    expect(code).toContain('"foo-bar": "_foo-bar_')
+  })
+
   test('css module compose/from path resolutions', async () => {
     const { transform } = await createCssPluginTransform({
       configFile: false,
@@ -415,12 +445,89 @@ async function createCssPluginTransform(inlineConfig: InlineConfig = {}) {
         },
         code,
         id,
+        { attributes: {} },
       )
     },
   }
 }
 
+async function transformCssModuleToJs(inlineConfig: InlineConfig = {}) {
+  const config = await resolveConfig(inlineConfig, 'build')
+  const environment = new PartialEnvironment('client', config)
+  const css = `.switch {
+  color: red;
+}
+.foo-bar {
+  color: blue;
+}`
+  const id = '/foo.module.css'
+
+  const { transform, buildStart } = cssPlugin(config)
+
+  // @ts-expect-error buildStart is function
+  await buildStart.call({})
+
+  // @ts-expect-error transform.handler is function
+  const cssResult = await transform.handler.call(
+    {
+      addWatchFile() {
+        return
+      },
+      environment,
+    },
+    css,
+    id,
+    { attributes: {} },
+  )
+
+  const postPlugin = cssPostPlugin(config)
+
+  // @ts-expect-error transform.handler is function
+  const jsResult = await postPlugin.transform.handler.call(
+    {
+      environment,
+    },
+    cssResult.code,
+    id,
+    { attributes: {} },
+  )
+
+  return jsResult.code
+}
+
 describe('convertTargets', () => {
+  test('detects arbitrary module namespace identifier name target support', () => {
+    expect(isArbitraryModuleNamespaceIdentifierNameSupported('es2022')).toBe(
+      true,
+    )
+    expect(
+      isArbitraryModuleNamespaceIdentifierNameSupported(
+        'baseline-widely-available',
+      ),
+    ).toBe(true)
+    expect(isArbitraryModuleNamespaceIdentifierNameSupported('es2021')).toBe(
+      false,
+    )
+    expect(isArbitraryModuleNamespaceIdentifierNameSupported('node16')).toBe(
+      true,
+    )
+    expect(
+      isArbitraryModuleNamespaceIdentifierNameSupported([
+        'chrome88',
+        'safari14.1',
+      ]),
+    ).toBe(true)
+    expect(
+      isArbitraryModuleNamespaceIdentifierNameSupported([
+        'chrome88',
+        'safari14.0',
+      ]),
+    ).toBe(false)
+    expect(isArbitraryModuleNamespaceIdentifierNameSupported('chrome87')).toBe(
+      false,
+    )
+  })
+
   test('basic cases', () => {
     expect(convertTargets('es2018')).toStrictEqual({
       chrome: 4128768,
@@ -458,7 +565,7 @@ import "pure_css_chunk.js";
 import "other-module";`
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'es')
-    const replaced = replacer(code)
+    const replaced = replacer(code, 'index.js')
     expect(replaced).toHaveLength(code.length)
     expect(replaced).toMatchInlineSnapshot(`
       "import "some-module";
@@ -471,7 +578,7 @@ import "other-module";`
     const code = `import "some-module";import "pure_css_chunk.js";import "other-module";`
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'es')
-    const replaced = replacer(code)
+    const replaced = replacer(code, 'index.js')
     expect(replaced).toHaveLength(code.length)
     expect(replaced).toMatchInlineSnapshot(
       `"import "some-module";/* empty css             */import "other-module";"`,
@@ -485,7 +592,7 @@ require("pure_css_chunk.js");
 require("other-module");`
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'cjs')
-    const replaced = replacer(code)
+    const replaced = replacer(code, 'index.js')
     expect(replaced).toHaveLength(code.length)
     expect(replaced).toMatchInlineSnapshot(`
       "require("some-module");
@@ -498,7 +605,7 @@ require("other-module");`
     const code = `require("some-module");require("pure_css_chunk.js");require("other-module");`
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'cjs')
-    const replaced = replacer(code)
+    const replaced = replacer(code, 'index.js')
     expect(replaced).toHaveLength(code.length)
     expect(replaced).toMatchInlineSnapshot(
       `"require("some-module");;/* empty css              */require("other-module");"`,
@@ -510,7 +617,7 @@ require("other-module");`
       'require("some-module"),require("pure_css_chunk.js"),require("other-module");'
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'cjs')
-    const newCode = replacer(code)
+    const newCode = replacer(code, 'index.js')
     expect(newCode).toHaveLength(code.length)
     expect(newCode).toMatchInlineSnapshot(
       `"require("some-module"),/* empty css               */require("other-module");"`,
@@ -522,7 +629,7 @@ require("other-module");`
   test('replaces require call in minified code that uses comma operator 2', () => {
     const code = 'require("pure_css_chunk.js"),console.log();'
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'cjs')
-    const newCode = replacer(code)
+    const newCode = replacer(code, 'index.js')
     expect(newCode).toHaveLength(code.length)
     expect(newCode).toMatchInlineSnapshot(
       `"/* empty css               */console.log();"`,
@@ -535,12 +642,43 @@ require("other-module");`
       'require("some-module"),require("pure_css_chunk.js");const v=require("other-module");'
 
     const replacer = getEmptyChunkReplacer(['pure_css_chunk.js'], 'cjs')
-    const newCode = replacer(code)
+    const newCode = replacer(code, 'index.js')
     expect(newCode).toHaveLength(code.length)
     expect(newCode).toMatchInlineSnapshot(
       `"require("some-module");/* empty css               */const v=require("other-module");"`,
     )
     expect(newCode).not.toContain('pure_css_chunk.js')
+  })
+
+  test('keeps imports of other chunks whose path ends with the pure css chunk file name', () => {
+    const code = `import "./dep.js";import "./styles/dep.js";import "./notdep.js";`
+
+    const replacer = getEmptyChunkReplacer(['styles/dep.js'], 'es')
+    const replaced = replacer(code, 'index.js')
+    expect(replaced).toHaveLength(code.length)
+    expect(replaced).toBe(
+      `import "./dep.js";/* empty css           */import "./notdep.js";`,
+    )
+  })
+
+  test('keeps requires of other chunks whose path ends with the pure css chunk file name', () => {
+    const code = `const require_dep = require("./dep.js");require("./styles/dep.js");`
+
+    const replacer = getEmptyChunkReplacer(['styles/dep.js'], 'cjs')
+    const replaced = replacer(code, 'index.js')
+    expect(replaced).toHaveLength(code.length)
+    expect(replaced).toBe(
+      `const require_dep = require("./dep.js");;/* empty css            */`,
+    )
+  })
+
+  test('resolves imports against the directory of the importing chunk', () => {
+    const code = `import "../styles/dep.js";import "./styles/dep.js";`
+
+    const replacer = getEmptyChunkReplacer(['styles/dep.js'], 'es')
+    const replaced = replacer(code, 'nested/index.js')
+    expect(replaced).toHaveLength(code.length)
+    expect(replaced).toBe(`/* empty css            */import "./styles/dep.js";`)
   })
 })
 

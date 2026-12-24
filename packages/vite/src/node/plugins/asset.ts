@@ -13,6 +13,7 @@ import type {
   RenderedChunk,
 } from 'rolldown'
 import { makeIdFiltersToMatchWithQuery } from 'rolldown/filter'
+import { stringifyModuleId } from 'rolldown/utils'
 import {
   cleanUrl,
   joinUrlSegments,
@@ -22,6 +23,7 @@ import {
 import type { PartialEnvironment } from '../baseEnvironment'
 import {
   createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   toOutputFilePathInJS,
 } from '../build'
 import type { ResolvedConfig } from '../config'
@@ -34,20 +36,30 @@ import {
   encodeURIPath,
   getHash,
   injectQuery,
+  isCSSRequest,
   normalizePath,
   rawRE,
   removeUrlQuery,
   urlRE,
 } from '../utils'
+import { isDirectRequest } from './css'
 import { getImportMapFilename } from './html'
 
 // referenceId is a 22-character base64url string but replaces - with $
 export const assetUrlRE: RegExp =
   /__VITE_ASSET__([\w$]{22})(?:_([a-f\d]{24}))?__/g
 
-const encodedHashPlaceholderRE = /!~%7B([\w$]{1,17})%7D~/g
-function unescapeHashPlaceholders(uri: string): string {
-  return uri.replace(encodedHashPlaceholderRE, '!~{$1}~')
+const encodedHashPlaceholderRE = /!~%7[bB](?:[\w$]|%24){1,17}%7[dD]~/g
+export function unescapeHashPlaceholders(
+  uri: string,
+  shouldUnescape?: (placeholder: string) => boolean,
+): string {
+  return uri.replace(encodedHashPlaceholderRE, (encoded) => {
+    const placeholder = decodeURIComponent(encoded)
+    return !shouldUnescape || shouldUnescape(placeholder)
+      ? placeholder
+      : encoded
+  })
 }
 
 interface FileUrlMetadata {
@@ -81,7 +93,15 @@ type FileToBuiltUrlResult =
  */
 type AssetUrlFormat = 'string' | 'js'
 
-const assetCache = new WeakMap<Environment, Map<string, FileToBuiltUrlResult>>()
+type CachedBuiltAsset = FileToBuiltUrlResult | Promise<FileToBuiltUrlResult>
+type AssetCacheEntry = Record<
+  'inline' | 'noInline',
+  CachedBuiltAsset | undefined
+> & {
+  automatic?: CachedBuiltAsset
+}
+
+const assetCache = new WeakMap<Environment, Map<string, AssetCacheEntry>>()
 
 /**
  * Emitted asset file names referenced from each chunk (keyed by preliminary
@@ -119,10 +139,6 @@ export function renderAssetUrlInJS(
   code: string,
 ): MagicString | undefined {
   const { environment } = pluginContext
-  const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-    opts.format,
-    environment.config.isWorker,
-  )
 
   let match: RegExpExecArray | null
   let s: MagicString | undefined
@@ -141,17 +157,17 @@ export function renderAssetUrlInJS(
     const [full, referenceId, urlId] = match
     const file = pluginContext.getFileName(referenceId)
     chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
-    const replacement = toOutputFilePathInJS(
-      environment,
-      file + getAssetUrlPostfix(environment, urlId),
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      getAssetUrlPostfix(environment, urlId),
       'asset',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -166,17 +182,18 @@ export function renderAssetUrlInJS(
     s ||= new MagicString(code)
     const [full, hash] = match
     const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-    const replacement = toOutputFilePathInJS(
-      environment,
-      publicUrl,
+    const { file, postfix } = splitFileAndPostfix(publicUrl)
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      postfix,
       'public',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -210,7 +227,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           ),
         ],
       },
-      handler(id) {
+      handler(id, _importer, { attributes }) {
+        if (attributes.type !== undefined) return
         if (!config.assetsInclude(cleanUrl(id)) && !urlRE.test(id)) {
           return
         }
@@ -237,10 +255,11 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           exclude: /^\0/,
         },
       },
-      async handler(id) {
+      async handler(id, { rawId, attributes }) {
+        if (attributes.type !== undefined) return
         // raw requests, read from disk
-        if (rawRE.test(id)) {
-          const file = checkPublicFile(id, config) || cleanUrl(id)
+        if (rawRE.test(rawId)) {
+          const file = checkPublicFile(rawId, config) || cleanUrl(rawId)
           this.addWatchFile(file)
           // raw query, read file and return as string
           return {
@@ -252,19 +271,23 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           }
         }
 
-        if (!urlRE.test(id) && !config.assetsInclude(cleanUrl(id))) {
+        if (!urlRE.test(rawId) && !config.assetsInclude(cleanUrl(rawId))) {
           return
         }
 
-        id = removeUrlQuery(id)
+        const assetId = removeUrlQuery(rawId)
+        const assetModuleId =
+          assetId === rawId ? id : stringifyModuleId(assetId, attributes)
+        const file = checkPublicFile(assetId, config) || cleanUrl(assetId)
+        this.addWatchFile(file)
         let resolved: FileToBuiltUrlResult
         if (!this.environment.config.isBundled) {
           resolved = {
             type: 'string',
-            value: await fileToDevUrl(this.environment, id),
+            value: await fileToDevUrl(this.environment, assetId),
           }
         } else {
-          resolved = await resolveBuiltAsset(this, id)
+          resolved = await resolveBuiltAsset(this, assetId, { moduleId: id })
         }
 
         // Inherit HMR timestamp if this asset was invalidated
@@ -273,7 +296,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           !resolved.value.startsWith('data:') &&
           this.environment.mode === 'dev'
         ) {
-          const mod = this.environment.moduleGraph.getModuleById(id)
+          const mod = this.environment.moduleGraph.getModuleById(assetModuleId)
           if (mod && mod.lastHMRTimestamp > 0) {
             resolved = {
               type: 'string',
@@ -291,7 +314,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           // Force rollup to keep this module from being shared between other entry points if it's an entrypoint.
           // If the resulting chunk is empty, it will be removed in generateBundle.
           moduleSideEffects:
-            config.command === 'build' && this.getModuleInfo(id)?.isEntry
+            config.command === 'build' &&
+            this.getModuleInfo(assetModuleId)?.isEntry
               ? 'no-treeshake'
               : false,
           meta: config.command === 'build' ? { 'vite:asset': true } : undefined,
@@ -317,27 +341,31 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
             }
             files.add(cleanUrl(fileName))
 
-            const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-              format,
-              environment.config.isWorker,
-            )
             const metadata = urlId
               ? fileUrlMetadata.get(environment)?.get(urlId)
               : undefined
             if (metadata?.asFileUrl) {
-              return toRelativeRuntime(fileName, chunkId).runtime
+              return createToImportMetaURLBasedRelativeRuntime(
+                format,
+                environment.config.isWorker,
+              )(fileName, chunkId).runtime
             }
-            const replacement = toOutputFilePathInJS(
-              environment,
-              fileName + (metadata?.postfix ?? ''),
+            const replacement = renderAssetOutputUrlInJS(
+              this,
+              fileName,
+              metadata?.postfix ?? '',
               'asset',
               chunkId,
-              'js',
-              toRelativeRuntime,
+              format,
             )
             return typeof replacement === 'string'
               ? JSON.stringify(
-                  unescapeHashPlaceholders(encodeURIPath(replacement)),
+                  unescapeHashPlaceholders(
+                    replacement,
+                    (placeholder) =>
+                      fileName.includes(placeholder) ||
+                      chunkId.includes(placeholder),
+                  ),
                 )
               : replacement.runtime
           },
@@ -472,7 +500,10 @@ export async function fileToDevUrl(
   if (cleanedId.endsWith('.svg')) {
     const file = publicFile || cleanedId
     const content = await fsp.readFile(file)
-    if (shouldInline(environment, file, id, content, undefined, undefined)) {
+    if (
+      !noInlineRE.test(id) &&
+      shouldInlineByDefault(environment, file, id, content)
+    ) {
       return assetToDataURL(environment, file, content)
     }
   }
@@ -481,9 +512,21 @@ export async function fileToDevUrl(
     return pathToFileURL(cleanedId).href
   }
 
-  if (!publicFile && environment.mode === 'dev') {
+  if (
+    !publicFile &&
+    environment.mode === 'dev' &&
+    // `fileToUrl` may be called for modules that are not checked by the `server.fs` check for `server.fs.strict: true`
+    // for example, `/@fs/<absolute-path>?worker&import`
+    config.server.fs.strict === 'extended'
+  ) {
     // Asset URLs are fetched by the browser even when emitted by SSR.
-    config.environments.client.safeModulePaths.addId(id)
+    const { safeModulePaths } = config.environments.client
+    const requestId = id.split('#', 1)[0]
+    safeModulePaths.addId(requestId)
+    if (isCSSRequest(requestId) && !isDirectRequest(requestId)) {
+      // The transform middleware adds this query to stylesheet requests.
+      safeModulePaths.addId(injectQuery(requestId, 'direct'))
+    }
   }
 
   const moduleUrl = publicFile ? id : fileToModuleUrl(id, config.root)
@@ -546,12 +589,10 @@ async function fileToBuiltUrl(
   forceInline?: boolean,
   asFileUrl = false,
 ): Promise<string> {
-  const resolved = await resolveBuiltAsset(
-    pluginContext,
-    id,
+  const resolved = await resolveBuiltAsset(pluginContext, id, {
     skipPublicCheck,
     forceInline,
-  )
+  })
   const urlId = addFileUrlMetadataForAsset(
     pluginContext.environment,
     resolved,
@@ -625,13 +666,20 @@ function formatBuiltAsset(
 
 /**
  * Register an asset to be emitted (if necessary) and return the structured result,
- * cached per id so the emitted file is shared.
+ * cached per ID and inlining outcome so equivalent requests share the result.
  */
 async function resolveBuiltAsset(
   pluginContext: PluginContext,
   id: string,
-  skipPublicCheck = false,
-  forceInline?: boolean,
+  {
+    skipPublicCheck = false,
+    forceInline,
+    moduleId,
+  }: {
+    skipPublicCheck?: boolean
+    forceInline?: boolean
+    moduleId?: string
+  },
 ): Promise<FileToBuiltUrlResult> {
   const environment = pluginContext.environment
   const topLevelConfig = environment.getTopLevelConfig()
@@ -650,19 +698,82 @@ async function resolveBuiltAsset(
     }
   }
 
+  const inline =
+    getAssetInlineOverride(pluginContext, id, moduleId) ?? forceInline
   const cache = assetCache.get(environment)!
-  const cached = cache.get(id)
-  if (cached) {
-    return cached
+  let results = cache.get(id)
+  if (!results) {
+    results = { inline: undefined, noInline: undefined }
+    cache.set(id, results)
+  }
+  if (inline !== undefined) {
+    return resolveCachedBuiltAsset(pluginContext, id, results, inline)
   }
 
+  const automatic = results.automatic
+  if (automatic) {
+    return automatic
+  }
+  const file = cleanUrl(id)
+  const pending = fsp
+    .readFile(file)
+    .then((content) =>
+      resolveCachedBuiltAsset(
+        pluginContext,
+        id,
+        results,
+        shouldInlineByDefault(environment, file, id, content),
+        content,
+      ),
+    )
+  results.automatic = pending
+  try {
+    const result = await pending
+    results.automatic = result
+    return result
+  } catch (error) {
+    results.automatic = undefined
+    throw error
+  }
+}
+
+function resolveCachedBuiltAsset(
+  pluginContext: PluginContext,
+  id: string,
+  results: AssetCacheEntry,
+  inline: boolean,
+  content?: Buffer,
+): CachedBuiltAsset {
+  const cacheKey = inline ? 'inline' : 'noInline'
+  return (results[cacheKey] ??= resolveUncachedBuiltAsset(
+    pluginContext,
+    id,
+    inline,
+    content,
+  ).then(
+    (result) => {
+      results[cacheKey] = result
+      return result
+    },
+    (error) => {
+      results[cacheKey] = undefined
+      throw error
+    },
+  ))
+}
+
+async function resolveUncachedBuiltAsset(
+  pluginContext: PluginContext,
+  id: string,
+  inline: boolean,
+  content?: Buffer,
+): Promise<FileToBuiltUrlResult> {
+  const { environment } = pluginContext
   let { file, postfix } = splitFileAndPostfix(id)
-  const content = await fsp.readFile(file)
+  content ??= await fsp.readFile(file)
 
   let result: FileToBuiltUrlResult
-  if (
-    shouldInline(environment, file, id, content, pluginContext, forceInline)
-  ) {
+  if (inline) {
     result = {
       type: 'string',
       value: assetToDataURL(environment, file, content),
@@ -680,7 +791,7 @@ async function resolveBuiltAsset(
       source: content,
     })
 
-    if (environment.config.command === 'build' && noInlineRE.test(postfix)) {
+    if (noInlineRE.test(postfix)) {
       postfix = postfix.replace(noInlineRE, '').replace(/^&/, '?')
     }
 
@@ -691,14 +802,16 @@ async function resolveBuiltAsset(
       const outputFilename = pluginContext.getFileName(referenceId)
       result = {
         type: 'string',
-        value: toOutputFilePathInJSForBundledDev(environment, outputFilename),
+        value: toOutputFilePathInJSForBundledDev(
+          environment,
+          outputFilename + postfix,
+        ),
       }
     } else {
       result = { type: 'reference', referenceId, postfix }
     }
   }
 
-  cache.set(id, result)
   return result
 }
 
@@ -751,23 +864,23 @@ export async function urlToBuiltUrl(
   )
 }
 
-function shouldInline(
+function getAssetInlineOverride(
+  pluginContext: PluginContext,
+  id: string,
+  moduleId = id,
+): boolean | undefined {
+  if (noInlineRE.test(id)) return false
+  if (inlineRE.test(id) || pluginContext.environment.config.build.lib)
+    return true
+  return pluginContext.getModuleInfo(moduleId)?.isEntry ? false : undefined
+}
+
+function shouldInlineByDefault(
   environment: Environment,
   file: string,
   id: string,
   content: Buffer,
-  /** Should be passed only in build */
-  buildPluginContext: PluginContext | undefined,
-  forceInline: boolean | undefined,
 ): boolean {
-  if (noInlineRE.test(id)) return false
-  if (inlineRE.test(id)) return true
-  // Do build only checks if passed the plugin context during build
-  if (buildPluginContext) {
-    if (environment.config.build.lib) return true
-    if (buildPluginContext.getModuleInfo(id)?.isEntry) return false
-  }
-  if (forceInline !== undefined) return forceInline
   if (file.endsWith('.html')) return false
   // Don't inline SVG with fragments, as they are meant to be reused
   if (file.endsWith('.svg') && id.includes('#')) return false

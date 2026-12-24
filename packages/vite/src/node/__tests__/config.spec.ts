@@ -401,6 +401,71 @@ describe('mergeConfig', () => {
     }
   })
 
+  test('handles environments.*.input', () => {
+    const baseConfig = {
+      environments: {
+        client: {
+          input: 'src/a.ts',
+        },
+        ssr: {
+          input: { entry: 'src/entry-server.ts' },
+        },
+      },
+    }
+
+    const newConfig = {
+      environments: {
+        client: {
+          input: 'src/b.ts',
+        },
+        ssr: {
+          input: { other: 'src/other.ts' },
+        },
+      },
+    }
+
+    const mergedConfig = {
+      environments: {
+        client: {
+          input: ['src/a.ts', 'src/b.ts'],
+        },
+        ssr: {
+          input: { entry: 'src/entry-server.ts', other: 'src/other.ts' },
+        },
+      },
+    }
+
+    expect(mergeConfig(baseConfig, newConfig)).toStrictEqual(mergedConfig)
+  })
+
+  test('handles environments.*.assetsInclude', () => {
+    const baseConfig = {
+      environments: {
+        client: {
+          assetsInclude: 'some-string',
+        },
+      },
+    }
+
+    const newConfig = {
+      environments: {
+        client: {
+          assetsInclude: 'some-other-string',
+        },
+      },
+    }
+
+    const mergedConfig = {
+      environments: {
+        client: {
+          assetsInclude: ['some-string', 'some-other-string'],
+        },
+      },
+    }
+
+    expect(mergeConfig(baseConfig, newConfig)).toStrictEqual(mergedConfig)
+  })
+
   test('not handles input not at top level', () => {
     const baseConfig = {
       build: {
@@ -603,6 +668,23 @@ describe('mergeConfig', () => {
     }
 
     expect(mergeConfig(baseConfig, newConfig)).toStrictEqual(mergedConfig)
+  })
+
+  test('handles preview.allowedHosts', () => {
+    const baseConfig = {
+      preview: { allowedHosts: ['example.com'] },
+    }
+
+    const newConfig = {
+      preview: { allowedHosts: true as const },
+    }
+
+    expect(mergeConfig(baseConfig, newConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
+    expect(mergeConfig(newConfig, baseConfig)).toStrictEqual({
+      preview: { allowedHosts: true },
+    })
   })
 
   test('throws error with functions', () => {
@@ -1416,6 +1498,7 @@ describe('resolveConfig', () => {
       console: { warn } as unknown as Console,
     })
 
+    const renderBuiltUrl = vi.fn((url: object) => url)
     await resolveConfig(
       {
         configFile: false,
@@ -1430,19 +1513,20 @@ describe('resolveConfig', () => {
                 configEnvironment: () => undefined,
                 configureServer: () => undefined,
                 configResolved: () => undefined,
+                renderBuiltUrl,
                 resolveId: () => undefined,
               }
             },
           },
         ],
       },
-      'serve',
+      'build',
     )
 
     expect(warn).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
+        'Plugin "environment-plugin" defines Vite-specific hooks (config, configEnvironment, configureServer, configResolved, renderBuiltUrl) in a plugin returned from applyToEnvironment. These hooks will be ignored.',
       ),
     )
   })
@@ -1896,10 +1980,10 @@ test('preTransformRequests', async () => {
   ).toMatchInlineSnapshot(`
     {
       "client": true,
-      "custom": false,
+      "custom": true,
       "customFalse": false,
       "customTrue": true,
-      "ssr": false,
+      "ssr": true,
     }
   `)
 

@@ -22,9 +22,7 @@ patchedDependencies:
   "sirv@3.0.2": "patches/sirv@3.0.2.patch"
   "chokidar@3.6.0": "patches/chokidar@3.6.0.patch"
   "dotenv-expand@13.0.0": "patches/dotenv-expand@13.0.0.patch"
-peerDependencyRules:
-  allowedVersions:
-    vite: "*"
+  "devframe@1.4.0": "patches/devframe@1.4.0.patch"
 packageExtensions:
   sass-embedded:
     peerDependencies:
@@ -54,27 +52,31 @@ packageExtensions:
       typescript: ~6.0.3
 allowBuilds:
   core-js: false
-  vue-demi: false
   "@parcel/watcher": true
   "@tailwindcss/oxide": true
   esbuild: true
   playwright-chromium: true
   sharp: true
   simple-git-hooks: true
-  unrs-resolver: true
   workerd: true
 
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
+  # rolldown-related dependencies
   - rolldown
   - '@rolldown/binding-*'
+  - rolldown-plugin-dts
+  - tsdown
+  # other
   - '@vitejs/devtools'
   - '@vitejs/devtools-*'
-  - napi-windows-process-start-time@0.1.0
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
   - semver@6.3.1
-
-dedupePeers: true
+lockfile:
+  format: v13
+permissions:
+  tsdown:
+    skills: false

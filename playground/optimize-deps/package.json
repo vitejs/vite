@@ -26,6 +26,7 @@
     "@vitejs/test-dep-cjs-require-css-main-field": "file:./dep-cjs-require-css-main-field",
     "@vitejs/test-dep-css-require": "file:./dep-css-require",
     "@vitejs/test-dep-esbuild-plugin-transform": "file:./dep-esbuild-plugin-transform",
+    "@vitejs/test-dep-import-attributes": "file:./import-attributes",
     "@vitejs/test-dep-incompatible": "file:./dep-incompatible",
     "@vitejs/test-dep-linked": "link:./dep-linked",
     "@vitejs/test-dep-linked-include": "link:./dep-linked-include",
@@ -57,12 +58,12 @@
     "@vitejs/test-dep-lodash.clonedeep": "file:./dep-lodash-clonedeep",
     "@vitejs/test-dep-lodash-es": "file:./dep-lodash-es",
     "@vitejs/test-nested-exclude": "file:./nested-exclude",
-    "phoenix": "^1.8.16",
+    "phoenix": "^1.8.19",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@vitejs/test-resolve-linked": "workspace:0.0.0",
     "url": "^0.11.4",
-    "vue": "^3.5.45",
+    "vue": "^3.5.48",
     "vuex": "^4.1.0"
   }
 }

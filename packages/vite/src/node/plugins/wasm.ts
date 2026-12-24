@@ -1,11 +1,8 @@
 import fsp from 'node:fs/promises'
-import {
-  init as esModuleLexerInit,
-  parse as parseImports,
-} from 'es-module-lexer'
 import MagicString from 'magic-string'
 import { exactRegex } from 'rolldown/filter'
 import { cleanUrl } from '../../shared/utils'
+import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { type Plugin, perEnvironmentPlugin } from '../plugin'
 import { injectQuery } from '../utils'
 import { fileToUrl } from './asset'
@@ -124,10 +121,10 @@ export const wasmHelperPlugin = (): Plugin => {
       transform: {
         filter: { code: wasmSourcePhaseRE },
         async handler(code) {
-          await esModuleLexerInit()
-          let imports: ReturnType<typeof parseImports>[0]
+          await initEsModuleLexer()
+          let imports: ReturnType<typeof parseWithEsModuleLexer>[0]
           try {
-            ;[imports] = parseImports(code)
+            ;[imports] = parseWithEsModuleLexer(code)
           } catch {
             return
           }
@@ -181,7 +178,8 @@ export const wasmHelperPlugin = (): Plugin => {
             wasmInstanceRE,
           ],
         },
-        async handler(id) {
+        async handler(id, { attributes }) {
+          if (attributes.type !== undefined) return
           const ssr = this.environment.config.consumer === 'server'
 
           if (id === wasmHelperId) {
@@ -197,6 +195,7 @@ export const initWasm = ${initWasmCode}
           const isSource = wasmSourceRE.test(id)
           const isInstance = wasmInstanceRE.test(id)
           const cleanedId = isInstance ? cleanUrl(id) : id.split('?')[0]
+          this.addWatchFile(cleanedId)
 
           // Direct .wasm import (WASM ESM Integration)
           let wasmInfo: WasmInfo | undefined
@@ -432,6 +431,8 @@ const VALID_JS_IDENTIFIER = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u
 
 const RESERVED_WORDS = new Set([
   'abstract',
+  'arguments',
+  'await',
   'boolean',
   'break',
   'byte',
@@ -448,6 +449,7 @@ const RESERVED_WORDS = new Set([
   'double',
   'else',
   'enum',
+  'eval',
   'export',
   'extends',
   'false',

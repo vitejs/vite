@@ -1,10 +1,44 @@
-import { init, parse as parseImports } from 'es-module-lexer'
 import MagicString from 'magic-string'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import {
+  initEsModuleLexer,
+  parseWithEsModuleLexer,
+} from '../../es-module-lexer'
+import {
   interopNamedImports,
+  parseDynamicImportAttributes,
   transformCjsImport,
 } from '../../plugins/importAnalysis'
+
+describe('parseDynamicImportAttributes', () => {
+  for (const [source, expected] of [
+    ["import('dep', { with: { type: 'json' } })", { type: 'json' }],
+    [
+      String.raw`import('dep', /* options */ { 'with': { type: '\u006ason', 'data-mode': 'raw' } })`,
+      { type: 'json', 'data-mode': 'raw' },
+    ],
+    ["import('dep', {})", {}],
+    ["import('dep', { with: {} })", {}],
+    ["import('dep')", undefined],
+    ["import('dep', options)", undefined],
+    ["import('dep', { with: attributes })", undefined],
+    ["import('dep', { with: {}, extra: true })", undefined],
+    ["import('dep', { ...options })", undefined],
+    ["import('dep', { ['with']: {} })", undefined],
+    ["import('dep', { with: { ...attributes } })", undefined],
+    ["import('dep', { with: { ['type']: 'json' } })", undefined],
+    ["import('dep', { with: { get type() { return 'json' } } })", undefined],
+    ["import('dep', { with: { type: format } })", undefined],
+    ["import('dep', { with: { type: 1 } })", undefined],
+    ["import('dep', { with: { __proto__: 'json' } })", undefined],
+    ["load('dep', { with: {} })", undefined],
+    ["import('dep', { with:", undefined],
+  ] as const) {
+    test(source, () => {
+      expect(parseDynamicImportAttributes(source)).toStrictEqual(expected)
+    })
+  }
+})
 
 describe('runTransform', () => {
   const config: any = {
@@ -39,7 +73,7 @@ describe('runTransform', () => {
   })
 
   describe('escaped URLs', async () => {
-    await init()
+    await initEsModuleLexer()
     const url = '/node_modules/.vite/deps/dep\'"\\\n\r\t.js'
 
     for (const source of [
@@ -52,10 +86,10 @@ describe('runTransform', () => {
     ]) {
       test(`preserves the URL and line count in ${source}`, () => {
         const str = new MagicString(source)
-        const [imports] = parseImports(source)
+        const [imports] = parseWithEsModuleLexer(source)
         interopNamedImports(str, imports[0], url, 0, 'modA', false, config)
         const code = str.toString()
-        const [rewrittenImports] = parseImports(code)
+        const [rewrittenImports] = parseWithEsModuleLexer(code)
         expect(
           rewrittenImports.map((specifier) => specifier.specifier),
         ).toStrictEqual([url])
@@ -63,6 +97,21 @@ describe('runTransform', () => {
         expect(code.split('\n')).toHaveLength(source.split('\n').length)
       })
     }
+  })
+
+  test('preserves dynamic import options during CommonJS interop', async () => {
+    await initEsModuleLexer()
+    const source = `import('dep', (import('options'), {}))`
+    const str = new MagicString(source)
+    const [imports] = parseWithEsModuleLexer(source)
+    for (const [index, record] of imports.entries()) {
+      const url = `/node_modules/.vite/deps/${record.specifier}.js`
+      interopNamedImports(str, record, url, index, 'modA', false, config)
+    }
+
+    expect(str.toString()).toContain(
+      'import("/node_modules/.vite/deps/dep.js", (import("/node_modules/.vite/deps/options.js").then(',
+    )
   })
 
   test('import specifier', () => {

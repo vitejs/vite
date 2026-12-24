@@ -116,6 +116,14 @@ export class EvaluatedModules {
   }
 
   /**
+   * Drops the source map that `removeModule` kept for `id`.
+   * @internal
+   */
+  public releaseSourceMap(id: string): void {
+    this.retainedSourceMaps.delete(id)
+  }
+
+  /**
    * Returns the decoded source map of the module, either the one the server
    * sent separately or the one inlined in the module code. If there is none,
    * it will return null.

@@ -13,6 +13,7 @@ import type {
   OutputChunk,
   OutputOptions,
   PluginContext,
+  RenderedBundle,
   RenderedChunk,
   RolldownBuild,
   RolldownOptions,
@@ -31,6 +32,11 @@ import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
 import { joinUrlSegments } from '../shared/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import { BaseEnvironment } from './baseEnvironment'
+import {
+  isRelativeBuiltUrl,
+  relativeBuiltUrl,
+  renderBuiltAssetUrl,
+} from './builtUrl'
 import type {
   EnvironmentOptions,
   InlineConfig,
@@ -55,12 +61,13 @@ import { findNearestMainPackageData, findNearestPackageData } from './packages'
 import type { PackageCache } from './packages'
 import { perEnvironmentPlugin } from './plugin'
 import type { MinimalPluginContextWithoutEnvironment, Plugin } from './plugin'
-import { getHookHandler } from './plugins'
+import { getHookHandler, getPluginHookHandler } from './plugins'
 import { buildEsbuildPlugin } from './plugins/esbuild'
 import { buildImportAnalysisPlugin } from './plugins/importAnalysisBuild'
 import { type LicenseOptions, licensePlugin } from './plugins/license'
 import { type Manifest, manifestPlugin } from './plugins/manifest'
 import { prepareOutDirPlugin } from './plugins/prepareOutDir'
+import { renderBuiltImportsPlugin } from './plugins/renderBuiltImports'
 import { buildReporterPlugin } from './plugins/reporter'
 import { type TerserOptions, terserPlugin } from './plugins/terser'
 import { webWorkerPostPlugin } from './plugins/worker'
@@ -75,6 +82,7 @@ import {
   asyncFlatten,
   createDebugger,
   displayTime,
+  encodeURIPath,
   getPkgName,
   mergeConfig,
   mergeWithDefaults,
@@ -91,9 +99,9 @@ import {
 
 export interface BuildEnvironmentOptions {
   /**
-   * Compatibility transform target. The transform is performed with esbuild
-   * and the lowest supported target is es2015. Note this only handles
-   * syntax transformation and does not cover polyfills
+   * Compatibility transform target. The transform is performed with Oxc
+   * Transformer and the lowest supported target is es2015. Note this only
+   * handles syntax transformation and does not cover polyfills
    *
    * Default: 'baseline-widely-available' - transpile targeting browsers that
    * are included in the Baseline Widely Available on 2026-01-01.
@@ -102,8 +110,8 @@ export interface BuildEnvironmentOptions {
    * Another special value is 'esnext' - which only performs minimal transpiling
    * (for minification compat).
    *
-   * For custom targets, see https://esbuild.github.io/api/#target and
-   * https://esbuild.github.io/content-types/#javascript for more details.
+   * For custom targets, see the Oxc Transformer docs for more details:
+   * https://oxc.rs/docs/guide/usage/transformer/lowering#target
    * @default 'baseline-widely-available'
    */
   target?: 'baseline-widely-available' | EsbuildTarget | false
@@ -152,8 +160,8 @@ export interface BuildEnvironmentOptions {
   cssCodeSplit?: boolean
   /**
    * An optional separate target for CSS minification.
-   * As esbuild only supports configuring targets to mainstream
-   * browsers, users may need this option when they are targeting
+   * As targets can only be configured for mainstream browsers,
+   * users may need this option when they are targeting
    * a niche browser that comes with most modern JavaScript features
    * but has poor CSS support, e.g. Android WeChat WebView, which
    * doesn't support the #RGBA syntax.
@@ -534,6 +542,7 @@ export function resolveBuildPlugins(config: ResolvedConfig): {
   return {
     pre: [
       ...(isBuild && !config.isWorker ? [prepareOutDirPlugin()] : []),
+      ...(isBuild ? [renderBuiltImportsPlugin()] : []),
       perEnvironmentPlugin(
         'vite:rollup-options-plugins',
         async (environment) => {
@@ -694,6 +703,9 @@ export function resolveRolldownOptions(
     experimental: {
       ...options.rolldownOptions.experimental,
       viteMode: true,
+      importAttributes:
+        environment.config.experimental.importAttributes ||
+        options.rolldownOptions.experimental?.importAttributes,
       chunkImportMap: options.chunkImportMap
         ? {
             ...(typeof options.rolldownOptions.experimental?.chunkImportMap ===
@@ -901,18 +913,19 @@ async function buildEnvironment(
         },
       })
 
-      watcher.on('event', (event) => {
+      watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_START') {
           logger.info(colors.cyan(`\nbuild started...`))
           chunkMetadataMap.clearResetChunks()
         } else if (event.code === 'BUNDLE_END') {
-          event.result.close()
+          await event.result.close()
           logger.info(colors.cyan(`built in ${event.duration}ms.`))
         } else if (event.code === 'ERROR') {
           const e = event.error
           enhanceRollupError(e)
           clearLine()
           logger.error(e.message, { error: e })
+          await event.result.close()
         }
       })
 
@@ -1309,6 +1322,14 @@ export function injectEnvironmentToHooks(
   plugin: Plugin,
 ): Plugin {
   const { resolveId, load, transform } = plugin
+  const ssr = environment.config.consumer === 'server'
+  const topLevelConfig = environment.getTopLevelConfig()
+  const warnSsrConfig = isFutureDeprecationEnabled(
+    topLevelConfig,
+    'removePluginHookSsrArgument',
+  )
+    ? topLevelConfig
+    : undefined
 
   // the plugin can be a class instance (e.g. native plugins)
   const clone: Plugin = Object.assign(
@@ -1323,16 +1344,26 @@ export function injectEnvironmentToHooks(
           environment,
           resolveId,
           plugin.name,
+          ssr,
+          warnSsrConfig,
         )
         break
       case 'load':
-        clone[hook] = wrapEnvironmentLoad(environment, load, plugin.name)
+        clone[hook] = wrapEnvironmentLoad(
+          environment,
+          load,
+          plugin.name,
+          ssr,
+          warnSsrConfig,
+        )
         break
       case 'transform':
         clone[hook] = wrapEnvironmentTransform(
           environment,
           transform,
           plugin.name,
+          ssr,
+          warnSsrConfig,
         )
         break
       default:
@@ -1401,6 +1432,8 @@ function wrapEnvironmentResolveId(
   environment: Environment,
   hook: Plugin['resolveId'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['resolveId'] {
   if (!hook) return
 
@@ -1410,7 +1443,7 @@ function wrapEnvironmentResolveId(
       injectEnvironmentInContext(this, environment),
       id,
       importer,
-      injectSsrFlag(options, environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1425,15 +1458,17 @@ function wrapEnvironmentLoad(
   environment: Environment,
   hook: Plugin['load'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['load'] {
   if (!hook) return
 
   const fn = getHookHandler(hook)
-  const handler: Plugin['load'] = function (id, ...args) {
+  const handler: Plugin['load'] = function (id, options) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       id,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1448,16 +1483,18 @@ function wrapEnvironmentTransform(
   environment: Environment,
   hook: Plugin['transform'] | undefined,
   pluginName: string,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
 ): Plugin['transform'] {
   if (!hook) return
 
   const fn = getHookHandler(hook)
-  const handler: Plugin['transform'] = function (code, importer, ...args) {
+  const handler: Plugin['transform'] = function (code, importer, options) {
     return fn.call(
       injectEnvironmentInContext(this, environment),
       code,
       importer,
-      injectSsrFlag(args[0], environment, pluginName),
+      injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
   }
 
@@ -1490,8 +1527,12 @@ function wrapEnvironmentHook<HookName extends keyof Plugin>(
     if (hookName === 'augmentChunkHash') {
       injectChunkMetadata(chunkMetadataMap, args[0])
     }
-    if (hookName === 'generateBundle' || hookName === 'writeBundle') {
-      const bundle = args[1] as OutputBundle
+    if (
+      hookName === 'renderBundle' ||
+      hookName === 'generateBundle' ||
+      hookName === 'writeBundle'
+    ) {
+      const bundle = args[1] as RenderedBundle | OutputBundle
       for (const chunk of Object.values(bundle)) {
         injectChunkMetadata(chunkMetadataMap, chunk)
       }
@@ -1539,38 +1580,99 @@ function injectEnvironmentInContext<Context extends MinimalPluginContext>(
   return context
 }
 
-function injectSsrFlag<T extends Record<string, any>>(
-  options: T | undefined,
-  environment: Environment,
+function defineDeprecatedSsr(
+  target: Record<string, any>,
+  initialSsr: boolean,
+  topLevelConfig: ResolvedConfig,
+  pluginName: string,
+) {
+  let ssr = initialSsr
+  Object.defineProperty(target, 'ssr', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      warnFutureDeprecation(
+        topLevelConfig,
+        'removePluginHookSsrArgument',
+        `Used in plugin "${pluginName}".`,
+      )
+      return ssr
+    },
+    set(v) {
+      ssr = v
+    },
+  })
+}
+
+function cloneOptionsWithSsr<T extends Record<string, any>>(
+  options: T,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
   pluginName: string,
 ): T & { ssr?: boolean } {
-  let ssr = environment.config.consumer === 'server'
-  const newOptions = { ...options, ssr } as T & {
-    ssr?: boolean
+  const newOptions = {} as T & { ssr?: boolean }
+  // spreading the options would drop non-enumerable properties (e.g. the lazy
+  // `magicString` and `ast` getters rolldown attaches to the transform meta),
+  // so copy the property descriptors instead. Plain data properties are
+  // assigned directly because `Object.getOwnPropertyDescriptors` +
+  // `Object.defineProperties` is several times slower on this hot path.
+  let hasSsr = false
+  for (const key of Reflect.ownKeys(options)) {
+    if (key === 'ssr') {
+      newOptions.ssr = ssr
+      hasSsr = true
+      continue
+    }
+    const descriptor = Reflect.getOwnPropertyDescriptor(options, key)!
+    if (
+      descriptor.writable &&
+      descriptor.enumerable &&
+      descriptor.configurable &&
+      key !== '__proto__'
+    ) {
+      ;(newOptions as any)[key] = descriptor.value
+    } else {
+      Object.defineProperty(newOptions, key, descriptor)
+    }
   }
-
-  if (
-    isFutureDeprecationEnabled(
-      environment?.getTopLevelConfig(),
-      'removePluginHookSsrArgument',
-    )
-  ) {
-    Object.defineProperty(newOptions, 'ssr', {
-      get() {
-        warnFutureDeprecation(
-          environment?.getTopLevelConfig(),
-          'removePluginHookSsrArgument',
-          `Used in plugin "${pluginName}".`,
-        )
-        return ssr
-      },
-      set(v) {
-        ssr = v
-      },
-    })
+  if (!hasSsr) {
+    newOptions.ssr = ssr
   }
-
+  if (warnSsrConfig) {
+    defineDeprecatedSsr(newOptions, ssr, warnSsrConfig, pluginName)
+  }
   return newOptions
+}
+
+function injectSsrFlag<T extends Record<string, any>>(
+  options: T | undefined,
+  ssr: boolean,
+  warnSsrConfig: ResolvedConfig | undefined,
+  pluginName: string,
+): T & { ssr?: boolean } {
+  if (!options) {
+    if (!warnSsrConfig) return { ssr } as T & { ssr?: boolean }
+    const newOptions = {} as T & { ssr?: boolean }
+    defineDeprecatedSsr(newOptions, ssr, warnSsrConfig, pluginName)
+    return newOptions
+  }
+
+  // Rolldown passes a fresh options object per hook call (with non-enumerable
+  // lazy getters on transform meta), so mutate in place when safe.
+  if (!('ssr' in options)) {
+    try {
+      if (warnSsrConfig) {
+        defineDeprecatedSsr(options, ssr, warnSsrConfig, pluginName)
+      } else {
+        ;(options as Record<string, any>).ssr = ssr
+      }
+      return options as T & { ssr?: boolean }
+    } catch {
+      // non-extensible options object
+    }
+  }
+
+  return cloneOptionsWithSsr(options, ssr, warnSsrConfig, pluginName)
 }
 
 /*
@@ -1595,9 +1697,9 @@ function escapeId(id: string): string {
 
 const getResolveUrl = (path: string, URL = 'URL') => `new ${URL}(${path}).href`
 
-const getRelativeUrlFromDocument = (relativePath: string, umd = false) =>
+const getRelativeUrlFromDocument = (relativeUrl: string, umd = false) =>
   getResolveUrl(
-    `'${escapeId(partialEncodeURIPath(relativePath))}', ${
+    `'${escapeId(relativeUrl)}', ${
       umd ? `typeof document === 'undefined' ? location.href : ` : ''
     }document.currentScript && document.currentScript.tagName.toUpperCase() === 'SCRIPT' && document.currentScript.src || document.baseURI`,
   )
@@ -1608,9 +1710,12 @@ const getFileUrlFromFullPath = (path: string) =>
 const getFileUrlFromRelativePath = (path: string) =>
   getFileUrlFromFullPath(`__dirname + '/${escapeId(path)}'`)
 
+const getFileUrlFromRelativeUrl = (url: string) =>
+  getResolveUrl(`'${escapeId(url)}', ${getFileUrlFromFullPath('__filename')}`)
+
 const relativeUrlMechanisms: Record<
   InternalModuleFormat,
-  (relativePath: string) => string
+  (relativePath: string, encoded?: boolean) => string
 > = {
   // amd: (relativePath) => {
   //   if (relativePath[0] !== '.') relativePath = './' + relativePath
@@ -1618,34 +1723,44 @@ const relativeUrlMechanisms: Record<
   //     `require.toUrl('${escapeId(relativePath)}'), document.baseURI`,
   //   )
   // },
-  cjs: (relativePath) =>
-    `(typeof document === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath)})`,
-  es: (relativePath) =>
+  cjs: (relativePath, encoded) =>
+    `(typeof document === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath))})`,
+  es: (relativePath, encoded) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', import.meta.url`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', import.meta.url`,
     ),
-  iife: (relativePath) => getRelativeUrlFromDocument(relativePath),
+  iife: (relativePath, encoded) =>
+    getRelativeUrlFromDocument(
+      encoded ? relativePath : partialEncodeURIPath(relativePath),
+    ),
   // NOTE: make sure rollup generate `module` params
   // system: (relativePath) =>
   //   getResolveUrl(
   //     `'${escapeId(partialEncodeURIPath(relativePath))}', module.meta.url`,
   //   ),
-  umd: (relativePath) =>
-    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${getFileUrlFromRelativePath(
-      relativePath,
-    )} : ${getRelativeUrlFromDocument(relativePath, true)})`,
+  umd: (relativePath, encoded) =>
+    `(typeof document === 'undefined' && typeof location === 'undefined' ? ${
+      encoded
+        ? getFileUrlFromRelativeUrl(relativePath)
+        : getFileUrlFromRelativePath(relativePath)
+    } : ${getRelativeUrlFromDocument(encoded ? relativePath : partialEncodeURIPath(relativePath), true)})`,
 }
 /* end of copy */
 
 const customRelativeUrlMechanisms = {
   ...relativeUrlMechanisms,
-  'worker-iife': (relativePath) =>
+  'worker-iife': (relativePath, encoded = false) =>
     getResolveUrl(
-      `'${escapeId(partialEncodeURIPath(relativePath))}', self.location.href`,
+      `'${escapeId(encoded ? relativePath : partialEncodeURIPath(relativePath))}', self.location.href`,
     ),
-} as const satisfies Record<string, (relativePath: string) => string>
+} as const satisfies Record<
+  string,
+  (relativePath: string, encoded?: boolean) => string
+>
 
 export type RenderBuiltAssetUrl = (
   filename: string,
@@ -1694,6 +1809,39 @@ export function toOutputFilePathInJS(
     return toRelative(filename, hostId)
   }
   return joinUrlSegments(decodedBase, filename)
+}
+
+export function renderAssetOutputUrlInJS(
+  context: PluginContext,
+  filename: string,
+  postfix: string,
+  type: 'asset' | 'public',
+  hostId: string,
+  format: InternalModuleFormat,
+): string | { runtime: string } {
+  const { environment } = context
+  const isWorker = environment.config.isWorker
+  const rendered = renderBuiltAssetUrl(
+    context,
+    filename,
+    postfix,
+    { type, hostId, hostType: 'js' },
+    relativeBuiltUrl,
+  )
+  if (rendered !== undefined) {
+    if (!isRelativeBuiltUrl(rendered)) return rendered
+    const formatKey = isWorker && format === 'iife' ? 'worker-iife' : format
+    return { runtime: customRelativeUrlMechanisms[formatKey](rendered, true) }
+  }
+  const url = toOutputFilePathInJS(
+    environment,
+    filename + postfix,
+    type,
+    hostId,
+    'js',
+    createToImportMetaURLBasedRelativeRuntime(format, isWorker),
+  )
+  return typeof url === 'string' ? encodeURIPath(url) : url
 }
 
 export function createToImportMetaURLBasedRelativeRuntime(
@@ -1890,7 +2038,7 @@ export async function createBuilder(
           configBuilderBuildAppCalled = true
           await configBuilder.buildApp(builder)
         }
-        const handler = getHookHandler(hook)
+        const handler = getPluginHookHandler(p, 'buildApp')
         await handler.call(pluginContext, builder)
       }
       if (!configBuilderBuildAppCalled) {

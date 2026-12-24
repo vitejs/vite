@@ -12,8 +12,8 @@
   "devDependencies": {
     "less": "^4.9.1",
     "lightningcss": "^1.33.0",
-    "magic-string": "^1.4.5",
-    "sass": "^1.108.1",
+    "magic-string": "^1.5.1",
+    "sass": "^2.3.0",
     "stylus": "^0.64.0",
     "sugarss": "^5.0.2"
   }

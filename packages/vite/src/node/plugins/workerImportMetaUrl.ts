@@ -9,17 +9,16 @@ import type { ResolvedConfig } from '../config'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Plugin } from '../plugin'
-import { evalValue, injectQuery, transformStableResult } from '../utils'
-import { fileToUrl, toOutputFilePathInJSForBundledDev } from './asset'
+import { evalValue, transformStableResult } from '../utils'
+import { toOutputFilePathInJSForBundledDev } from './asset'
 import { hasViteIgnoreRE } from './importAnalysis'
 import type { InternalResolveOptions } from './resolve'
 import { tryFsResolve } from './resolve'
 import type { WorkerType } from './worker'
 import {
-  WORKER_FILE_ID,
   emitWorkerAssetsForBundledDev,
-  recordWorkerReference,
   generateWorkerEntryUrlExpr,
+  workerFileToDevUrl,
   workerFileToUrl,
 } from './worker'
 
@@ -84,14 +83,14 @@ function extractWorkerTypeFromAst(
     throw err(
       'Expected object spread to be used before the definition of the type property. ' +
         'Vite needs a static value for the type property to correctly infer it.',
-      optsStartIndex,
+      optsStartIndex + expression.properties[lastSpreadElementIndex].start - 1,
     )
   }
 
-  if (typeProperty?.value.type !== 'Literal') {
+  if (!typeProperty || typeProperty.value.type !== 'Literal') {
     throw err(
       'Expected worker options type property to be a literal value.',
-      optsStartIndex,
+      optsStartIndex + (typeProperty?.value.start ?? expression.start) - 1,
     )
   }
 
@@ -107,10 +106,24 @@ async function parseWorkerOptions(
   try {
     opts = evalValue<WorkerOptions>(rawOpts)
   } catch {
-    const optsNode = (
-      (await parseAstAsync(`(${rawOpts})`))
-        .body[0] as ESTree.ExpressionStatement
-    ).expression
+    let optsNode: ESTree.Expression
+    try {
+      optsNode = (
+        (await parseAstAsync(`(${rawOpts})`))
+          .body[0] as ESTree.ExpressionStatement
+      ).expression
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error != null &&
+        'pos' in error &&
+        typeof error.pos === 'number'
+      ) {
+        const pos = error.pos
+        ;(error as RollupError).pos = pos + optsStartIndex - 1
+      }
+      throw error
+    }
 
     const type = extractWorkerTypeFromAst(optsNode, optsStartIndex)
     if (type) {
@@ -275,15 +288,9 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
           } else {
             let builtUrlExpr: string
             if (isBundled) {
-              recordWorkerReference(
-                config,
-                config.bundleChain.at(-1),
-                cleanUrl(file),
-                id,
-              )
-              const result = await workerFileToUrl(config, file)
+              const result = await workerFileToUrl(this.environment, file, id)
               if (this.environment.config.command === 'serve') {
-                emitWorkerAssetsForBundledDev(this, config)
+                emitWorkerAssetsForBundledDev(this)
                 builtUrlExpr = JSON.stringify(
                   toOutputFilePathInJSForBundledDev(
                     this.environment,
@@ -291,18 +298,19 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
                   ),
                 )
               } else {
-                builtUrlExpr = generateWorkerEntryUrlExpr(this, config, result)
+                builtUrlExpr = generateWorkerEntryUrlExpr(this, result)
               }
               for (const file of result.watchedFiles) {
                 this.addWatchFile(file)
               }
             } else {
-              builtUrlExpr = await fileToUrl(this, cleanUrl(file), 'string')
-              builtUrlExpr = injectQuery(
-                `${builtUrlExpr}${queryPostfix}`,
-                `${WORKER_FILE_ID}&type=${workerType}`,
+              const url = await workerFileToDevUrl(
+                this,
+                cleanUrl(file),
+                queryPostfix,
+                workerType,
               )
-              builtUrlExpr = JSON.stringify(builtUrlExpr)
+              builtUrlExpr = JSON.stringify(url)
             }
             s.update(
               expStart,
