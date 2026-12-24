@@ -10,6 +10,8 @@ import type {
 } from 'parse5'
 import colors from 'picocolors'
 import type {
+  MinimalPluginContext,
+  NormalizedOutputOptions,
   OutputAsset,
   OutputBundle,
   OutputChunk,
@@ -432,6 +434,12 @@ export function getCssFilesForChunk(
 
   return filteredFiles
 }
+
+// The HTML files that the chunk import map is inlined into, for each output
+const importMapInlinedHtmlFiles = new WeakMap<
+  NormalizedOutputOptions,
+  string[]
+>()
 
 /**
  * Compiles index.html into an entry js module
@@ -958,6 +966,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
             chunk.type === 'asset' && chunk.names.includes(sharedCssBundleName),
         ) as OutputAsset | undefined)
 
+      const htmlFileNames: string[] = []
       for (const [normalizedId, html] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
           path.relative(config.root, normalizedId),
@@ -1139,12 +1148,47 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           fileName: shortEmitName,
           source: result,
         })
+        htmlFileNames.push(shortEmitName)
+      }
+
+      // `postImportMapHook` inlined the chunk import map into every HTML file
+      if (
+        htmlFileNames.length > 0 &&
+        config.command === 'build' &&
+        this.environment.config.build.chunkImportMap
+      ) {
+        importMapInlinedHtmlFiles.set(options, htmlFileNames)
       }
 
       for (const fileName of inlineEntryChunk) {
         // all imports from entry have been inlined to html, prevent rollup from outputting it
         delete bundle[fileName]
       }
+    },
+  }
+}
+
+/**
+ * Removes the chunk import map file once it is inlined into the HTML files.
+ * This is a `post` hook added after the user plugins, so that Vite and the
+ * user plugins can still read the import map in `generateBundle`.
+ */
+export function removeInlinedImportMapPlugin(): Plugin {
+  return {
+    name: 'vite:remove-inlined-import-map',
+    applyToEnvironment(environment) {
+      return !!environment.config.build.chunkImportMap
+    },
+    generateBundle: {
+      order: 'post',
+      handler(options, bundle) {
+        const htmlFileNames = importMapInlinedHtmlFiles.get(options)
+        importMapInlinedHtmlFiles.delete(options)
+        // keep the file if a plugin removed the HTML files that have it inlined
+        if (htmlFileNames?.some((fileName) => bundle[fileName])) {
+          delete bundle[getImportMapFilename(this.environment.config)]
+        }
+      },
     },
   }
 }
@@ -1274,9 +1318,12 @@ export function postImportMapHook(
 ): IndexHtmlTransformHook {
   const decoder = new TextDecoder()
   return function (html, { bundle }) {
-    const chunkImportMapEnabled =
-      config.command === 'build' &&
-      config.environments.client.build.chunkImportMap
+    // in build, `this` is the context of the environment being built
+    const environmentConfig =
+      config.command === 'build'
+        ? (this as MinimalPluginContext).environment.config
+        : undefined
+    const chunkImportMapEnabled = environmentConfig?.build.chunkImportMap
 
     if (importMapAppendRE.test(html)) {
       let importMap: string | undefined
@@ -1303,7 +1350,7 @@ export function postImportMapHook(
     if (chunkImportMapEnabled) {
       const nonce = config.html?.cspNonce
       const importMap = bundle![
-        getImportMapFilename(config.environments.client)
+        getImportMapFilename(environmentConfig)
       ] as OutputAsset
       const importMapHtml = serializeTag({
         tag: 'script',
