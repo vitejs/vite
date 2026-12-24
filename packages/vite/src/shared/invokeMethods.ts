@@ -60,6 +60,12 @@ export interface ViteFetchResult {
    * @experimental
    */
   rolldownModuleId?: string
+  /**
+   * The HMR generation of the output this chunk is from. The runner starts
+   * Rolldown's runtime at it.
+   * @experimental
+   */
+  rolldownGeneration?: number
 }
 
 export type InvokeSendData<
@@ -96,8 +102,6 @@ export type InvokeMethods = {
     >
   >
 
-  resetBundledDevClient: (
-    oldClientId: string,
-    newClientId: string,
-  ) => Promise<void>
+  /** waits until the output is fresh, before a runner fetches its entry again */
+  resetBundledDevClient: () => Promise<void>
 }

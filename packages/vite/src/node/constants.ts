@@ -10,6 +10,7 @@ export const ROLLUP_HOOKS: RollupPluginHooks[] = [
   'renderStart',
   'renderError',
   'renderChunk',
+  'renderBundle',
   'writeBundle',
   'generateBundle',
   'banner',

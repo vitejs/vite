@@ -52,3 +52,7 @@ function testConsoleError() {
     'done',
   )
 }
+
+document.getElementById('test-lazy-error').addEventListener('click', () => {
+  import('./lazy-error').then(({ throwLazyError }) => throwLazyError())
+})

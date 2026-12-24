@@ -269,7 +269,7 @@ describe('indexHtml middleware — browser request resolution', () => {
       mod.lastHMRTimestamp = 1234567890123
       server.environments.client.safeModulePaths.clear()
       const warmupRequest = vi
-        .spyOn(server, 'warmupRequest')
+        .spyOn(server.environments.client, 'warmupRequest')
         .mockResolvedValue(undefined)
 
       const transformed = await server.transformIndexHtml(
@@ -296,7 +296,7 @@ describe('indexHtml middleware — browser request resolution', () => {
     mod.lastHMRTimestamp = 1234567890123
     server.environments.client.safeModulePaths.clear()
     const warmupRequest = vi
-      .spyOn(server, 'warmupRequest')
+      .spyOn(server.environments.client, 'warmupRequest')
       .mockResolvedValue(undefined)
 
     const transformed = await server.transformIndexHtml(
@@ -315,7 +315,7 @@ describe('indexHtml middleware — browser request resolution', () => {
       base: '/ui/',
     })
     const warmupRequest = vi
-      .spyOn(server, 'warmupRequest')
+      .spyOn(server.environments.client, 'warmupRequest')
       .mockResolvedValue(undefined)
 
     await server.transformIndexHtml(
@@ -333,7 +333,7 @@ describe('indexHtml middleware — browser request resolution', () => {
       publicDir: path.join(FIXTURE_DIR, 'base-root/src'),
     })
     const warmupRequest = vi
-      .spyOn(server, 'warmupRequest')
+      .spyOn(server.environments.client, 'warmupRequest')
       .mockResolvedValue(undefined)
 
     await server.transformIndexHtml(
@@ -535,7 +535,7 @@ describe('indexHtml middleware — safe module paths', () => {
         },
       ],
     })
-    const warmupRequest = vi.spyOn(server, 'warmupRequest')
+    const warmupRequest = vi.spyOn(server.environments.client, 'warmupRequest')
 
     await server.transformIndexHtml(
       '/index.html',
