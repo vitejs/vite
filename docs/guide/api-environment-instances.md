@@ -1,3 +1,21 @@
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  server: {
+    // Expose on all LAN interfaces (or set a specific IPv4 string like '192.168.1.50')
+    host: true,
+    port: 5173,
+    // Optional: fail instead of silently jumping to 5174 if busy
+    strictPort: true,
+    hmr: {
+      protocol: 'ws',
+      // Match your computer's LAN IPv4 address if auto-detection fails
+      host: '192.168.1.50',
+      port: 5173,
+      clientPort: 5173,
+    },
+  },
+})
 # Using `Environment` Instances
 
 :::info Release Candidate
