@@ -13,7 +13,7 @@ test('index js', async () => {
   await expect.poll(() => page.textContent('.js')).toBe('js: ok')
 })
 
-test('importmap', async () => {
+test('preserves the authored import map', async () => {
   await expect
     .poll(() => page.textContent('.importmap'))
     .toContain('"/foo": "/bar"')
