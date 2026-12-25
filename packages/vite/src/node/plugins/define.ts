@@ -2,6 +2,7 @@ import { transformSync } from 'rolldown/utils'
 import type { ResolvedConfig } from '../config'
 import type { Environment } from '../environment'
 import type { Plugin } from '../plugin'
+import { getModuleTypeFromId, isJsModuleType } from '../server/moduleType'
 import { escapeRegex, isCSSRequest } from '../utils'
 import { isHTMLRequest } from './html'
 
@@ -135,7 +136,7 @@ export function definePlugin(config: ResolvedConfig): Plugin {
     },
 
     transform: {
-      handler(code, id) {
+      handler(code, id, options) {
         if (this.environment.config.consumer === 'client') {
           // for dev we inject actual global defines in the vite client to
           // avoid the transform cost. see the `clientInjection` and
@@ -143,10 +144,20 @@ export function definePlugin(config: ResolvedConfig): Plugin {
           return
         }
 
+        const moduleType = options?.moduleType
+        if (moduleType !== undefined && !isJsModuleType(moduleType)) {
+          return
+        }
+
+        const isCssOverriddenToJs =
+          !this.environment.config.isBundled &&
+          moduleType === 'js' &&
+          getModuleTypeFromId(options?.rawId ?? id) === 'css'
+
         if (
           // exclude html, css and static assets for performance
           isHTMLRequest(id) ||
-          isCSSRequest(id) ||
+          (isCSSRequest(id) && !isCssOverriddenToJs) ||
           isNonJsRequest(id) ||
           config.assetsInclude(id)
         ) {

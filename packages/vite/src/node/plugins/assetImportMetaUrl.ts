@@ -8,6 +8,7 @@ import { CLIENT_ENTRY } from '../constants'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Plugin } from '../plugin'
+import { isJsModuleType } from '../server/moduleType'
 import {
   injectQuery,
   isDataUrl,
@@ -61,7 +62,13 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
         },
         code: assetImportMetaUrlRE,
       },
-      async handler(code, id) {
+      async handler(code, id, options) {
+        if (
+          options?.moduleType !== undefined &&
+          !isJsModuleType(options.moduleType)
+        ) {
+          return
+        }
         let s: MagicString | undefined
         const re = new RegExp(assetImportMetaUrlRE)
         const cleanString = stripLiteral(code)

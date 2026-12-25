@@ -24,6 +24,7 @@ import type {
   RenderedModule,
   RollupError,
   SourceMapInput,
+  TransformPluginContext as RolldownTransformPluginContext,
 } from 'rolldown'
 import type Sass from 'sass'
 import type Stylus from 'stylus'
@@ -70,7 +71,7 @@ import { findNearestMainPackageData } from '../packages'
 import type { Plugin } from '../plugin'
 import { checkPublicFile } from '../publicDir'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
-import { isModuleTypeOverride } from '../server/moduleType'
+import { getModuleTypeFromId, isModuleTypeOverride } from '../server/moduleType'
 import type { TransformPluginContext } from '../server/pluginContainer'
 import { searchForWorkspaceRoot } from '../server/searchRoot'
 import { getCodeWithSourcemap, injectSourcesContent } from '../server/sourcemap'
@@ -367,6 +368,37 @@ function encodePublicUrlsInCSS(config: ResolvedConfig) {
 const cssUrlAssetRE = /__VITE_CSS_URL__([\da-f]+)__/g
 const cssLocalFragmentRE = /(['"]?)__VITE_CSS_LOCAL_FRAGMENT__([\da-f]+)__\1/g
 
+const cssModuleTypeIds = new WeakMap<ResolvedConfig, Set<string>>()
+const cssSkippedIds = new WeakMap<ResolvedConfig, Set<string>>()
+
+function shouldSkipCssForModuleType(
+  moduleType: string | undefined,
+  rawId: string,
+  isBundled: boolean,
+): boolean {
+  if (moduleType === undefined || moduleType === 'css') return false
+  // In bundled builds, `.css` defaults to `moduleType: 'js'` via `build.ts`
+  // `moduleTypes: { '.css': 'js' }`, and preprocessor/query CSS files also
+  // default to `'js'`. In unbundled dev, plain `.css` files start as `'css'`,
+  // so receiving `'js'` means a plugin explicitly converted them to JS.
+  if (moduleType === 'js') {
+    return !isBundled && getModuleTypeFromId(rawId) === 'css'
+  }
+  return true
+}
+
+function getOrCreateConfigIdSet(
+  map: WeakMap<ResolvedConfig, Set<string>>,
+  config: ResolvedConfig,
+): Set<string> {
+  let set = map.get(config)
+  if (!set) {
+    set = new Set()
+    map.set(config, set)
+  }
+  return set
+}
+
 /**
  * Plugin applied before user plugins
  */
@@ -389,7 +421,95 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
     })
   }
 
-  return {
+  async function handleCssTransform(
+    ctx: RolldownTransformPluginContext,
+    raw: string,
+    id: string,
+  ) {
+    const { environment } = ctx
+
+    const urlResolver: CssUrlResolver = async (url, importer) => {
+      // a `%` that doesn't start an escape sequence (e.g. `url(100%.png)`)
+      // is kept as is, like browsers do
+      const decodedUrl = decodeURIIfPossible(url) ?? url
+      if (checkPublicFile(decodedUrl, config)) {
+        if (encodePublicUrlsInCSS(config)) {
+          return [publicFileToBuiltUrl(decodedUrl, config), undefined]
+        } else {
+          const base = joinUrlSegments(config.server.origin ?? '', config.base)
+          return [joinUrlSegments(base, decodedUrl), undefined]
+        }
+      }
+      // Preserve the leading # when resolving package imports.
+      const [id, fragment] =
+        decodedUrl[0] === '#' ? [decodedUrl] : decodedUrl.split('#')
+      let resolved = await resolveCssUrl(idResolver, environment, id, importer)
+      if (resolved) {
+        if (environment.mode === 'dev') {
+          environment.safeModulePaths.addId(resolved)
+        }
+        if (fragment) resolved += '#' + fragment
+        let url = await fileToUrl(ctx, resolved, 'string')
+        // Inherit HMR timestamp if this asset was invalidated
+        if (!url.startsWith('data:') && ctx.environment.mode === 'dev') {
+          const mod = [
+            ...(ctx.environment.moduleGraph.getModulesByFile(resolved) ?? []),
+          ].find((mod) => mod.type === 'asset')
+          if (mod?.lastHMRTimestamp) {
+            url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
+          }
+        }
+        return [url, cleanUrl(resolved)]
+      }
+      if (config.command === 'build' && decodedUrl[0] !== '#') {
+        const isExternal = config.build.rolldownOptions.external
+          ? resolveUserExternal(
+              config.build.rolldownOptions.external,
+              decodedUrl, // use URL as id since id could not be resolved
+              id,
+              false,
+            )
+          : false
+
+        if (!isExternal) {
+          // #9800 If we cannot resolve the css url, leave a warning.
+          config.logger.warnOnce(
+            `\n${decodedUrl} referenced in ${id} didn't resolve at build time, it will remain unchanged to be resolved at runtime`,
+          )
+        }
+      }
+      return [url, undefined]
+    }
+
+    const {
+      code: css,
+      modules,
+      deps,
+      map,
+    } = await compileCSS(
+      environment,
+      id,
+      raw,
+      preprocessorWorkerController!,
+      urlResolver,
+    )
+    if (modules) {
+      moduleCache.set(id, modules)
+    }
+
+    if (deps) {
+      for (const file of deps) {
+        ctx.addWatchFile(file)
+      }
+    }
+
+    return {
+      code: css,
+      map: map ?? null,
+    }
+  }
+
+  const mainCssPlugin: Plugin = {
     name: 'vite:css',
 
     buildStart() {
@@ -437,11 +557,13 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
                     'hex',
                   )}__"`,
                 map: { mappings: '' },
+                moduleType: 'js',
               }
             }
             return {
               code: `export { default } from ${JSON.stringify(id)}`,
               map: { mappings: '' },
+              moduleType: 'js',
             }
           }
         }
@@ -454,99 +576,42 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
+      async handler(raw, id, options) {
+        if (
+          isModuleTypeOverride(options.attributes.type) ||
+          shouldSkipCssForModuleType(
+            options.moduleType,
+            options.rawId ?? id,
+            this.environment.config.isBundled,
+          )
+        ) {
+          return
+        }
+        return handleCssTransform(this, raw, id)
+      },
+    },
+  }
+
+  const cssModuleTypePlugin: Plugin = {
+    name: 'vite:css-module-type',
+    transform: {
+      filter: {
+        id: {
+          exclude: [CSS_LANGS_RE, commonjsProxyRE, SPECIAL_QUERY_RE],
+        },
+        moduleType: ['css'],
+      },
       async handler(raw, id, { attributes }) {
         if (isModuleTypeOverride(attributes.type)) return
-        const { environment } = this
-
-        const urlResolver: CssUrlResolver = async (url, importer) => {
-          // a `%` that doesn't start an escape sequence (e.g. `url(100%.png)`)
-          // is kept as is, like browsers do
-          const decodedUrl = decodeURIIfPossible(url) ?? url
-          if (checkPublicFile(decodedUrl, config)) {
-            if (encodePublicUrlsInCSS(config)) {
-              return [publicFileToBuiltUrl(decodedUrl, config), undefined]
-            } else {
-              const base = joinUrlSegments(
-                config.server.origin ?? '',
-                config.base,
-              )
-              return [joinUrlSegments(base, decodedUrl), undefined]
-            }
-          }
-          // Preserve the leading # when resolving package imports.
-          const [id, fragment] =
-            decodedUrl[0] === '#' ? [decodedUrl] : decodedUrl.split('#')
-          let resolved = await resolveCssUrl(
-            idResolver,
-            environment,
-            id,
-            importer,
-          )
-          if (resolved) {
-            if (environment.mode === 'dev') {
-              environment.safeModulePaths.addId(resolved)
-            }
-            if (fragment) resolved += '#' + fragment
-            let url = await fileToUrl(this, resolved, 'string')
-            // Inherit HMR timestamp if this asset was invalidated
-            if (!url.startsWith('data:') && this.environment.mode === 'dev') {
-              const mod = [
-                ...(this.environment.moduleGraph.getModulesByFile(resolved) ??
-                  []),
-              ].find((mod) => mod.type === 'asset')
-              if (mod?.lastHMRTimestamp) {
-                url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
-              }
-            }
-            return [url, cleanUrl(resolved)]
-          }
-          if (config.command === 'build' && decodedUrl[0] !== '#') {
-            const isExternal = config.build.rolldownOptions.external
-              ? resolveUserExternal(
-                  config.build.rolldownOptions.external,
-                  decodedUrl, // use URL as id since id could not be resolved
-                  id,
-                  false,
-                )
-              : false
-
-            if (!isExternal) {
-              // #9800 If we cannot resolve the css url, leave a warning.
-              config.logger.warnOnce(
-                `\n${decodedUrl} referenced in ${id} didn't resolve at build time, it will remain unchanged to be resolved at runtime`,
-              )
-            }
-          }
-          return [url, undefined]
-        }
-
-        const {
-          code: css,
-          modules,
-          deps,
-          map,
-        } = await compileCSS(
-          environment,
-          id,
-          raw,
-          preprocessorWorkerController!,
-          urlResolver,
-        )
-        if (modules) {
-          moduleCache.set(id, modules)
-        }
-
-        if (deps) {
-          for (const file of deps) {
-            this.addWatchFile(file)
-          }
-        }
-
-        return {
-          code: css,
-          map: map ?? null,
-        }
+        return handleCssTransform(this, raw, id)
       },
+    },
+  }
+
+  return {
+    ...mainCssPlugin,
+    applyToEnvironment() {
+      return [mainCssPlugin, cssModuleTypePlugin]
     },
   }
 }
@@ -616,7 +681,172 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
     return cssBundleName
   }
 
-  return {
+  async function handleCssPostTransform(
+    ctx: RolldownTransformPluginContext,
+    css: string,
+    id: string,
+  ) {
+    css = stripBomTag(css)
+
+    // cache css compile result to map
+    // and then use the cache replace inline-style-flag
+    // when `generateBundle` in vite:build-html plugin and devHtmlHook
+    const inlineCSS = inlineCSSRE.test(id)
+    const isHTMLProxy = htmlProxyRE.test(id)
+    if (inlineCSS && isHTMLProxy) {
+      if (styleAttrRE.test(id)) {
+        css = css.replace(/"/g, '&quot;')
+      } else {
+        if (config.command !== 'serve' && config.build.cssMinify) {
+          css = await minifyCSS(css, config, true, id)
+        }
+        css = css.replace(styleTagCloseRE, '<\\/style')
+      }
+      const index = htmlProxyIndexRE.exec(id)?.[1]
+      if (index == null) {
+        throw new Error(`HTML proxy index in "${id}" not found`)
+      }
+      addToHTMLProxyTransformResult(
+        `${getHash(cleanUrl(id))}_${Number.parseInt(index)}`,
+        css,
+      )
+      return {
+        code: `export default ''`,
+        map: { mappings: '' },
+        moduleType: 'js',
+      }
+    }
+
+    const inlined = inlineRE.test(id)
+    const modules = cssModulesCache.get(config)!.get(id)
+
+    // #6984, #7552
+    // `foo.module.css` => modulesCode
+    // `foo.module.css?inline` => cssContent
+    const modulesCode =
+      modules &&
+      !inlined &&
+      dataToEsm(modules, {
+        namedExports: true,
+        preferConst: true,
+        includeArbitraryNames:
+          isArbitraryModuleNamespaceIdentifierNameSupported(
+            config.build.target,
+          ),
+      })
+
+    if (config.command === 'serve') {
+      const isBundledCssUrl =
+        ctx.environment.config.isBundled && transformOnlyRE.test(id)
+      const getContentWithSourcemap = async (content: string) => {
+        if (ctx.environment.config.dev.sourcemap.css) {
+          const sourcemap = ctx.getCombinedSourcemap()
+          if (sourcemap.mappings) {
+            if (isBundledCssUrl) {
+              sourcemap.sources = sourcemap.sources.map((source) =>
+                source != null && transformOnlyRE.test(source)
+                  ? removeTransformOnlyQuery(source)
+                  : source,
+              )
+            }
+            await injectSourcesContent(sourcemap, cleanUrl(id), config.logger)
+          }
+          return getCodeWithSourcemap('css', content, sourcemap)
+        }
+        return content
+      }
+
+      if (isBundledCssUrl) {
+        const filename = cleanUrl(id)
+        const referenceId = ctx.emitFile({
+          type: 'asset',
+          name: path.basename(filename, path.extname(filename)) + '.css',
+          originalFileName: filename,
+          source: await getContentWithSourcemap(css),
+        })
+        const outputUrl = toOutputFilePathInJSForBundledDev(
+          ctx.environment,
+          ctx.getFileName(referenceId),
+        )
+        return {
+          code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+          map: { mappings: '' },
+          moduleSideEffects: false,
+          moduleType: 'js',
+        }
+      }
+
+      if (isDirectCSSRequest(id)) {
+        return null
+      }
+      if (inlined) {
+        return {
+          code: `export default ${JSON.stringify(css)}`,
+          map: { mappings: '' },
+          moduleType: 'js',
+        }
+      }
+      if (ctx.environment.config.consumer === 'server') {
+        return {
+          code: modulesCode || 'export {}',
+          map: { mappings: '' },
+          moduleType: 'js',
+        }
+      }
+
+      const cssContent = await getContentWithSourcemap(css)
+      const code = [
+        `import { updateStyle as __vite__updateStyle, removeStyle as __vite__removeStyle } from ${JSON.stringify(
+          path.posix.join(config.base, CLIENT_PUBLIC_PATH),
+        )}`,
+        `const __vite__id = ${JSON.stringify(id)}`,
+        `const __vite__css = ${JSON.stringify(cssContent)}`,
+        `__vite__updateStyle(__vite__id, __vite__css)`,
+        // css modules exports change on edit so it can't self accept
+        `${modulesCode || 'import.meta.hot.accept()'}`,
+        `import.meta.hot.prune(() => __vite__removeStyle(__vite__id))`,
+      ].join('\n')
+      return { code, map: { mappings: '' }, moduleType: 'js' }
+    }
+
+    // build CSS handling ----------------------------------------------------
+
+    // record css
+    if (!inlined) {
+      styles.set(id, css)
+    }
+
+    let code: string
+    if (modulesCode) {
+      code = modulesCode
+    } else if (inlined) {
+      let content = css
+      if (config.build.cssMinify) {
+        content = await minifyCSS(content, config, true, id)
+      }
+      code = `export default ${JSON.stringify(content)}`
+    } else {
+      // empty module when it's not a CSS module nor `?inline`
+      code = ''
+    }
+
+    const { cssCodeSplit } = ctx.environment.config.build
+    return {
+      code,
+      map: { mappings: '' },
+      // avoid the css module from being tree-shaken so that we can retrieve
+      // it in renderChunk()
+      moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
+      moduleType: 'js',
+      ...(cssCodeSplit &&
+        !inlined &&
+        !transformOnlyRE.test(id) && {
+          declaredModuleSize: Buffer.byteLength(code) + Buffer.byteLength(css),
+        }),
+    }
+  }
+
+  const mainCssPostPlugin: Plugin = {
     name: 'vite:css-post',
 
     renderStart() {
@@ -637,162 +867,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      async handler(css, id, { attributes }) {
-        if (attributes.type !== undefined) return
-        css = stripBomTag(css)
-
-        // cache css compile result to map
-        // and then use the cache replace inline-style-flag
-        // when `generateBundle` in vite:build-html plugin and devHtmlHook
-        const inlineCSS = inlineCSSRE.test(id)
-        const isHTMLProxy = htmlProxyRE.test(id)
-        if (inlineCSS && isHTMLProxy) {
-          if (styleAttrRE.test(id)) {
-            css = css.replace(/"/g, '&quot;')
-          } else {
-            if (config.command !== 'serve' && config.build.cssMinify) {
-              css = await minifyCSS(css, config, true, id)
-            }
-            css = css.replace(styleTagCloseRE, '<\\/style')
-          }
-          const index = htmlProxyIndexRE.exec(id)?.[1]
-          if (index == null) {
-            throw new Error(`HTML proxy index in "${id}" not found`)
-          }
-          addToHTMLProxyTransformResult(
-            `${getHash(cleanUrl(id))}_${Number.parseInt(index)}`,
-            css,
+      async handler(css, id, options) {
+        if (
+          options.attributes.type !== undefined ||
+          shouldSkipCssForModuleType(
+            options.moduleType,
+            options.rawId ?? id,
+            this.environment.config.isBundled,
           )
-          return {
-            code: `export default ''`,
-            map: { mappings: '' },
+        ) {
+          if (
+            config.command === 'serve' &&
+            !this.environment.config.isBundled
+          ) {
+            getOrCreateConfigIdSet(cssSkippedIds, config).add(id)
           }
+          return
         }
-
-        const inlined = inlineRE.test(id)
-        const modules = cssModulesCache.get(config)!.get(id)
-
-        // #6984, #7552
-        // `foo.module.css` => modulesCode
-        // `foo.module.css?inline` => cssContent
-        const modulesCode =
-          modules &&
-          !inlined &&
-          dataToEsm(modules, {
-            namedExports: true,
-            preferConst: true,
-            includeArbitraryNames:
-              isArbitraryModuleNamespaceIdentifierNameSupported(
-                config.build.target,
-              ),
-          })
-
-        if (config.command === 'serve') {
-          const isBundledCssUrl =
-            this.environment.config.isBundled && transformOnlyRE.test(id)
-          const getContentWithSourcemap = async (content: string) => {
-            if (this.environment.config.dev.sourcemap.css) {
-              const sourcemap = this.getCombinedSourcemap()
-              if (sourcemap.mappings) {
-                if (isBundledCssUrl) {
-                  sourcemap.sources = sourcemap.sources.map((source) =>
-                    source != null && transformOnlyRE.test(source)
-                      ? removeTransformOnlyQuery(source)
-                      : source,
-                  )
-                }
-                await injectSourcesContent(
-                  sourcemap,
-                  cleanUrl(id),
-                  config.logger,
-                )
-              }
-              return getCodeWithSourcemap('css', content, sourcemap)
-            }
-            return content
-          }
-
-          if (isBundledCssUrl) {
-            const filename = cleanUrl(id)
-            const referenceId = this.emitFile({
-              type: 'asset',
-              name: path.basename(filename, path.extname(filename)) + '.css',
-              originalFileName: filename,
-              source: await getContentWithSourcemap(css),
-            })
-            const outputUrl = toOutputFilePathInJSForBundledDev(
-              this.environment,
-              this.getFileName(referenceId),
-            )
-            return {
-              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
-              map: { mappings: '' },
-              moduleSideEffects: false,
-              moduleType: 'js',
-            }
-          }
-
-          if (isDirectCSSRequest(id)) {
-            return null
-          }
-          if (inlined) {
-            return `export default ${JSON.stringify(css)}`
-          }
-          if (this.environment.config.consumer === 'server') {
-            return modulesCode || 'export {}'
-          }
-
-          const cssContent = await getContentWithSourcemap(css)
-          const code = [
-            `import { updateStyle as __vite__updateStyle, removeStyle as __vite__removeStyle } from ${JSON.stringify(
-              path.posix.join(config.base, CLIENT_PUBLIC_PATH),
-            )}`,
-            `const __vite__id = ${JSON.stringify(id)}`,
-            `const __vite__css = ${JSON.stringify(cssContent)}`,
-            `__vite__updateStyle(__vite__id, __vite__css)`,
-            // css modules exports change on edit so it can't self accept
-            `${modulesCode || 'import.meta.hot.accept()'}`,
-            `import.meta.hot.prune(() => __vite__removeStyle(__vite__id))`,
-          ].join('\n')
-          return { code, map: { mappings: '' }, moduleType: 'js' }
+        if (config.command === 'serve' && !this.environment.config.isBundled) {
+          cssSkippedIds.get(config)?.delete(id)
         }
-
-        // build CSS handling ----------------------------------------------------
-
-        // record css
-        if (!inlined) {
-          styles.set(id, css)
-        }
-
-        let code: string
-        if (modulesCode) {
-          code = modulesCode
-        } else if (inlined) {
-          let content = css
-          if (config.build.cssMinify) {
-            content = await minifyCSS(content, config, true, id)
-          }
-          code = `export default ${JSON.stringify(content)}`
-        } else {
-          // empty module when it's not a CSS module nor `?inline`
-          code = ''
-        }
-
-        const { cssCodeSplit } = this.environment.config.build
-        return {
-          code,
-          map: { mappings: '' },
-          // avoid the css module from being tree-shaken so that we can retrieve
-          // it in renderChunk()
-          moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
-          moduleType: 'js',
-          ...(cssCodeSplit &&
-            !inlined &&
-            !transformOnlyRE.test(id) && {
-              declaredModuleSize:
-                Buffer.byteLength(code) + Buffer.byteLength(css),
-            }),
-        }
+        return handleCssPostTransform(this, css, id)
       },
     },
 
@@ -1424,6 +1519,32 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       }
     },
   }
+
+  const cssPostModuleTypePlugin: Plugin = {
+    name: 'vite:css-post-module-type',
+    transform: {
+      filter: {
+        id: {
+          exclude: [CSS_LANGS_RE, commonjsProxyRE, SPECIAL_QUERY_RE],
+        },
+        moduleType: ['css'],
+      },
+      async handler(css, id, { attributes }) {
+        if (attributes.type !== undefined) return
+        if (config.command === 'serve' && !this.environment.config.isBundled) {
+          getOrCreateConfigIdSet(cssModuleTypeIds, config).add(id)
+        }
+        return handleCssPostTransform(this, css, id)
+      },
+    },
+  }
+
+  return {
+    ...mainCssPostPlugin,
+    applyToEnvironment() {
+      return [mainCssPostPlugin, cssPostModuleTypePlugin]
+    },
+  }
 }
 
 export function injectInlinedCSS(
@@ -1468,51 +1589,59 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
       return !environment.config.isBundled
     },
 
-    transform: {
-      filter: {
-        id: {
-          include: CSS_LANGS_RE,
-          exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
-        },
-      },
-      handler(_, id, { attributes }) {
-        if (isModuleTypeOverride(attributes.type)) return
-        const { moduleGraph } = this.environment as DevEnvironment
-        const thisModule = moduleGraph.getModuleById(id)
+    transform(_, id, options) {
+      if (
+        isModuleTypeOverride(options.attributes.type) ||
+        (options.moduleType !== undefined &&
+          options.moduleType !== 'css' &&
+          options.moduleType !== 'js')
+      ) {
+        return
+      }
+      const isCssId =
+        CSS_LANGS_RE.test(id) &&
+        !commonjsProxyRE.test(id) &&
+        !SPECIAL_QUERY_RE.test(id)
+      if (isCssId) {
+        if (cssSkippedIds.get(config)?.has(id)) return
+      } else if (!cssModuleTypeIds.get(config)?.has(id)) {
+        return
+      }
+      const { moduleGraph } = this.environment as DevEnvironment
+      const thisModule = moduleGraph.getModuleById(id)
 
-        // Handle CSS @import dependency HMR and other added modules via this.addWatchFile.
-        // JS-related HMR is handled in the import-analysis plugin.
-        if (thisModule) {
-          // CSS modules cannot self-accept since it exports values
-          const isSelfAccepting =
-            !cssModulesCache.get(config)?.get(id) &&
-            !inlineRE.test(id) &&
-            !htmlProxyRE.test(id)
-          // attached by pluginContainer.addWatchFile
-          const pluginImports = (this as unknown as TransformPluginContext)
-            ._addedImports
-          if (pluginImports) {
-            // record deps in the module graph so edits to @import css can trigger
-            // main import to hot update
-            const depModules = new Set<string | EnvironmentModuleNode>()
-            for (const file of pluginImports) {
-              depModules.add(moduleGraph.createFileOnlyEntry(file))
-            }
-            moduleGraph.updateModuleInfo(
-              thisModule,
-              depModules,
-              null,
-              // The root CSS proxy module is self-accepting and should not
-              // have an explicit accept list
-              new Set(),
-              null,
-              isSelfAccepting,
-            )
-          } else {
-            thisModule.isSelfAccepting = isSelfAccepting
+      // Handle CSS @import dependency HMR and other added modules via this.addWatchFile.
+      // JS-related HMR is handled in the import-analysis plugin.
+      if (thisModule) {
+        // CSS modules cannot self-accept since it exports values
+        const isSelfAccepting =
+          !cssModulesCache.get(config)?.get(id) &&
+          !inlineRE.test(id) &&
+          !htmlProxyRE.test(id)
+        // attached by pluginContainer.addWatchFile
+        const pluginImports = (this as unknown as TransformPluginContext)
+          ._addedImports
+        if (pluginImports) {
+          // record deps in the module graph so edits to @import css can trigger
+          // main import to hot update
+          const depModules = new Set<string | EnvironmentModuleNode>()
+          for (const file of pluginImports) {
+            depModules.add(moduleGraph.createFileOnlyEntry(file))
           }
+          moduleGraph.updateModuleInfo(
+            thisModule,
+            depModules,
+            null,
+            // The root CSS proxy module is self-accepting and should not
+            // have an explicit accept list
+            new Set(),
+            null,
+            isSelfAccepting,
+          )
+        } else {
+          thisModule.isSelfAccepting = isSelfAccepting
         }
-      },
+      }
     },
   }
 }

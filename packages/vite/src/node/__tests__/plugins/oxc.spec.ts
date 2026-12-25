@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { PartialEnvironment } from '../../baseEnvironment'
 import { resolveConfig } from '../../config'
 import {
@@ -106,6 +106,191 @@ describe('oxcPlugin', () => {
     expect(result.code).toMatch(
       /^import .* from "@oxc-project\/runtime\/helpers\//m,
     )
+  })
+
+  test('transforms non-js/ts extensions when moduleType is jsx', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: {
+          jsx: { runtime: 'classic', pragma: 'h' },
+          jsxInject: 'import { h } from "my-jsx"',
+        },
+      },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const id = '/project/doc.md'
+    const result = await transform.call(
+      { environment, warn: vi.fn() },
+      'export default () => <div>hello</div>',
+      id,
+      { rawId: id, attributes: {}, moduleType: 'jsx' },
+    )
+
+    expect(result.code).toContain('import { h } from "my-jsx";')
+    expect(result.code).toMatch(/h\("div",[\s\S]*?"hello"\)/)
+    expect(result.moduleType).toBe('js')
+  })
+
+  test('preserves moduleType jsx when jsx is set to preserve', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: { jsx: 'preserve' },
+      },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const id = '/project/doc.md'
+    const result = await transform.call(
+      { environment, warn: vi.fn() },
+      'export default () => <div>hello</div>',
+      id,
+      { rawId: id, attributes: {}, moduleType: 'jsx' },
+    )
+
+    expect(result.code).toContain('<div>hello</div>')
+    expect(result.moduleType).toBe('jsx')
+  })
+
+  test('transforms virtual and .js modules when moduleType is ts/tsx/jsx', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+
+    const virtualResult = await transform.call(
+      { environment, warn: vi.fn() },
+      'export const x: number = 1',
+      '\0virtual:comp',
+      { rawId: '\0virtual:comp', attributes: {}, moduleType: 'ts' },
+    )
+    expect(virtualResult.code).toContain('export const x = 1;')
+    expect(virtualResult.moduleType).toBe('js')
+
+    const jsAsJsx = await transform.call(
+      { environment, warn: vi.fn() },
+      'export default () => <span>ok</span>',
+      '/project/component.js',
+      { rawId: '/project/component.js', attributes: {}, moduleType: 'jsx' },
+    )
+    expect(jsAsJsx.code).toContain('jsx-dev-runtime')
+    expect(jsAsJsx.moduleType).toBe('js')
+  })
+
+  test('respects explicit oxc.exclude even when moduleType is jsx', async () => {
+    const config = await resolveConfig(
+      { configFile: false, oxc: { exclude: /\.md$/ } },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment, warn: vi.fn() },
+      'export default () => <div>hello</div>',
+      '/project/doc.md',
+      { rawId: '/project/doc.md', attributes: {}, moduleType: 'jsx' },
+    )
+
+    expect(result).toBeUndefined()
+  })
+
+  test('respects explicit oxc.include for untouched .ts while transforming .md with moduleType jsx', async () => {
+    const config = await resolveConfig(
+      { configFile: false, oxc: { include: /only\.ts$/ } },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+
+    const skippedTs = await transform.call(
+      { environment, warn: vi.fn() },
+      'export const x: number = 1',
+      '/project/other.ts',
+      { rawId: '/project/other.ts', attributes: {}, moduleType: 'ts' },
+    )
+    expect(skippedTs).toBeUndefined()
+
+    const transformedMd = await transform.call(
+      { environment, warn: vi.fn() },
+      'export default () => <div>hello</div>',
+      '/project/doc.md',
+      { rawId: '/project/doc.md', attributes: {}, moduleType: 'jsx' },
+    )
+    expect(transformedMd.code).toContain('jsx-dev-runtime')
+    expect(transformedMd.moduleType).toBe('js')
+  })
+
+  test('skips .ts/.tsx when moduleType is overridden to js or non-js', async () => {
+    const config = await resolveConfig({ configFile: false }, 'serve')
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+
+    for (const moduleType of ['js', 'json', 'css', 'text', 'empty']) {
+      const result = await transform.call(
+        { environment, warn: vi.fn() },
+        'export const x = 1',
+        '/project/foo.ts',
+        { rawId: '/project/foo.ts', attributes: {}, moduleType },
+      )
+      expect(result).toBeUndefined()
+    }
+  })
+
+  test('transforms .ts overridden to js when jsxRefreshInclude matches', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: {
+          jsx: { refresh: true },
+          jsxRefreshInclude: /\.ts$/,
+        },
+      },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+
+    const result = await transform.call(
+      { environment, warn: vi.fn() },
+      'import { jsx } from "react/jsx-runtime"; export function App() { return jsx("div", {}); }',
+      '/project/App.ts',
+      { rawId: '/project/App.ts', attributes: {}, moduleType: 'js' },
+    )
+    expect(result.code).toContain('App')
+    expect(result.moduleType).toBe('js')
+  })
+
+  test('enables jsx refresh on non-.jsx files with moduleType jsx', async () => {
+    const config = await resolveConfig(
+      {
+        configFile: false,
+        oxc: {
+          jsx: { runtime: 'automatic', refresh: true },
+        },
+      },
+      'serve',
+    )
+    const plugin = oxcPlugin(config)
+    const environment = new PartialEnvironment('client', config)
+    const transform = plugin.transform as any
+    const result = await transform.call(
+      { environment, warn: vi.fn() },
+      'export function Doc() { return <div>hello</div> }',
+      '/project/doc.md',
+      { rawId: '/project/doc.md', attributes: {}, moduleType: 'jsx' },
+    )
+
+    expect(result.code).toContain('$RefreshReg$')
   })
 })
 

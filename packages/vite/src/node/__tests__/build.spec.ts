@@ -3595,6 +3595,94 @@ describe('injectEnvironmentToHooks', () => {
   })
 })
 
+describe('moduleType support in build', () => {
+  test('transforms non-JS extensions, virtual TS/TSX, and custom CSS via moduleType', async () => {
+    const result = (await build({
+      configFile: false,
+      logLevel: 'silent',
+      oxc: {
+        jsx: { runtime: 'classic', pragma: 'h' },
+        jsxInject: 'import { h } from "my-jsx"',
+      },
+      build: {
+        write: false,
+        minify: false,
+        rolldownOptions: {
+          input: '\0entry.js',
+          external: ['my-jsx'],
+        },
+      },
+      plugins: [
+        {
+          name: 'module-type-build-test',
+          enforce: 'pre',
+          resolveId(id) {
+            if (
+              id === '\0entry.js' ||
+              id === '/doc.md' ||
+              id === '\0virtual:ts' ||
+              id === '\0virtual:tsx' ||
+              id === '\0virtual:style.custom'
+            ) {
+              return id
+            }
+          },
+          load(id) {
+            if (id === '\0entry.js') {
+              return `
+                import doc from '/doc.md'
+                import tsVal from '\0virtual:ts'
+                import tsxComp from '\0virtual:tsx'
+                import '\0virtual:style.custom'
+                console.log(doc(), tsVal, tsxComp())
+              `
+            }
+            if (id === '/doc.md') return '# hello'
+            if (id === '\0virtual:ts') {
+              return {
+                code: 'export default (1 as number)',
+                moduleType: 'ts',
+              }
+            }
+            if (id === '\0virtual:tsx') {
+              return {
+                code: 'export default (): any => <p>tsx</p>',
+                moduleType: 'tsx',
+              }
+            }
+            if (id === '\0virtual:style.custom') {
+              return {
+                code: '.custom-mt { color: blue; }',
+                moduleType: 'css',
+              }
+            }
+          },
+          transform(_code, id) {
+            if (id === '/doc.md') {
+              return {
+                code: 'export default () => <div>md</div>',
+                moduleType: 'jsx',
+              }
+            }
+          },
+        },
+      ],
+    })) as RolldownOutput
+
+    const chunk = result.output.find((o) => o.type === 'chunk')!
+    expect(chunk.code).toContain('import { h } from "my-jsx"')
+    expect(chunk.code).toMatch(/h\("div",[\s\S]*?"md"\)/)
+    expect(chunk.code).toMatch(/h\("p",[\s\S]*?"tsx"\)/)
+    expect(chunk.code).not.toContain('as number')
+
+    const cssAsset = result.output.find(
+      (o) => o.type === 'asset' && o.fileName.endsWith('.css'),
+    )
+    expect(cssAsset).toBeDefined()
+    expect(String(cssAsset!.source)).toContain('.custom-mt')
+  })
+})
+
 async function buildProjectWithRenderBuiltUrl(
   renderBuiltUrl: (filename: string) => string,
   includePostfixes = false,

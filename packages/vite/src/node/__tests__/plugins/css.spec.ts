@@ -2,7 +2,7 @@ import path from 'node:path'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
 import type { InternalModuleFormat } from 'rolldown'
-import { describe, expect, onTestFinished, test } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { PartialEnvironment } from '../../baseEnvironment'
 import { resolveConfig } from '../../config'
 import type { InlineConfig } from '../../config'
@@ -1175,5 +1175,109 @@ console.log("foo");`,
       "#!/usr/bin/env node
       injectCSS();"
     `)
+  })
+})
+
+describe('moduleType support in css plugins', () => {
+  test('processes non-CSS id with moduleType css in dev and build', async () => {
+    for (const command of ['serve', 'build'] as const) {
+      const config = await resolveConfig({ configFile: false }, command)
+      const environment = new PartialEnvironment('client', config)
+      const id = '/project/styles.custom'
+      const css = '.box { color: red; }'
+
+      const cssPlugins = (await cssPlugin(config).applyToEnvironment!(
+        environment,
+      )) as any[]
+      const postPlugins = (await cssPostPlugin(config).applyToEnvironment!(
+        environment,
+      )) as any[]
+
+      const mainCss = cssPlugins[0]
+      const moduleTypeCss = cssPlugins[1]
+      const moduleTypePost = postPlugins[1]
+
+      await mainCss.buildStart.call({})
+      onTestFinished(async () => {
+        await mainCss.buildEnd.call({})
+      })
+
+      const cssResult = await moduleTypeCss.transform.handler.call(
+        { addWatchFile: vi.fn(), environment },
+        css,
+        id,
+        { attributes: {}, moduleType: 'css' },
+      )
+      expect(cssResult.code).toContain('.box')
+
+      const postResult = await moduleTypePost.transform.handler.call(
+        { environment },
+        cssResult.code,
+        id,
+        { attributes: {}, moduleType: 'css' },
+      )
+      expect(postResult.moduleType).toBe('js')
+      if (command === 'serve') {
+        expect(postResult.code).toContain('__vite__updateStyle')
+      } else {
+        expect(postResult.moduleSideEffects).toBe('no-treeshake')
+      }
+    }
+  })
+
+  test('skips .css when moduleType is overridden to js in unbundled dev or non-css', async () => {
+    const devConfig = await resolveConfig({ configFile: false }, 'serve')
+    const devEnv = new PartialEnvironment('client', devConfig)
+    const devCss = cssPlugin(devConfig)
+    const devPost = cssPostPlugin(devConfig)
+    await (devCss.buildStart as any).call({})
+    onTestFinished(async () => {
+      await (devCss.buildEnd as any).call({})
+    })
+
+    for (const moduleType of ['js', 'json', 'text']) {
+      const cssRes = await (devCss.transform as any).handler.call(
+        { addWatchFile: vi.fn(), environment: devEnv },
+        'export default 1',
+        '/project/style.css',
+        { rawId: '/project/style.css', attributes: {}, moduleType },
+      )
+      expect(cssRes).toBeUndefined()
+
+      const postRes = await (devPost.transform as any).handler.call(
+        { environment: devEnv },
+        'export default 1',
+        '/project/style.css',
+        { rawId: '/project/style.css', attributes: {}, moduleType },
+      )
+      expect(postRes).toBeUndefined()
+    }
+
+    const buildConfig = await resolveConfig({ configFile: false }, 'build')
+    const buildEnv = new PartialEnvironment('client', buildConfig)
+    const buildCss = cssPlugin(buildConfig)
+    const buildPost = cssPostPlugin(buildConfig)
+    await (buildCss.buildStart as any).call({})
+    onTestFinished(async () => {
+      await (buildCss.buildEnd as any).call({})
+    })
+
+    for (const moduleType of ['json', 'text']) {
+      const cssRes = await (buildCss.transform as any).handler.call(
+        { addWatchFile: vi.fn(), environment: buildEnv },
+        '{}',
+        '/project/style.css',
+        { rawId: '/project/style.css', attributes: {}, moduleType },
+      )
+      expect(cssRes).toBeUndefined()
+
+      const postRes = await (buildPost.transform as any).handler.call(
+        { environment: buildEnv },
+        '{}',
+        '/project/style.css',
+        { rawId: '/project/style.css', attributes: {}, moduleType },
+      )
+      expect(postRes).toBeUndefined()
+    }
   })
 })

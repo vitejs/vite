@@ -57,6 +57,54 @@ const moduleTypePlugins = [
       }
     },
   },
+  {
+    name: 'module-type-custom',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === 'virtual:/value.custom') return '\0virtual:/value.custom'
+      if (id === 'virtual:/data.custom') return '\0virtual:/data.custom'
+      if (id === 'virtual:/text.custom') return '\0virtual:/text.custom'
+      if (id === 'virtual:/style.custom') return '\0virtual:/style.custom'
+      if (id === 'virtual:h') return '\0virtual:h'
+    },
+    load(id) {
+      if (id === '\0virtual:h') {
+        return `export function h(tag, _props, ...children) { return tag + ':' + children.join('') }`
+      }
+      if (id === '\0virtual:/value.custom') {
+        return {
+          code: 'export default (n: number): number => n + 1',
+          moduleType: 'ts',
+        }
+      }
+      if (id === '\0virtual:/data.custom') {
+        return {
+          code: JSON.stringify({ greeting: 'hello-from-json' }),
+          moduleType: 'json',
+        }
+      }
+      if (id === '\0virtual:/text.custom') {
+        return {
+          code: 'hello-from-text',
+          moduleType: 'text',
+        }
+      }
+      if (id === '\0virtual:/style.custom') {
+        return {
+          code: '.mt-css { color: rgb(255, 0, 0); }',
+          moduleType: 'css',
+        }
+      }
+    },
+    transform(_code, id) {
+      if (id.endsWith('/doc.md')) {
+        return {
+          code: 'export default () => <span>md-jsx</span>',
+          moduleType: 'jsx',
+        }
+      }
+    },
+  },
 ]
 
 const lazyHookFilterPlugin = {
@@ -75,5 +123,9 @@ const lazyHookFilterPlugin = {
 }
 
 export default defineConfig({
+  oxc: {
+    jsx: { runtime: 'classic', pragma: 'h' },
+    jsxInject: `import { h } from 'virtual:h'`,
+  },
   plugins: [transformPlugin, moduleTypePlugins, lazyHookFilterPlugin],
 })

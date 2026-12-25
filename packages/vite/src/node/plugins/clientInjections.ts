@@ -15,6 +15,7 @@ import {
 } from '../constants'
 import { perEnvironmentState } from '../environment'
 import type { Plugin } from '../plugin'
+import { isJsModuleType } from '../server/moduleType'
 import { escapeRegex, isObject, normalizePath, resolveHostname } from '../utils'
 import { replaceDefine, serializeDefine } from './define'
 
@@ -51,13 +52,18 @@ export function clientInjectionsPlugin(config: ResolvedConfig): Plugin {
     async buildStart() {
       injectConfigValues = await createClientConfigValueReplacer(config)
     },
-    transform(code, id) {
+    transform(code, id, options) {
       const ssr = this.environment.config.consumer === 'server'
       const cleanId = cleanUrl(id)
       if (cleanId === normalizedClientEntry || cleanId === normalizedEnvEntry) {
         const defineReplacer = getDefineReplacer(this)
         return defineReplacer(injectConfigValues(code))
-      } else if (!ssr && code.includes('process.env.NODE_ENV')) {
+      } else if (
+        !ssr &&
+        (options?.moduleType === undefined ||
+          isJsModuleType(options.moduleType)) &&
+        code.includes('process.env.NODE_ENV')
+      ) {
         // replace process.env.NODE_ENV instead of defining a global
         // for it to avoid shimming a `process` object during dev,
         // avoiding inconsistencies between dev and build

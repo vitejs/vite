@@ -29,6 +29,7 @@ import { importAnalysisPlugin } from './importAnalysis'
 import { importAttributeLoadersPlugin } from './importAttributes'
 import { importGlobPlugin } from './importMetaGlob'
 import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
+import { moduleTypeTransformPlugin } from './moduleType'
 import { optimizedDepsPlugin } from './optimizedDeps'
 import { oxcPlugin } from './oxc'
 import {
@@ -154,6 +155,7 @@ export async function resolvePlugins(
     ...buildPlugins.post,
 
     // internal server-only plugins are always applied after everything else
+    moduleTypeTransformPlugin(config),
     clientInjectionsPlugin(config),
     cssAnalysisPlugin(config),
     importAnalysisPlugin(config),

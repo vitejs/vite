@@ -7,6 +7,20 @@ export function isModuleTypeOverride(
   return type === 'json' || type === 'text' || type === 'bytes'
 }
 
+export type OxcLang = 'js' | 'jsx' | 'ts' | 'tsx'
+
+export function isOxcModuleType(
+  moduleType: string | undefined,
+): moduleType is 'jsx' | 'ts' | 'tsx' {
+  return moduleType === 'jsx' || moduleType === 'ts' || moduleType === 'tsx'
+}
+
+export function isJsModuleType(
+  moduleType: string | undefined,
+): moduleType is OxcLang {
+  return moduleType === 'js' || isOxcModuleType(moduleType)
+}
+
 // https://github.com/rolldown/rolldown/blob/cc66f4b7189dfb3a248608d02f5962edb09b11f8/crates/rolldown/src/utils/normalize_options.rs#L95-L111
 const defaultModuleTypes: Record<string, ModuleType | undefined> = {
   js: 'js',

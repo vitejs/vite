@@ -9,6 +9,7 @@ import type { ResolvedConfig } from '../config'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Plugin } from '../plugin'
+import { isJsModuleType } from '../server/moduleType'
 import { evalValue, transformStableResult } from '../utils'
 import { toOutputFilePathInJSForBundledDev } from './asset'
 import { hasViteIgnoreRE } from './importAnalysis'
@@ -224,7 +225,13 @@ export function workerImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
 
     transform: {
       filter: { code: workerImportMetaUrlRE },
-      async handler(code, id) {
+      async handler(code, id, options) {
+        if (
+          options?.moduleType !== undefined &&
+          !isJsModuleType(options.moduleType)
+        ) {
+          return
+        }
         const isBundled = this.environment.config.isBundled
         let s: MagicString | undefined
         const cleanString = stripLiteral(code)

@@ -16,6 +16,7 @@ import type { Environment } from '../environment'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import { isJsModuleType } from '../server/moduleType'
 import { evalValue, normalizePath, transformStableResult } from '../utils'
 
 export interface ParsedImportGlob {
@@ -61,7 +62,13 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
     },
     transform: {
       filter: { code: 'import.meta.glob' },
-      async handler(code, id) {
+      async handler(code, id, options) {
+        if (
+          options?.moduleType !== undefined &&
+          !isJsModuleType(options.moduleType)
+        ) {
+          return
+        }
         const result = await transformGlobImport(
           code,
           id,
