@@ -16,6 +16,7 @@ import {
 import { resolveEnvPrefix } from '../env'
 import { createLogger } from '../logger'
 import type { Logger } from '../logger'
+import { formatNativeConfigIncompatWarning } from '../nativeConfigCompat'
 import { resolveServerOptions } from '../server'
 import {
   hasBothRollupOptionsAndRolldownOptions,
@@ -2082,8 +2083,8 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - \`__dirname\` (vite.config.js:3:29). Use \`import.meta.dirname\` instead
-          - \`__filename\` (vite.config.js:4:30). Use \`import.meta.filename\` instead
+          - \`__dirname\` (./packages/vite/src/node/__tests__/fixtures/config/native-compat/dirname/vite.config.js:3:29). Use \`import.meta.dirname\` instead
+          - \`__filename\` (./packages/vite/src/node/__tests__/fixtures/config/native-compat/dirname/vite.config.js:4:30). Use \`import.meta.filename\` instead
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2098,7 +2099,7 @@ describe('loadConfigFromFile', () => {
         expect(messages).toMatchInlineSnapshot(`
           [
             "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-            - \`__dirname\` (vite.config.ts:10:29). Use \`import.meta.dirname\` instead
+            - \`__dirname\` (./packages/vite/src/node/__tests__/fixtures/config/native-compat/ts-syntax/vite.config.ts:10:29). Use \`import.meta.dirname\` instead
           Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
           ]
         `)
@@ -2110,7 +2111,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - import "./helper" without a file extension (vite.config.js:1:23). Add the file extension
+          - import "./helper" without a file extension (./packages/vite/src/node/__tests__/fixtures/config/native-compat/extensionless/vite.config.js:1:23). Add the file extension
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2121,7 +2122,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - import "./plugins" resolves to a directory index (vite.config.js:1:25). Import the index file directly
+          - import "./plugins" resolves to a directory index (./packages/vite/src/node/__tests__/fixtures/config/native-compat/directory-index/vite.config.js:1:25). Import the index file directly
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2132,7 +2133,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - JSON import "./data.json" without import attributes (vite.config.js:1:18). Add \`with { type: 'json' }\`
+          - JSON import "./data.json" without import attributes (./packages/vite/src/node/__tests__/fixtures/config/native-compat/json/vite.config.js:1:18). Add \`with { type: 'json' }\`
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2163,7 +2164,7 @@ describe('loadConfigFromFile', () => {
         expect(messages).toMatchInlineSnapshot(`
           [
             "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-            - JSON import "./data.json" without import attributes (vite.config.ts:1:38). Add \`with { type: 'json' }\`
+            - JSON import "./data.json" without import attributes (./packages/vite/src/node/__tests__/fixtures/config/native-compat/json-inline-type/vite.config.ts:1:38). Add \`with { type: 'json' }\`
           Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
           ]
         `)
@@ -2175,7 +2176,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - named import from JSON module "./data.json" (vite.config.js:1:10). JSON modules only provide a default export per spec. Use the default import and access the property
+          - named import from JSON module "./data.json" (./packages/vite/src/node/__tests__/fixtures/config/native-compat/json-named-import/vite.config.js:1:10). JSON modules only provide a default export per spec. Use the default import and access the property
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2186,7 +2187,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - named import from JSON module "some-pkg/package.json" (vite.config.js:1:10). JSON modules only provide a default export per spec. Use the default import and access the property
+          - named import from JSON module "some-pkg/package.json" (./packages/vite/src/node/__tests__/fixtures/config/native-compat/json-named-import-bare/vite.config.js:1:10). JSON modules only provide a default export per spec. Use the default import and access the property
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2201,7 +2202,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - import "./foo" resolves to a JSON file (vite.config.js:1:18). Import it with a \`.json\` extension and \`with { type: 'json' }\`
+          - import "./foo" resolves to a JSON file (./packages/vite/src/node/__tests__/fixtures/config/native-compat/json-extensionless/vite.config.js:1:18). Import it with a \`.json\` extension and \`with { type: 'json' }\`
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2223,7 +2224,7 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - \`__dirname\` (esm-helper.mjs:1:35). Use \`import.meta.dirname\` instead
+          - \`__dirname\` (./packages/vite/src/node/__tests__/fixtures/config/native-compat/cjs-imports-esm/esm-helper.mjs:1:35). Use \`import.meta.dirname\` instead
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
@@ -2234,10 +2235,42 @@ describe('loadConfigFromFile', () => {
       expect(messages).toMatchInlineSnapshot(`
         [
           "(!) Your Vite config uses features that are unsupported by \`configLoader: 'native'\`, which is planned to become the default in a future major version of Vite:
-          - ESM syntax in a file loaded as CommonJS (vite.config.js:1:1). Use a \`.mjs\` extension or set \`"type": "module"\` in the closest package.json
+          - ESM syntax in a file loaded as CommonJS (./packages/vite/src/node/__tests__/fixtures/config/native-compat/esm-in-commonjs-pkg/vite.config.js:1:1). Use a \`.mjs\` extension or set \`"type": "module"\` in the closest package.json
         Set \`VITE_CONFIG_NATIVE_IGNORE_WARNING=true\` to suppress this warning.",
         ]
       `)
+    })
+
+    test('warning paths are relative to process.cwd()', async () => {
+      const messages = await loadWithWarnings('dirname')
+      // path should be relative to process.cwd() with ./ prefix,
+      // so it is clickable from the terminal's working directory
+      const expectedPath = normalizePath(
+        `./${path.relative(process.cwd(), path.resolve(compatRoot, 'dirname', 'vite.config.js'))}`,
+      )
+      expect(messages[0]).toContain(`${expectedPath}:3:29`)
+    })
+
+    test('warning paths fall back to absolute when outside cwd', () => {
+      // on Windows CI, os.tmpdir() is also on a different drive than cwd,
+      // which exercises the cross-drive fallback
+      const file = path.join(os.tmpdir(), 'vite.config.js')
+      const message = stripVTControlCharacters(
+        formatNativeConfigIncompatWarning([
+          { type: 'dirname', file, line: 1, column: 0 },
+        ]),
+      )
+      expect(message).toContain(`(${normalizePath(file)}:1:1)`)
+    })
+
+    test('warning paths stay relative for cwd entries starting with ".."', () => {
+      const file = path.join(process.cwd(), '..foo', 'vite.config.js')
+      const message = stripVTControlCharacters(
+        formatNativeConfigIncompatWarning([
+          { type: 'dirname', file, line: 1, column: 0 },
+        ]),
+      )
+      expect(message).toContain('(./..foo/vite.config.js:1:1)')
     })
   })
 
