@@ -35,6 +35,7 @@ import {
   resolveHostname,
   resolveServerUrls,
   safeRealpathSync,
+  stripBase,
 } from '../utils'
 
 // Test certificate for SAN parsing (localhost, foo.localhost, *.vite.localhost)
@@ -1422,5 +1423,29 @@ describe('resolveServerUrls', () => {
 
     expect(result.network).toStrictEqual(['http://10.0.0.5:3000/'])
     expect(result.networkInterfaceNames).toStrictEqual([undefined])
+  })
+})
+
+describe('stripBase', () => {
+  test('strips base with or without trailing slash', () => {
+    expect(stripBase('/foo', '/foo')).toBe('/')
+    expect(stripBase('/foo/', '/foo')).toBe('/')
+    expect(stripBase('/foo/bar', '/foo')).toBe('/bar')
+    expect(stripBase('/foo/bar?a=1', '/foo')).toBe('/bar?a=1')
+    expect(stripBase('/foo/', '/foo/')).toBe('/')
+    expect(stripBase('/foo/?a=1', '/foo/')).toBe('/?a=1')
+    expect(stripBase('/?a=1', '/')).toBe('/?a=1')
+  })
+
+  test('strips base without trailing slash when followed by query or hash', () => {
+    expect(stripBase('/foo?a=1', '/foo')).toBe('/?a=1')
+    expect(stripBase('/foo#hash', '/foo')).toBe('/#hash')
+    expect(stripBase('/foo?a=1#hash', '/foo')).toBe('/?a=1#hash')
+  })
+
+  test('does not strip partial path segment matches', () => {
+    expect(stripBase('/foobar', '/foo')).toBe('/foobar')
+    expect(stripBase('/foobar?a=1', '/foo')).toBe('/foobar?a=1')
+    expect(stripBase('/foo?a=1', '/foo/')).toBe('/foo?a=1')
   })
 })

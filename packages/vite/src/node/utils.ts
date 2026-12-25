@@ -1754,7 +1754,17 @@ export function stripBase(path: string, base: string): string {
     return '/'
   }
   const devBase = withTrailingSlash(base)
-  return path.startsWith(devBase) ? path.slice(devBase.length - 1) : path
+  if (path.startsWith(devBase)) {
+    return path.slice(devBase.length - 1)
+  }
+  if (
+    base &&
+    path.startsWith(base) &&
+    (path[base.length] === '?' || path[base.length] === '#')
+  ) {
+    return '/' + path.slice(base.length)
+  }
+  return path
 }
 
 export function arrayEqual(a: any[], b: any[]): boolean {
