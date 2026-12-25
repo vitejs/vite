@@ -122,7 +122,9 @@ export default defineConfig({
 
 ### JavaScript Minification by Oxc
 
-The Oxc Minifier is now used for JavaScript minification instead of esbuild. You can use the deprecated [`build.minify: 'esbuild'`](/config/build-options#build-minify) option to switch back to esbuild. This configuration option will be removed in the future and you need install `esbuild` as a `devDependency` as Vite no longer relies on esbuild directly.
+Vite now uses [Oxc Minifier](/config/build-options#build-minify) instead of esbuild by default for faster JavaScript minification and smaller gzipped bundles.
+
+To switch back to esbuild, install `esbuild` as a `devDependency` and set `build.minify` to `'esbuild'`. This option is deprecated and will be removed in the future.
 
 If you were using the `esbuild.minify*` options to control minification behavior, you can now use `build.rolldownOptions.output.minify` instead. If you were using the `esbuild.drop` option, you can now use [`build.rolldownOptions.output.minify.compress.drop*` options](https://oxc.rs/docs/guide/usage/minifier/dead-code-elimination).
 
