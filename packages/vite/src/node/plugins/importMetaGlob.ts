@@ -70,6 +70,7 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
             this.resolve(im, id, options).then((i) => i?.id || im),
           config.experimental.importGlobRestoreExtension,
           config.logger,
+          config.experimental.importAttributes,
         )
         if (result) {
           if (!importGlobMaps.has(this.environment)) {
@@ -446,6 +447,7 @@ export async function transformGlobImport(
   resolveId: IdResolver,
   restoreQueryExtension = false,
   logger?: Logger,
+  enableImportAttributes = false,
 ): Promise<TransformGlobImportResult | null> {
   id = slash(id)
   root = slash(root)
@@ -500,10 +502,18 @@ export async function transformGlobImport(
           const staticImports: string[] = []
           let importAttributes = ''
           if (!onlyKeys && options.with && Object.keys(options.with).length) {
-            const attributes = JSON.stringify(options.with)
-            importAttributes = options.eager
-              ? ` with ${attributes}`
-              : `, { with: ${attributes} }`
+            if (enableImportAttributes) {
+              const attributes = JSON.stringify(options.with)
+              importAttributes = options.eager
+                ? ` with ${attributes}`
+                : `, { with: ${attributes} }`
+            } else {
+              logger?.warn(
+                colors.yellow(
+                  'The "with" glob option requires `experimental.importAttributes` to be enabled. The attributes are ignored.',
+                ),
+              )
+            }
           }
 
           const resolvePaths = (file: string) => {

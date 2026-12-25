@@ -11,12 +11,17 @@ export default defineConfig({
     {
       name: 'forward-resolve',
       apply: 'serve',
-      config(config) {
+      config(config, { command }) {
         if (!config.experimental?.bundledDev) {
           return {
             input: [
               resolve(import.meta.dirname, 'index.html'),
               resolve(import.meta.dirname, 'raw-importer.html'),
+              // serve-only: build uses the native plugins which don't read
+              // the `experimental.importAttributes` flag
+              ...(command === 'serve'
+                ? [resolve(import.meta.dirname, 'with-disabled.html')]
+                : []),
             ],
           }
         }

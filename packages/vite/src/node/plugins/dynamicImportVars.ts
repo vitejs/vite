@@ -306,6 +306,18 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
             attributesStart > -1 && attributesStart < expEnd - 1
               ? parseDynamicImportVarsOptions(importExpression)
               : undefined
+          let attributes = options?.attributes
+          if (
+            attributes &&
+            Object.keys(attributes).length &&
+            !config.experimental.importAttributes
+          ) {
+            this.warn(
+              'Import attributes on variable dynamic imports require ' +
+                '`experimental.importAttributes` to be enabled. The attributes are ignored.',
+            )
+            attributes = undefined
+          }
 
           s ||= new MagicString(source)
           let result
@@ -315,7 +327,7 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
               importer,
               (id, importer) => resolveDynamicImport(environment, id, importer),
               config.root,
-              options?.attributes,
+              attributes,
             )
           } catch (error) {
             this.warn(error)
