@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { build } from '../build'
@@ -389,5 +390,70 @@ describe('alias replacement with $ patterns', () => {
     expect(resolved?.id).toBe(
       normalizePath(join(fixtureDir, 'regex-target/file.js')),
     )
+  })
+})
+
+describe('ssr external nested dep (#24218)', () => {
+  // `lib` is bundled via `ssr.noExternal` but depends on its own nested
+  // copy of `devalue`, while the project root has a different copy. The
+  // two fake `devalue` copies behave like devalue@5 (root) and devalue@6
+  // (nested): see the fixture files.
+  const fixtureDir = join(
+    import.meta.dirname,
+    'fixtures/ssr-external-nested-dep',
+  )
+
+  async function buildFixture(
+    entry: string,
+    outDir: string,
+    extra: InlineConfig = {},
+  ) {
+    await build({
+      configFile: false,
+      root: fixtureDir,
+      logLevel: 'error',
+      ssr: { noExternal: ['lib'] },
+      build: {
+        ssr: true,
+        outDir,
+        rolldownOptions: { input: { index: join(fixtureDir, entry) } },
+      },
+      ...extra,
+    })
+    return readFile(join(fixtureDir, outDir, 'index.js'), 'utf-8')
+  }
+
+  test('bundles the nested copy when it differs from the root copy', async () => {
+    const out = await buildFixture('entry.js', 'dist/nested-dep')
+    expect(out).not.toContain('from "devalue"')
+    const mod = await import(join(fixtureDir, 'dist/nested-dep/index.js'))
+    expect(mod.output).toBe('{answer:forty_two}')
+  })
+
+  test("the root's own import of the dep stays external", async () => {
+    const out = await buildFixture('entry-root-dep.js', 'dist/root-dep')
+    expect(out).toContain('from "devalue"')
+    const mod = await import(join(fixtureDir, 'dist/root-dep/index.js'))
+    expect(mod.copy).toBe('root')
+  })
+
+  test('explicit ssr.external still wins', async () => {
+    const out = await buildFixture('entry.js', 'dist/explicit-external', {
+      ssr: { noExternal: ['lib'], external: ['devalue'] },
+    })
+    expect(out).toContain('from "devalue"')
+    const mod = await import(
+      join(fixtureDir, 'dist/explicit-external/index.js')
+    )
+    expect(mod.output).toBe('{answer:["forty_two"]}')
+  })
+
+  test('resolve.dedupe still wins', async () => {
+    const out = await buildFixture('entry.js', 'dist/deduped', {
+      resolve: { dedupe: ['devalue'] },
+    })
+    expect(out).toContain('from "devalue"')
+    const mod = await import(join(fixtureDir, 'dist/deduped/index.js'))
+    expect(mod.output).toBe('{answer:["forty_two"]}')
   })
 })
