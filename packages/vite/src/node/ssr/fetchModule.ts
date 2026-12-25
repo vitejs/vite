@@ -175,6 +175,10 @@ async function fetchBundledModule(
 
   // Assume this is an entry point that was specified in rolldownOptions.input
   if (!importer) {
+    // a runner that starts after an edit got no push for it
+    if (!options.cached) {
+      await bundledDev.prepareOutputForRunnerEntry()
+    }
     const resolvedEntry = await resolveBundledEntryFilename(
       bundledDev,
       environment.config.root,
