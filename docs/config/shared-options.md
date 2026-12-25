@@ -664,9 +664,11 @@ If the goal is to remap imports, prefer [`resolve.alias`](#resolve-alias) or the
 
 ## future
 
-- **Type:** `Record<string, 'warn' | undefined>`
+- **Type:** `FutureOptions | 'warn'`
 - **Related:** [Breaking Changes](/changes/)
 
 Enable future breaking changes to prepare for a smooth migration to the next major version of Vite. The list may be updated, added, or removed at any time as new features are developed.
+
+Each option accepts `'warn'` to log a warning when the deprecated feature is used. Setting `future: 'warn'` is a shorthand for enabling `'warn'` on all options.
 
 See the [Breaking Changes](/changes/) page for details of the possible options.
