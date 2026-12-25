@@ -29,7 +29,7 @@ import type { RollupCommonJSOptions } from '#dep-types/commonjs'
 import type { RollupDynamicImportVarsOptions } from '#dep-types/dynamicImportVars'
 import type { EsbuildTarget } from '#types/internal/esbuildOptions'
 import type { AssetMetadata, ChunkMetadata } from '#types/metadata'
-import { joinUrlSegments } from '../shared/utils'
+import { cleanUrl, joinUrlSegments } from '../shared/utils'
 import type { PartialEnvironment } from './baseEnvironment'
 import { BaseEnvironment } from './baseEnvironment'
 import {
@@ -84,8 +84,10 @@ import {
   displayTime,
   encodeURIPath,
   getPkgName,
+  isInNodeModules,
   mergeConfig,
   mergeWithDefaults,
+  normalizePath,
   partialEncodeURIPath,
   setupRollupOptionCompat,
   unique,
@@ -1454,6 +1456,98 @@ function wrapEnvironmentResolveId(
   }
 }
 
+const moduleWatchFiles = new WeakMap<
+  Environment,
+  Map<string, Map<Function, Set<string>>>
+>()
+
+export function getModuleWatchFiles(
+  environment: Environment,
+  moduleId: string,
+): string[] {
+  const fnMap = moduleWatchFiles.get(environment)?.get(moduleId)
+  if (!fnMap) return []
+  const files: string[] = []
+  for (const set of fnMap.values()) {
+    for (const file of set) {
+      files.push(file)
+    }
+  }
+  return files
+}
+
+function recordModuleWatchFile(
+  environment: Environment,
+  moduleId: string,
+  hookFn: Function,
+  watchId: string,
+): void {
+  if (watchId.startsWith('\0')) return
+  const resolved = normalizePath(
+    path.resolve(environment.config.root, cleanUrl(watchId)),
+  )
+  if (!isInNodeModules(resolved)) return
+
+  let byModule = moduleWatchFiles.get(environment)
+  if (!byModule) {
+    byModule = new Map()
+    moduleWatchFiles.set(environment, byModule)
+  }
+  let byFn = byModule.get(moduleId)
+  if (!byFn) {
+    byFn = new Map()
+    byModule.set(moduleId, byFn)
+  }
+  let files = byFn.get(hookFn)
+  if (!files) {
+    files = new Set()
+    byFn.set(hookFn, files)
+  }
+  files.add(resolved)
+}
+
+function shouldTrackModuleWatchFiles(
+  environment: Environment,
+  pluginName: string,
+): boolean {
+  if (
+    environment.config.command !== 'build' ||
+    pluginName === 'vite:worker' ||
+    pluginName === 'vite:worker-import-meta-url'
+  ) {
+    return false
+  }
+  if (environment.config.build.license !== false) {
+    return true
+  }
+  if (environment.config.isWorker) {
+    return Object.values(environment.getTopLevelConfig().environments).some(
+      (env) => env.build.license !== false,
+    )
+  }
+  return false
+}
+
+function injectWatchFileTracker<Context extends PluginContext>(
+  context: Context,
+  environment: Environment,
+  moduleId: string,
+  hookFn: Function,
+): Context {
+  return new Proxy(context, {
+    get(target, prop) {
+      if (prop === 'addWatchFile') {
+        return (watchId: string) => {
+          recordModuleWatchFile(environment, moduleId, hookFn, watchId)
+          return target.addWatchFile(watchId)
+        }
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
 function wrapEnvironmentLoad(
   environment: Environment,
   hook: Plugin['load'] | undefined,
@@ -1464,9 +1558,16 @@ function wrapEnvironmentLoad(
   if (!hook) return
 
   const fn = getHookHandler(hook)
+  const trackWatchFiles = shouldTrackModuleWatchFiles(environment, pluginName)
   const handler: Plugin['load'] = function (id, options) {
+    if (trackWatchFiles) {
+      moduleWatchFiles.get(environment)?.get(id)?.delete(fn)
+    }
+    const context = injectEnvironmentInContext(this, environment)
     return fn.call(
-      injectEnvironmentInContext(this, environment),
+      trackWatchFiles
+        ? injectWatchFileTracker(context, environment, id, fn)
+        : context,
       id,
       injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
     )
@@ -1489,9 +1590,16 @@ function wrapEnvironmentTransform(
   if (!hook) return
 
   const fn = getHookHandler(hook)
+  const trackWatchFiles = shouldTrackModuleWatchFiles(environment, pluginName)
   const handler: Plugin['transform'] = function (code, importer, options) {
+    if (trackWatchFiles) {
+      moduleWatchFiles.get(environment)?.get(importer)?.delete(fn)
+    }
+    const context = injectEnvironmentInContext(this, environment)
     return fn.call(
-      injectEnvironmentInContext(this, environment),
+      trackWatchFiles
+        ? injectWatchFileTracker(context, environment, importer, fn)
+        : context,
       code,
       importer,
       injectSsrFlag(options, ssr, warnSsrConfig, pluginName),
