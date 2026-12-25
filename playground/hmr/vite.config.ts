@@ -27,6 +27,7 @@ export default defineConfig(({ command }) => ({
       : [
           ...[
             'css-link',
+            'css-non-stylesheet-link',
             'css-style',
             ...(isBundledDev ? [] : ['missing-import', 'missing-file']),
           ].map((dir) => path.resolve(import.meta.dirname, dir, 'index.html')),
