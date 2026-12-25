@@ -1,4 +1,4 @@
-import colors from 'picocolors'
+import { colors } from './colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from './config'
 import type { Logger } from './logger'
 import type { Plugin } from './plugin'

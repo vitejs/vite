@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
-import colors from 'picocolors'
 import type {
   LogLevel,
   OutputAsset,
@@ -39,6 +38,7 @@ import {
   resolveRolldownOptions,
 } from '../build'
 import { getRenderBuiltUrlPlugins, runRenderBuiltUrlHooks } from '../builtUrl'
+import { colors } from '../colors'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import type { Logger } from '../logger'
 import { createLogger } from '../logger'

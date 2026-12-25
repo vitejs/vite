@@ -36,7 +36,6 @@ import { performance } from 'node:perf_hooks'
 import type { RawSourceMap } from '@jridgewell/remapping'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
-import colors from 'picocolors'
 import type {
   AsyncPluginHooks,
   CustomPluginOptions,
@@ -72,6 +71,7 @@ import type { ESTree } from 'rolldown/utils'
 import { parseModuleId, stringifyModuleId } from 'rolldown/utils'
 import type { FSWatcher } from '#dep-types/chokidar'
 import { cleanUrl, unwrapId } from '../../shared/utils'
+import { colors } from '../colors'
 import type { PluginHookUtils } from '../config'
 import { FS_PREFIX, VERSION as viteVersion } from '../constants'
 import {

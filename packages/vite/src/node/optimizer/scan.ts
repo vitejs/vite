@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import colors from 'picocolors'
 import type { PartialResolvedId, Plugin } from 'rolldown'
 import { scan } from 'rolldown/experimental'
 import type { TransformOptions as OxcTransformOptions } from 'rolldown/utils'
@@ -10,6 +9,7 @@ import { transformSync } from 'rolldown/utils'
 import { glob } from 'tinyglobby'
 import { cleanUrl } from '../../shared/utils'
 import { BaseEnvironment } from '../baseEnvironment'
+import { colors } from '../colors'
 import {
   CSS_LANGS_RE,
   JS_TYPES_RE,

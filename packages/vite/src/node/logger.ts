@@ -1,8 +1,8 @@
 /* oxlint-disable no-console */
 
 import readline from 'node:readline'
-import colors from 'picocolors'
 import type { RollupError } from 'rolldown'
+import { colors } from './colors'
 import type { ResolvedServerUrls } from './server'
 
 export type LogType = 'error' | 'warn' | 'info'

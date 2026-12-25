@@ -1,4 +1,4 @@
-import colors from 'picocolors'
+import { colors } from './colors'
 import type { FutureOptions, ResolvedConfig } from './config'
 
 const docsURL = 'https://vite.dev'

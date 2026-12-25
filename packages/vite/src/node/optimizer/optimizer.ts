@@ -1,8 +1,8 @@
-import colors from 'picocolors'
 import {
   type PromiseWithResolvers,
   promiseWithResolvers,
 } from '../../shared/utils'
+import { colors } from '../colors'
 import type { DevEnvironment } from '../server/environment'
 import { createDebugger, getHash } from '../utils'
 import { devToScanEnvironment } from './scan'

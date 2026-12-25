@@ -267,10 +267,6 @@ snapshots:
 					"specifier": "^1.98.0",
 					"version": "1.99.0",
 				},
-				"picocolors": {
-					"specifier": "^1.1.1",
-					"version": "1.1.1",
-				},
 				"playwright-chromium": {
 					"specifier": "^1.66.1",
 					"version": "1.66.1",
@@ -445,10 +441,6 @@ snapshots:
 				"acorn": {
 					"specifier": "^8.19.2",
 					"version": "8.19.2",
-				},
-				"picocolors": {
-					"specifier": "^1.1.1",
-					"version": "1.1.1",
 				},
 				"tsdown": {
 					"specifier": "^0.23.12",
@@ -635,10 +627,6 @@ snapshots:
 				"periscopic": {
 					"specifier": "^4.0.3",
 					"version": "4.0.3",
-				},
-				"picocolors": {
-					"specifier": "^1.1.1",
-					"version": "1.1.1",
 				},
 				"postcss-import": {
 					"specifier": "^16.2.0",

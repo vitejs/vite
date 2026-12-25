@@ -12,7 +12,6 @@ import chokidar from 'chokidar'
 import connect from 'connect'
 import corsMiddleware from 'cors'
 import launchEditorMiddleware from 'launch-editor-middleware'
-import colors from 'picocolors'
 import type { SourceMap } from 'rolldown'
 import { detectAgent } from 'std-env'
 import type { ModuleRunner } from 'vite/module-runner'
@@ -22,6 +21,7 @@ import type {
   ForwardConsoleOptions,
   ResolvedForwardConsoleOptions,
 } from '../../shared/forwardConsole'
+import { colors } from '../colors'
 import type { InlineConfig, ResolvedConfig } from '../config'
 import { isResolvedConfig, resolveConfig } from '../config'
 import {

@@ -1,10 +1,10 @@
 import path from 'node:path'
 import { stripVTControlCharacters as strip } from 'node:util'
-import colors from 'picocolors'
 import type { RollupError } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
 import type { ErrorPayload } from '#types/hmrPayload'
 import type { ViteDevServer } from '../..'
+import { colors } from '../../colors'
 import { CLIENT_PUBLIC_PATH } from '../../constants'
 import { pad } from '../../utils'
 

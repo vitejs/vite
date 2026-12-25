@@ -1,5 +1,4 @@
 import path from 'node:path'
-import colors from 'picocolors'
 import type {
   ExternalOption,
   InputOption,
@@ -37,6 +36,7 @@ import {
   relativeBuiltUrl,
   renderBuiltAssetUrl,
 } from './builtUrl'
+import { colors } from './colors'
 import type {
   EnvironmentOptions,
   InlineConfig,

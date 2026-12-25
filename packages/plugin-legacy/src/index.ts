@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import util from 'node:util'
 import type {
   PluginItem as BabelPlugin,
   types as BabelTypes,
@@ -8,7 +9,6 @@ import type {
 import browserslist from 'browserslist'
 import corejsPkg from 'core-js/package.json' with { type: 'json' }
 import MagicString from 'magic-string'
-import colors from 'picocolors'
 import * as vite from 'vite'
 import type {
   BuildOptions,
@@ -28,6 +28,11 @@ import {
   systemJSInlineCode,
 } from './snippets'
 import type { Options } from './types'
+
+function yellow(text: string): string {
+  // eslint-disable-next-line n/no-unsupported-features/node-builtins -- our supported nodejs range supports `styleText` but in experimental state, which is fine
+  return util.styleText('yellow', text)
+}
 
 // lazy load babel since it's not used during dev
 let babel: Promise<typeof import('@babel/core')> | undefined
@@ -355,28 +360,28 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
     configResolved(config) {
       if (overriddenBuildTarget) {
         config.logger.warn(
-          colors.yellow(
+          yellow(
             `plugin-legacy overrode 'build.target'. You should pass 'targets' as an option to this plugin with the list of legacy browsers to support instead.`,
           ),
         )
       }
       if (overriddenBuildTargetOnlyModern) {
         config.logger.warn(
-          colors.yellow(
+          yellow(
             `plugin-legacy overrode 'build.target'. You should pass 'modernTargets' as an option to this plugin with the list of browsers to support instead.`,
           ),
         )
       }
       if (overriddenDefaultModernTargets) {
         config.logger.warn(
-          colors.yellow(
+          yellow(
             `plugin-legacy 'modernTargets' option overrode the builtin targets of modern chunks. Some versions of browsers between legacy and modern may not be supported.`,
           ),
         )
       }
       if (config.isWorker) {
         config.logger.warn(
-          colors.yellow(
+          yellow(
             `plugin-legacy should not be passed to 'worker.plugins'. Pass to 'plugins' instead. Note that generating legacy chunks for workers are not supported by plugin-legacy.`,
           ),
         )
@@ -505,7 +510,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
 
       if (!supportsLegacyOxcMinification && config.build.minify === 'oxc') {
         config.logger.warn(
-          colors.yellow(
+          yellow(
             `'oxc' minifier is not supported for legacy chunks by Vite version ${viteVersion}. ` +
               `Please upgrade to Vite version ${legacyOxcMinificationSupportedVersion} or later.`,
           ),

@@ -1,8 +1,8 @@
 import fsp from 'node:fs/promises'
-import colors from 'picocolors'
 import type { DevEnvironment } from '..'
 import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import {
   DEP_VERSION_RE,
   ERR_FILE_NOT_FOUND_IN_OPTIMIZED_DEP_DIR,

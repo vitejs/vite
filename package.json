@@ -58,7 +58,6 @@
     "lint-staged": "^17.7.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
-    "picocolors": "^1.1.1",
     "playwright-chromium": "^1.66.1",
     "rolldown": "~1.6.0",
     "rollup": "^4.59.0",

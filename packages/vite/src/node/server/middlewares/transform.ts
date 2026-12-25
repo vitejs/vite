@@ -1,5 +1,4 @@
 import fsp from 'node:fs/promises'
-import colors from 'picocolors'
 import type { ExistingRawSourceMap } from 'rolldown'
 import type { Connect } from '#dep-types/connect'
 import type { ViteDevServer } from '..'
@@ -8,6 +7,7 @@ import {
   NULL_BYTE_PLACEHOLDER,
 } from '../../../shared/constants'
 import { cleanUrl, unwrapId, withTrailingSlash } from '../../../shared/utils'
+import { colors } from '../../colors'
 import {
   DEP_VERSION_RE,
   ERR_FILE_NOT_FOUND_IN_OPTIMIZED_DEP_DIR,

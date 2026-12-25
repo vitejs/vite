@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import colors from 'picocolors'
 import { glob, isDynamicPattern } from 'tinyglobby'
+import { colors } from '../colors'
 import type { ViteDevServer } from '../index'
 import { normalizePath } from '../utils'
 import type { DevEnvironment } from './environment'

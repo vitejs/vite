@@ -2,9 +2,9 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import convertSourceMap from 'convert-source-map'
-import colors from 'picocolors'
 import type { ExistingRawSourceMap, SourceMap } from 'rolldown'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { Logger } from '../logger'
 import {
   blankReplacer,

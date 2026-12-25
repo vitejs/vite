@@ -1,5 +1,4 @@
 import path from 'node:path'
-import colors from 'picocolors'
 import type { RolldownError, RolldownLog, SourceMap } from 'rolldown'
 import { viteTransformPlugin as nativeTransformPlugin } from 'rolldown/experimental'
 import type {
@@ -10,6 +9,7 @@ import { transformSync } from 'rolldown/utils'
 import type { FSWatcher } from '#dep-types/chokidar'
 import type { Environment } from '..'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { JS_TYPES_RE } from '../constants'
 import type { Logger } from '../logger'

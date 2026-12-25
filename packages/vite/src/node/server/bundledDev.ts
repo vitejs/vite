@@ -1,5 +1,4 @@
 import { setTimeout } from 'node:timers/promises'
-import colors from 'picocolors'
 import type {
   OutputOptions,
   Plugin,
@@ -14,6 +13,7 @@ import {
 } from 'rolldown/experimental'
 import type { BundledDevStatePayload } from '#types/hmrPayload'
 import { ChunkMetadataMap, resolveRolldownOptions } from '../build'
+import { colors } from '../colors'
 import {
   BUNDLED_DEV_CLIENT_FILENAME,
   BUNDLED_DEV_ROLLDOWN_RUNTIME_FILENAME,

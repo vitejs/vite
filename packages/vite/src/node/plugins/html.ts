@@ -8,7 +8,6 @@ import type {
   ParserError,
   Token,
 } from 'parse5'
-import colors from 'picocolors'
 import type {
   MinimalPluginContext,
   OutputAsset,
@@ -22,6 +21,7 @@ import { cleanUrl, splitFileAndPostfix } from '../../shared/utils'
 import { getNodeAssetAttributes } from '../assetSource'
 import { toOutputFilePathInHtml } from '../build'
 import { relativeBuiltUrl, renderBuiltAssetUrl } from '../builtUrl'
+import { colors } from '../colors'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
 import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
 import { resolveEnvPrefix } from '../env'

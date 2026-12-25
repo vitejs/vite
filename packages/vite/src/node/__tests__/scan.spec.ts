@@ -159,7 +159,7 @@ test('scan dependencies of a Svelte component with an exported snippet', async (
   ctx.onTestFinished(cancel)
 
   await expect(result).resolves.toStrictEqual({
-    deps: { picocolors: expect.any(String) },
+    deps: { nanoid: expect.any(String) },
     missing: {},
   })
 })

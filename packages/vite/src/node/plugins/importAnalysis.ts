@@ -9,7 +9,6 @@ import type {
 import MagicString from 'magic-string'
 import type { StaticImport } from 'mlly'
 import { ESM_STATIC_IMPORT_RE, parseStaticImport } from 'mlly'
-import colors from 'picocolors'
 import type { PartialResolvedId, RollupError } from 'rolldown'
 import { parseAst } from 'rolldown/parseAst'
 import type { ESTree } from 'rolldown/utils'
@@ -20,6 +19,7 @@ import {
   moduleUrlToBrowserUrl,
   withTrailingSlash,
 } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_DIR,

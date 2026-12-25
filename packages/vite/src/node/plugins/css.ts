@@ -11,7 +11,6 @@ import type {
   TransformResult as LightningCssTransformResult,
 } from 'lightningcss'
 import MagicString from 'magic-string'
-import colors from 'picocolors'
 import type * as PostCSS from 'postcss'
 import postcssrc from 'postcss-load-config'
 import type {
@@ -53,6 +52,7 @@ import {
 } from '../build'
 import type { LibraryOptions } from '../build'
 import { renderBuiltAssetUrl } from '../builtUrl'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,

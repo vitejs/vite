@@ -1,7 +1,6 @@
 import path from 'node:path'
 import type { Import } from 'es-module-lexer'
 import MagicString from 'magic-string'
-import colors from 'picocolors'
 import type {
   OutputAsset,
   OutputChunk,
@@ -17,6 +16,7 @@ import {
   injectEnvironmentToHooks,
   onRollupLog,
 } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import { ENV_ENTRY, ENV_PUBLIC_PATH } from '../constants'
 import type { Environment } from '../environment'

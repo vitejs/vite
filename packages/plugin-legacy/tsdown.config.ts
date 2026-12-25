@@ -5,7 +5,4 @@ export default defineConfig({
   target: 'node20',
   dts: true,
   fixedExtension: false,
-  deps: {
-    onlyBundle: ['picocolors'],
-  },
 }) as UserConfig

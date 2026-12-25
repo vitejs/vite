@@ -1,8 +1,8 @@
 <script module>
-  import colors from 'picocolors'
+  import { nanoid } from 'nanoid'
   export { snippet }
 </script>
 
 {#snippet snippet()}
-  <p>{colors.green('Hello')}</p>
+  <p>{nanoid()}</p>
 {/snippet}

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { parseEnv } from 'node:util'
 import { getEnvs } from '@voidzero-dev/vite-task-client'
 import { type DotenvPopulateInput, expand } from 'dotenv-expand'
-import colors from 'picocolors'
+import { colors } from './colors'
 import type { UserConfig } from './config'
 import { arraify, createDebugger, normalizePath, tryStatSync } from './utils'
 

@@ -5,7 +5,6 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import MagicString from 'magic-string'
 import * as mrmime from 'mrmime'
-import colors from 'picocolors'
 import picomatch from 'picomatch'
 import type {
   NormalizedOutputOptions,
@@ -26,6 +25,7 @@ import {
   renderAssetOutputUrlInJS,
   toOutputFilePathInJS,
 } from '../build'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import { DEFAULT_ASSETS_INLINE_LIMIT, DEFAULT_ASSETS_RE } from '../constants'
 import type { Environment } from '../environment'

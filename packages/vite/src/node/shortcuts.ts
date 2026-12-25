@@ -1,5 +1,5 @@
 import readline from 'node:readline'
-import colors from 'picocolors'
+import { colors } from './colors'
 import type { PreviewServer } from './preview'
 import { restartServerWithUrls } from './server'
 import type { ViteDevServer } from './server'

@@ -1,10 +1,10 @@
 import path from 'node:path'
-import colors from 'picocolors'
 import type { FetchFunctionOptions, FetchResult } from 'vite/module-runner'
 import type { FSWatcher } from '#dep-types/chokidar'
 import { ERR_OUTDATED_OPTIMIZED_DEP } from '../../shared/constants'
 import { cleanUrl, promiseWithResolvers, unwrapId } from '../../shared/utils'
 import { BaseEnvironment } from '../baseEnvironment'
+import { colors } from '../colors'
 import type {
   EnvironmentOptions,
   ResolvedConfig,

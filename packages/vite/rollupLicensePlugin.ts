@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import colors from 'picocolors'
+import util from 'node:util'
 import type { Plugin, PluginContext } from 'rollup'
 import license from 'rollup-plugin-license'
 import type { Dependency } from 'rollup-plugin-license'
@@ -116,7 +116,9 @@ export default function licensePlugin(
       if (existingLicenseText !== licenseText) {
         fs.writeFileSync(licenseFilePath, licenseText)
         console.warn(
-          colors.yellow(
+          // eslint-disable-next-line n/no-unsupported-features/node-builtins -- our supported nodejs range supports `styleText` but in experimental state, which is fine
+          util.styleText(
+            'yellow',
             '\nLICENSE.md updated. You should commit the updated file.\n',
           ),
         )

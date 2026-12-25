@@ -1,6 +1,5 @@
 import path from 'node:path'
 import type { RawSourceMap } from '@jridgewell/remapping'
-import colors from 'picocolors'
 import type { InternalModuleFormat, SourceMap } from 'rolldown'
 import { resolveTsconfig } from 'rolldown/experimental'
 import { TsconfigCache } from 'rolldown/utils'
@@ -12,6 +11,7 @@ import type {
   EsbuildTransformResult as RawEsbuildTransformResult,
 } from '#types/internal/esbuildOptions'
 import { cleanUrl } from '../../shared/utils'
+import { colors } from '../colors'
 import type { ResolvedConfig } from '../config'
 import type { Plugin } from '../plugin'
 import type { ViteDevServer } from '../server'

@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
-import colors from 'picocolors'
 import type { OutputOptions, WatcherOptions } from 'rolldown'
 import type { DevWatchOptions } from 'rolldown/experimental'
 import { escapePath } from 'tinyglobby'
 import type { FSWatcher, WatchOptions } from '#dep-types/chokidar'
 import { withTrailingSlash } from '../shared/utils'
+import { colors } from './colors'
 import type { Logger } from './logger'
 import { arraify, normalizePath } from './utils'
 

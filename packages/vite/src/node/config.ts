@@ -12,7 +12,6 @@ import {
   ignoreOutput,
 } from '@voidzero-dev/vite-task-client'
 import { freshImport } from 'fresh-import'
-import colors from 'picocolors'
 import picomatch from 'picomatch'
 import {
   type InputOption,
@@ -50,6 +49,7 @@ import {
   resolveBuildEnvironmentOptions,
   resolveBuilderOptions,
 } from './build'
+import { colors } from './colors'
 import {
   CLIENT_ENTRY,
   DEFAULT_ASSETS_RE,

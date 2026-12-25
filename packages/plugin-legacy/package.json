@@ -53,7 +53,6 @@
   },
   "devDependencies": {
     "acorn": "^8.19.2",
-    "picocolors": "^1.1.1",
     "tsdown": "^0.23.12",
     "unrun": "^0.3.1",
     "vite": "workspace:*"

@@ -17,7 +17,7 @@ import type { Equal } from '@type-challenges/utils'
 import type MagicString from 'magic-string'
 import type { Debugger } from 'obug'
 import debug from 'obug'
-import colors from 'picocolors'
+import { colors } from './colors'
 
 import { createFilter as _createFilter } from '@rollup/pluginutils'
 import type { InputOption, TransformResult } from 'rolldown'

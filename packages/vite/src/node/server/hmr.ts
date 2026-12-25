@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import colors from 'picocolors'
 import type { RollupError } from 'rolldown'
 import type { CustomPayload, HotPayload, Update } from '#types/hmrPayload'
 import type { InferCustomEventPayload, ViteDevServer } from '..'
@@ -11,6 +10,7 @@ import type {
   InvokeSendData,
 } from '../../shared/invokeMethods'
 import { withTrailingSlash } from '../../shared/utils'
+import { colors } from '../colors'
 import { CLIENT_DIR } from '../constants'
 import {
   ignoreDeprecationWarnings,
