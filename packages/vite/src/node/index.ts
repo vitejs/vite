@@ -126,6 +126,8 @@ export type {
   EnvironmentOptions,
   DevEnvironmentOptions,
   ResolvedDevEnvironmentOptions,
+  KnownEnvironment,
+  KnownEnvironmentNames,
   ResolvedDevToolsConfig,
   ResolvedEnvironmentOptions,
 } from './config'
