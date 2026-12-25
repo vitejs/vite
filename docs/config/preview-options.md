@@ -73,6 +73,17 @@ Automatically open the app in the browser on server start. When the value is a s
 
 `BROWSER` and `BROWSER_ARGS` are also special environment variables you can set in the `.env` file to configure it. See [the `open` package](https://github.com/sindresorhus/open#app) for more details.
 
+## preview.watch
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+Watch the [build output directory](./build-options#build-outdir) and reload pages served by the preview server when files change. You can also enable this with `vite preview --watch`.
+
+Static assets can be served without a root `index.html`. Only HTML pages served by Vite receive the reload script.
+
+To rebuild when source files change, run `vite build --watch` in a separate terminal.
+
 ## preview.proxy
 
 - **Type:** `Record<string, string | ProxyOptions>`

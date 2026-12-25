@@ -18,6 +18,7 @@ import {
 } from './http'
 import { printServerUrls } from './logger'
 import type { MinimalPluginContextWithoutEnvironment } from './plugin'
+import { createPreviewWatcher } from './previewWatch'
 import type {
   HttpServer,
   ResolvedServerOptions,
@@ -48,7 +49,13 @@ import {
   teardownSIGTERMListener,
 } from './utils'
 
-export interface PreviewOptions extends CommonServerOptions {}
+export interface PreviewOptions extends CommonServerOptions {
+  /**
+   * Reload pages when files in the build output directory change.
+   * @default false
+   */
+  watch?: boolean
+}
 
 export interface ResolvedPreviewOptions extends RequiredExceptFor<
   PreviewOptions,
@@ -72,6 +79,7 @@ export function resolvePreviewOptions(
     proxy: preview?.proxy ?? server.proxy,
     cors: preview?.cors ?? server.cors,
     headers: preview?.headers ?? server.headers,
+    watch: preview?.watch ?? false,
   }
 }
 
@@ -171,13 +179,14 @@ export async function preview(
   const logger = config.logger
 
   const closeHttpServer = createServerCloseFn(httpServer)
+  let watcher: ReturnType<typeof createPreviewWatcher> | undefined
 
   // Promise used by `server.close()` to ensure `closeServer()` is only called once
   let closeServerPromise: Promise<void> | undefined
   const closeServer = async () => {
     teardownSIGTERMListener(closeServerAndExit)
 
-    await closeHttpServer()
+    await Promise.all([watcher?.close(), closeHttpServer()])
     server.resolvedUrls = null
 
     // Run `closePreviewServer` plugin hooks after the server has been torn down.
@@ -256,6 +265,14 @@ export async function preview(
       app.use(proxyMiddleware(httpServer, proxy, config))
     }
 
+    // Compression defers response listeners until the first write, but a poll
+    // needs to observe disconnects before it sends any data.
+    if (options.watch) {
+      watcher = createPreviewWatcher(distDir, config)
+      await watcher.ready
+      app.use(watcher.middleware)
+    }
+
     app.use(
       compression({
         // Compress text and structured data, plus mime-db types such as WebAssembly.
@@ -284,6 +301,8 @@ export async function preview(
           }
         },
         shouldServe(filePath) {
+          // Direct HTML requests need the same reload script as fallback pages.
+          if (watcher && filePath.endsWith('.html')) return false
           return shouldServeFile(filePath, distDir)
         },
       })(...args)
@@ -291,18 +310,21 @@ export async function preview(
     app.use(viteAssetMiddleware)
 
     // html fallback
-    if (config.appType === 'spa' || config.appType === 'mpa') {
+    const htmlFallback = config.appType === 'spa' || config.appType === 'mpa'
+    if (htmlFallback) {
       app.use(htmlFallbackMiddleware(distDir, config.appType === 'spa'))
     }
 
     // apply post server hooks from plugins
     postHooks.forEach((fn) => fn && fn())
 
-    if (config.appType === 'spa' || config.appType === 'mpa') {
-      // transform index.html
-      const normalizedDistDir = normalizePath(distDir)
-      app.use(indexHtmlMiddleware(normalizedDistDir, server))
+    if (htmlFallback || watcher) {
+      app.use(
+        indexHtmlMiddleware(normalizePath(distDir), server, watcher?.getScript),
+      )
+    }
 
+    if (htmlFallback) {
       // handle 404s
       app.use(notFoundMiddleware())
     }

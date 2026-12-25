@@ -1368,6 +1368,7 @@ describe('preview config', () => {
       preview: {
         ...serverConfig(),
         port: 4173,
+        watch: false,
       },
     })
   })
@@ -1389,6 +1390,7 @@ describe('preview config', () => {
 
   const previewConfig = () => ({
     port: 3006,
+    watch: true,
     strictPort: false,
     open: false,
     host: false,
