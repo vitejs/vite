@@ -1246,6 +1246,450 @@ describe('build', () => {
         ),
       ).toHaveLength(0)
     })
+
+    test('preserves CSS order for lazy routes sharing an inlined CSS module', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-order-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'main.js':
+          "globalThis.loadHome = () => import('./home.js')\nglobalThis.loadAbout = () => import('./about.js')\n",
+        'home.js':
+          "import { button } from './button.js'\nimport './home.css'\nexport default () => button('special')\n",
+        'about.js':
+          "import { button } from './button.js'\nexport default () => button('')\n",
+        'button.js': "import './button.css'\nexport const button = (c) => c\n",
+        'button.css': '.button { color: red; }\n',
+        'home.css': '.special { color: green; }\n',
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          cssMinify: false,
+          write: false,
+          rolldownOptions: {
+            input: join(root, 'main.js'),
+            preserveEntrySignatures: false,
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      // The shared .button rule must only be emitted once across all CSS assets
+      const buttonAssets = cssAssets.filter((asset) =>
+        String(asset.source).includes('.button'),
+      )
+      expect(buttonAssets).toHaveLength(1)
+
+      const homeChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'home',
+      )!
+      const aboutChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'about',
+      )!
+
+      const buttonCssFile = buttonAssets[0].fileName
+      const homeImportedCss = [...homeChunk.viteMetadata!.importedCss]
+      const aboutImportedCss = [...aboutChunk.viteMetadata!.importedCss]
+
+      expect(aboutImportedCss).toContain(buttonCssFile)
+      expect(homeImportedCss).toContain(buttonCssFile)
+
+      const homeOwnCssFile = homeImportedCss.find(
+        (file) => file !== buttonCssFile,
+      )!
+      expect(homeOwnCssFile).toBeDefined()
+      expect(homeImportedCss.indexOf(buttonCssFile)).toBeLessThan(
+        homeImportedCss.indexOf(homeOwnCssFile),
+      )
+    })
+
+    test('handles multiple CSS assets per chunk with chunkImportMap enabled', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-importmap-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'main.js':
+          "globalThis.loadHome = () => import('./home.js')\nglobalThis.loadAbout = () => import('./about.js')\n",
+        'home.js':
+          "import { button } from './button.js'\nimport './home.css'\nexport default () => button('special')\n",
+        'about.js':
+          "import { button } from './button.js'\nexport default () => button('')\n",
+        'button.js': "import './button.css'\nexport const button = (c) => c\n",
+        'button.css': '.button { color: red; }\n',
+        'home.css': '.special { color: green; }\n',
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          cssMinify: false,
+          chunkImportMap: true,
+          minify: false,
+          write: false,
+          rolldownOptions: {
+            input: join(root, 'main.js'),
+            preserveEntrySignatures: false,
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      expect(
+        cssAssets.filter((a) => String(a.source).includes('.button')),
+      ).toHaveLength(1)
+
+      const buttonAsset = cssAssets.find((a) =>
+        String(a.source).includes('.button'),
+      )!
+      const homeAsset = cssAssets.find((a) =>
+        String(a.source).includes('.special'),
+      )!
+
+      const homeChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'home',
+      )!
+      expect([...homeChunk.viteMetadata!.importedCss]).toStrictEqual([
+        buttonAsset.fileName,
+        homeAsset.fileName,
+      ])
+
+      const importMapAsset = output.find(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName === 'importmap.json',
+      )!
+      const importMap = JSON.parse(String(importMapAsset.source))
+      expect(Object.values(importMap.imports)).toContain(
+        '/' + homeAsset.fileName,
+      )
+
+      const entryChunk = output.find(
+        (item): item is OutputChunk => item.type === 'chunk' && item.isEntry,
+      )!
+      // Preload deps in main.js must reference the importmap key for homeAsset
+      // as well as the shared buttonAsset.
+      const importMapHomeKey = Object.entries(importMap.imports)
+        .find(([, v]) => v === '/' + homeAsset.fileName)![0]
+        .slice(1)
+      expect(entryChunk.code).toContain(importMapHomeKey)
+      expect(entryChunk.code).toContain(buttonAsset.fileName)
+    })
+
+    test('preserves CSS-only entry chunks sharing an inlined CSS module', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-entries-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'entryA.js': "import './localA.css'\nimport './shared.css'\n",
+        'entryB.js': "import './shared.css'\n",
+        'localA.css': '.local-a { color: green; }\n',
+        'shared.css': '.shared { color: red; }\n',
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          cssMinify: false,
+          manifest: true,
+          write: false,
+          rolldownOptions: {
+            input: {
+              entryA: join(root, 'entryA.js'),
+              entryB: join(root, 'entryB.js'),
+            },
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      const sharedAssets = cssAssets.filter((a) =>
+        String(a.source).includes('.shared'),
+      )
+      expect(sharedAssets).toHaveLength(1)
+
+      const manifestAsset = output.find(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName === '.vite/manifest.json',
+      )!
+      const manifest = JSON.parse(String(manifestAsset.source))
+      const entryAAsset = cssAssets.find((a) => a.fileName.includes('entryA'))!
+      expect(String(entryAAsset.source)).toContain('.local-a')
+      expect(String(entryAAsset.source)).not.toContain('.shared')
+      expect(manifest['entryA.js'].css).toStrictEqual([
+        entryAAsset.fileName,
+        sharedAssets[0].fileName,
+      ])
+      expect(manifest['entryB.js'].css).toStrictEqual([
+        sharedAssets[0].fileName,
+      ])
+    })
+
+    test('resolves url() assets in a shared inlined CSS module with nested assetsDir', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-url-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files: Record<string, string | Uint8Array> = {
+        'main.js':
+          "globalThis.loadHome = () => import('./home.js')\nglobalThis.loadAbout = () => import('./about.js')\n",
+        'home.js':
+          "import { shared } from './shared.js'\nimport './home.css'\nexport default () => shared()\n",
+        'about.js':
+          "import { shared } from './shared.js'\nexport default () => shared()\n",
+        'shared.js':
+          "import './shared.css'\nexport const shared = () => 'ok'\n",
+        'shared.css': ".shared { background: url('./icon.png'); }\n",
+        'home.css': '.home { color: green; }\n',
+        'icon.png': new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        base: './',
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          assetsDir: 'static/assets',
+          assetsInlineLimit: 0,
+          cssCodeSplit: true,
+          cssMinify: false,
+          write: false,
+          rolldownOptions: {
+            input: join(root, 'main.js'),
+            preserveEntrySignatures: false,
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      const sharedAssets = cssAssets.filter((a) =>
+        String(a.source).includes('.shared'),
+      )
+      expect(sharedAssets).toHaveLength(1)
+
+      const iconAsset = output.find(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.png'),
+      )!
+      expect(iconAsset).toBeDefined()
+      expect(iconAsset.fileName).toMatch(/^static\/assets\/icon-.*\.png$/)
+
+      const iconBasename = basename(iconAsset.fileName)
+      expect(String(sharedAssets[0].source)).toContain(`./${iconBasename}`)
+
+      const homeChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'home',
+      )!
+      const aboutChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'about',
+      )!
+      expect(homeChunk.viteMetadata!.importedAssets).toContain(
+        iconAsset.fileName,
+      )
+      expect(aboutChunk.viteMetadata!.importedAssets).toContain(
+        iconAsset.fileName,
+      )
+    })
+
+    test('preserves multiple local CSS segments around a shared inlined CSS module without [hash] in assetFileNames', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-segments-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'entryA.js':
+          "import './local-a.css'\nimport './shared.css'\nimport './local-b.css'\nconsole.log('entryA')\n",
+        'entryB.js': "import './shared.css'\nconsole.log('entryB')\n",
+        'local-a.css': '.local-a { color: blue; }\n',
+        'shared.css': '.shared { color: red; }\n',
+        'local-b.css': '.local-b { color: green; }\n',
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          cssMinify: false,
+          write: false,
+          rolldownOptions: {
+            input: {
+              entryA: join(root, 'entryA.js'),
+              entryB: join(root, 'entryB.js'),
+            },
+            output: {
+              assetFileNames: 'assets/[name][extname]',
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      expect(
+        cssAssets.filter((a) => String(a.source).includes('.shared')),
+      ).toHaveLength(1)
+
+      const entryAChunk = output.find(
+        (item): item is OutputChunk =>
+          item.type === 'chunk' && item.name === 'entryA',
+      )!
+      const entryAImportedCss = [...entryAChunk.viteMetadata!.importedCss]
+      expect(entryAImportedCss).toHaveLength(3)
+      expect(new Set(entryAImportedCss).size).toBe(3)
+
+      const [firstCss, secondCss, thirdCss] = entryAImportedCss.map(
+        (fileName) =>
+          String(cssAssets.find((a) => a.fileName === fileName)!.source),
+      )
+      expect(firstCss).toContain('.local-a')
+      expect(secondCss).toContain('.shared')
+      expect(thirdCss).toContain('.local-b')
+    })
+
+    test('builds cleanly with sourcemap: true when sharing an inlined CSS module', async () => {
+      const root = await fsp.realpath(
+        await fsp.mkdtemp(join(tmpdir(), 'vite-css-inline-sourcemap-')),
+      )
+      onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+      const files = {
+        'main.js':
+          "globalThis.loadHome = () => import('./home.js')\nglobalThis.loadAbout = () => import('./about.js')\n",
+        'home.js':
+          "import { button } from './button.js'\nimport './home.css'\nexport default () => button('special')\n",
+        'about.js':
+          "import { button } from './button.js'\nexport default () => button('')\n",
+        'button.js': "import './button.css'\nexport const button = (c) => c\n",
+        'button.css': '.button { color: red; }\n',
+        'home.css': '.special { color: green; }\n',
+      }
+      await Promise.all(
+        Object.entries(files).map(([name, source]) =>
+          fsp.writeFile(join(root, name), source),
+        ),
+      )
+
+      const { output } = (await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        build: {
+          cssCodeSplit: true,
+          cssMinify: false,
+          sourcemap: true,
+          write: false,
+          rolldownOptions: {
+            input: join(root, 'main.js'),
+            preserveEntrySignatures: false,
+            output: {
+              codeSplitting: {
+                inlineChunks: { maxSize: 16 * 1024 },
+              },
+            },
+          },
+        },
+      })) as RolldownOutput
+
+      const cssAssets = output.filter(
+        (item): item is OutputAsset =>
+          item.type === 'asset' && item.fileName.endsWith('.css'),
+      )
+      expect(
+        cssAssets.filter((a) => String(a.source).includes('.button')),
+      ).toHaveLength(1)
+      expect(
+        output.some(
+          (item) => item.type === 'asset' && item.fileName.endsWith('.js.map'),
+        ),
+      ).toBe(true)
+    })
   })
 
   test('a pure CSS change updates the preload host hash and preserves its static importer hashes', async () => {
