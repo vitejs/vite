@@ -205,6 +205,57 @@ The `build.rollupOptions.watch.chokidar` option was removed. Please migrate to t
 
 The object form `output.manualChunks` option is not supported anymore. The function form `output.manualChunks` is deprecated. Rolldown has the more flexible [`codeSplitting`](https://rolldown.rs/reference/OutputOptions.codeSplitting) option. See Rolldown's docs for more details about `codeSplitting`: [Manual Code Splitting - Rolldown](https://rolldown.rs/in-depth/manual-code-splitting).
 
+### Removed `build.rollupOptions.output.experimentalMinChunkSize` option
+
+The `build.rollupOptions.output.experimentalMinChunkSize` option is not supported anymore, and Rolldown has no option that merges small chunks in the same way (`codeSplitting.minSize` doesn't merge chunks, it only skips `groups` that are too small). If you used it to avoid many small files, you can use [`codeSplitting.inlineChunks`](https://rolldown.rs/in-depth/inline-chunks) (Vite 8.4.4+) instead. It copies small shared chunks into the chunks that import them.
+
+If your config still uses `build.rollupOptions`, rename it to `build.rolldownOptions` first. Vite ignores `rollupOptions` without a warning when both are set.
+
+For an app with a single HTML page, start with this config:
+
+```js
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Copy shared chunks smaller than 10 KiB (before minification)
+          // into the chunks that import them
+          inlineChunks: {
+            maxSize: 10 * 1024,
+            // Keep chunks with styles separate, because copying them
+            // can change which style rule wins
+            exclude:
+              /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/,
+          },
+          groups: [
+            // Keep the code needed at startup together
+            {
+              name: 'initial',
+              tags: ['$initial'],
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
+  },
+})
+```
+
+Your old `experimentalMinChunkSize` value does not carry over, so start with 10 KiB and compare how many files your pages load. The first page may load a few more files, so check other pages too.
+
+Some apps need a different config:
+
+- **Shared components with styles:** `exclude` keeps them in separate files. If your styles don't [depend on rule order](https://rolldown.rs/in-depth/inline-chunks#plugins), you can remove it, so that pages load fewer files.
+- **Existing `manualChunks` or `groups`:** `manualChunks` is ignored when `codeSplitting` is set. To keep a `manualChunks` function, add it as a group: `{ name: manualChunks }`. Put it and any vendor groups before the `initial` group, which otherwise takes the modules loaded at startup.
+- **Many small modules loaded with `import()`, such as icons:** `inlineChunks` does not merge them. If it's fine to load them all together, add a group for them after the `initial` group, e.g. `{ name: 'icons', test: /[\\/]icons[\\/]/, includeDependenciesRecursively: false }`.
+- **Multiple HTML pages:** remove the `initial` group. With it, every page would load the startup code of all pages.
+- **SSR or library builds:** these builds fail with this config, because they don't meet the [requirements of `inlineChunks`](https://rolldown.rs/in-depth/inline-chunks#usage). For an app with SSR, set these options in `environments.client.build.rolldownOptions` instead. Don't use this config for a library.
+- **A meta-framework, such as SvelteKit or React Router in framework mode:** this config can make the build fail. Refer to the framework's documentation for configuring how chunks are split.
+
 ### `build()` Throws `BundleError`
 
 _This change only affects JS API users._
