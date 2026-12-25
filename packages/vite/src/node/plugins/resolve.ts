@@ -267,7 +267,11 @@ export function oxcResolvePlugin(
             // ids produced from tsconfig `paths`, so on Windows the same file
             // resolves to a backslash id through the alias and a forward-slash
             // id through a relative import, and gets bundled twice (#22506).
-            tsconfigPaths: options.tsconfigPaths || options.isBuild,
+            // Only the main build pipeline goes through Rolldown's resolver;
+            // keep the configured behaviour for `createIdResolver` callers.
+            tsconfigPaths:
+              options.tsconfigPaths ||
+              (options.isBuild && !isJsPluginContainer),
           },
           environmentConsumer: partialEnv.config.consumer,
           environmentName: partialEnv.name,
