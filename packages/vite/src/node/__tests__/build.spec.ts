@@ -11,6 +11,7 @@ import type {
   OutputOptions,
   RolldownOptions,
   RolldownOutput,
+  RollupError,
   RollupLog,
 } from 'rolldown'
 import {
@@ -32,6 +33,7 @@ import {
   ChunkMetadataMap,
   build,
   createBuilder,
+  enhanceRollupError,
   injectEnvironmentToHooks,
   onRollupLog,
   resolveBuildOutputs,
@@ -3681,3 +3683,23 @@ function getOutputHashChanges(
     unchanged: names.filter((name) => map1[name] === map2[name]),
   }
 }
+
+describe('enhanceRollupError', () => {
+  test('prints 1-based column (loc.column is 0-based)', () => {
+    const e = new Error('some error') as RollupError
+    e.id = '/foo.ts'
+    e.loc = { file: '/foo.ts', line: 8, column: 43 }
+    enhanceRollupError(e)
+    const msg = stripVTControlCharacters(e.message)
+    expect(msg).toContain('file: /foo.ts:8:44')
+  })
+
+  test('prints loc file with id when they differ', () => {
+    const e = new Error('some error') as RollupError
+    e.id = '/importer.ts'
+    e.loc = { file: '/foo.ts', line: 8, column: 43 }
+    enhanceRollupError(e)
+    const msg = stripVTControlCharacters(e.message)
+    expect(msg).toContain('file: /foo.ts:8:44 (/importer.ts)')
+  })
+})
