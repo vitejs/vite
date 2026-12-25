@@ -39,6 +39,7 @@ export function preAliasPlugin(config: ResolvedConfig): Plugin {
         importer &&
         depsOptimizer &&
         bareImportRE.test(id) &&
+        !Object.keys(options.attributes).length &&
         !options.scan &&
         id !== '@vite/client' &&
         id !== '@vite/env'

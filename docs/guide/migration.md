@@ -96,111 +96,25 @@ const plugin = {
 }
 ```
 
-Currently, the Oxc transformer does not support lowering native decorators as we are waiting for the specification to progress, see ([oxc-project/oxc#9170](https://github.com/oxc-project/oxc/issues/9170)).
+::: info Standard Decorators support
 
-:::: details Workaround for lowering native decorators
+Before Oxc 0.164.0 / Rolldown 1.6.0 / Vite 8.4.6, standard decorators were not supported and this page suggested to use Babel or SWC plugins. Now it is supported and you can remove those plugins.
 
-You can use [Babel](https://babeljs.io/) or [SWC](https://swc.rs/) to lower native decorators for the time being.
-
-**Using Babel:**
-
-::: code-group
-
-```bash [npm]
-$ npm install -D @rolldown/plugin-babel @babel/plugin-proposal-decorators
-```
-
-```bash [Yarn]
-$ yarn add -D @rolldown/plugin-babel @babel/plugin-proposal-decorators
-```
-
-```bash [pnpm]
-$ pnpm add -D @rolldown/plugin-babel @babel/plugin-proposal-decorators
-```
-
-```bash [Bun]
-$ bun add -D @rolldown/plugin-babel @babel/plugin-proposal-decorators
-```
-
-```bash [Deno]
-$ deno add -D npm:@rolldown/plugin-babel npm:@babel/plugin-proposal-decorators
-```
-
-:::
-
-```ts [vite.config.ts]
-import babel from '@rolldown/plugin-babel'
-import { defineConfig } from 'vite'
-
-function decoratorPreset(options: Record<string, unknown>) {
-  return {
-    preset: () => ({
-      plugins: [['@babel/plugin-proposal-decorators', options]],
-    }),
-    rolldown: {
-      // Only run this transform if the file contains a decorator.
-      filter: {
-        code: '@',
-      },
-    },
-  }
-}
-
-export default defineConfig({
-  plugins: [babel({ presets: [decoratorPreset({ version: '2023-11' })] })],
-})
-```
-
-**Using SWC:**
-
-::: code-group
-
-```bash [npm]
-$ npm install -D @rollup/plugin-swc @swc/core
-```
-
-```bash [Yarn]
-$ yarn add -D @rollup/plugin-swc @swc/core
-```
-
-```bash [pnpm]
-$ pnpm add -D @rollup/plugin-swc @swc/core
-```
-
-```bash [Bun]
-$ bun add -D @rollup/plugin-swc @swc/core
-```
-
-```bash [Deno]
-$ deno add -D npm:@rollup/plugin-swc npm:@swc/core
-```
-
-:::
+Vite doesn't transform `.js` and `.mjs` files in dev by default. To use standard decorators in them, set [`oxc.include` and `oxc.exclude`](/config/shared-options#oxc):
 
 ```js
-import swc from '@rollup/plugin-swc'
-import { defineConfig, withFilter } from 'vite'
+import { defineConfig } from 'vite'
 
 export default defineConfig({
-  // ...
-  plugins: [
-    withFilter(
-      swc({
-        swc: {
-          jsc: {
-            parser: { decorators: true, decoratorsBeforeExport: true },
-            transform: { decoratorVersion: '2023-11' },
-          },
-        },
-      }),
-      // Only run this transform if the file contains a decorator.
-      { transform: { code: '@' } },
-    ),
-  ],
+  oxc: {
+    include: /\.m?[jt]sx?$/,
+    // Still skip .js and .mjs files in node_modules
+    exclude: /\/node_modules\/.*\.m?js$/,
+  },
 })
 ```
 
-::::
+:::
 
 #### esbuild Fallbacks
 
@@ -290,6 +204,57 @@ The `build.rollupOptions.watch.chokidar` option was removed. Please migrate to t
 ### Removed object form `build.rollupOptions.output.manualChunks` and deprecate function form one
 
 The object form `output.manualChunks` option is not supported anymore. The function form `output.manualChunks` is deprecated. Rolldown has the more flexible [`codeSplitting`](https://rolldown.rs/reference/OutputOptions.codeSplitting) option. See Rolldown's docs for more details about `codeSplitting`: [Manual Code Splitting - Rolldown](https://rolldown.rs/in-depth/manual-code-splitting).
+
+### Removed `build.rollupOptions.output.experimentalMinChunkSize` option
+
+The `build.rollupOptions.output.experimentalMinChunkSize` option is not supported anymore, and Rolldown has no option that merges small chunks in the same way (`codeSplitting.minSize` doesn't merge chunks, it only skips `groups` that are too small). If you used it to avoid many small files, you can use [`codeSplitting.inlineChunks`](https://rolldown.rs/in-depth/inline-chunks) (Vite 8.4.4+) instead. It copies small shared chunks into the chunks that import them.
+
+If your config still uses `build.rollupOptions`, rename it to `build.rolldownOptions` first. Vite ignores `rollupOptions` without a warning when both are set.
+
+For an app with a single HTML page, start with this config:
+
+```js
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Copy shared chunks smaller than 10 KiB (before minification)
+          // into the chunks that import them
+          inlineChunks: {
+            maxSize: 10 * 1024,
+            // Keep chunks with styles separate, because copying them
+            // can change which style rule wins
+            exclude:
+              /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/,
+          },
+          groups: [
+            // Keep the code needed at startup together
+            {
+              name: 'initial',
+              tags: ['$initial'],
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
+  },
+})
+```
+
+Your old `experimentalMinChunkSize` value does not carry over, so start with 10 KiB and compare how many files your pages load. The first page may load a few more files, so check other pages too.
+
+Some apps need a different config:
+
+- **Shared components with styles:** `exclude` keeps them in separate files. If your styles don't [depend on rule order](https://rolldown.rs/in-depth/inline-chunks#plugins), you can remove it, so that pages load fewer files.
+- **Existing `manualChunks` or `groups`:** `manualChunks` is ignored when `codeSplitting` is set. To keep a `manualChunks` function, add it as a group: `{ name: manualChunks }`. Put it and any vendor groups before the `initial` group, which otherwise takes the modules loaded at startup.
+- **Many small modules loaded with `import()`, such as icons:** `inlineChunks` does not merge them. If it's fine to load them all together, add a group for them after the `initial` group, e.g. `{ name: 'icons', test: /[\\/]icons[\\/]/, includeDependenciesRecursively: false }`.
+- **Multiple HTML pages:** remove the `initial` group. With it, every page would load the startup code of all pages.
+- **SSR or library builds:** these builds fail with this config, because they don't meet the [requirements of `inlineChunks`](https://rolldown.rs/in-depth/inline-chunks#usage). For an app with SSR, set these options in `environments.client.build.rolldownOptions` instead. Don't use this config for a library.
+- **A meta-framework, such as SvelteKit or React Router in framework mode:** this config can make the build fail. Refer to the framework's documentation for configuring how chunks are split.
 
 ### `build()` Throws `BundleError`
 

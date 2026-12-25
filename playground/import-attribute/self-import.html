@@ -1,0 +1,14 @@
+<button id="load-self-import" type="button">Load self-import</button>
+<output id="self-import-urls"></output>
+
+<script type="module">
+  document
+    .getElementById('load-self-import')
+    .addEventListener('click', async () => {
+      const { matching, different } = await import('/self-import.js')
+      document.getElementById('self-import-urls').textContent = JSON.stringify([
+        matching,
+        different,
+      ])
+    })
+</script>

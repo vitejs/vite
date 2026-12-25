@@ -9,10 +9,11 @@ import type {
 import browserslist from 'browserslist'
 import corejsPkg from 'core-js/package.json' with { type: 'json' }
 import MagicString from 'magic-string'
-import { build, normalizePath } from 'vite'
+import * as vite from 'vite'
 import type {
   BuildOptions,
   HtmlTagDescriptor,
+  MinimalPluginContextWithoutEnvironment,
   Plugin,
   ResolvedConfig,
   Rollup,
@@ -62,8 +63,7 @@ async function loadPolyfillPlugins(): Promise<BabelPlugin[]> {
 // which may not support all module.exports as named exports
 const { loadConfig: browserslistLoadConfig } = browserslist
 
-// Duplicated from build.ts in Vite Core, at least while the feature is experimental
-// We should later expose this helper for other plugins to use
+// Keep this fallback for Vite releases that do not export renderBuiltUrlForHtml.
 function toOutputFilePathInHtml(
   filename: string,
   type: 'asset' | 'public',
@@ -125,11 +125,18 @@ function joinUrlSegments(a: string, b: string): string {
 }
 
 function toAssetPathFromHtml(
+  context: MinimalPluginContextWithoutEnvironment,
   filename: string,
   htmlPath: string,
   config: ResolvedConfig,
 ): string {
-  const relativeUrlPath = normalizePath(path.relative(config.root, htmlPath))
+  if (typeof vite.renderBuiltUrlForHtml === 'function') {
+    const rendered = vite.renderBuiltUrlForHtml(context, filename, htmlPath)
+    if (rendered !== undefined) return rendered
+  }
+  const relativeUrlPath = vite.normalizePath(
+    path.relative(config.root, htmlPath),
+  )
   const toRelative = (filename: string, _hostId: string) =>
     getBaseInHTML(relativeUrlPath, config) + filename
   return toOutputFilePathInHtml(
@@ -789,6 +796,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
               type: 'module',
               crossorigin: true,
               src: toAssetPathFromHtml(
+                this,
                 modernPolyfillFilename,
                 chunk.facadeModuleId!,
                 config,
@@ -843,6 +851,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
             crossorigin: true,
             id: legacyPolyfillId,
             src: toAssetPathFromHtml(
+              this,
               legacyPolyfillFilename,
               chunk.facadeModuleId!,
               config,
@@ -872,6 +881,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
             // hash value for CSP.
             id: legacyEntryId,
             'data-src': toAssetPathFromHtml(
+              this,
               legacyEntryFilename,
               chunk.facadeModuleId!,
               config,
@@ -993,7 +1003,7 @@ async function buildPolyfillChunk(
     buildOptions.minify,
     supportsLegacyOxcMinification,
   )
-  const res = await build({
+  const res = await vite.build({
     mode,
     // so that everything is resolved from here
     root: path.dirname(fileURLToPath(import.meta.url)),

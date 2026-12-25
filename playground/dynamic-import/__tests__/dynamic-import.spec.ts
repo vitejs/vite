@@ -6,6 +6,7 @@ import {
   isBuild,
   isBundled,
   page,
+  readFile,
   serverLogs,
 } from '~utils'
 
@@ -113,6 +114,22 @@ test('should load dynamic import with vars raw', async () => {
     .toMatch('export function hello()')
 })
 
+test('should load dynamic import with vars and import attributes', async () => {
+  const source = readFile('alias/hello.js')
+  await expect
+    .poll(async () => {
+      const output = await page.textContent('.dynamic-import-with-attributes')
+      return output ? JSON.parse(output) : undefined
+    })
+    .toStrictEqual({
+      relative: source,
+      alias: source,
+      legacy: source,
+      repeated: 'hello',
+      withAndAssert: source,
+    })
+})
+
 test('should load dynamic import with vars url', async () => {
   await expect
     .poll(() => page.textContent('.dynamic-import-with-vars-url'))
@@ -210,8 +227,8 @@ test.runIf(isBuild)('dynamic import treeshaken file', async () => {
 
 test.runIf(isBuild)('should not preload for non-analyzable urls', () => {
   const js = findAssetFile(/index-[-\w]{8}\.js$/)
-  // should match e.g. await import(e.jss);o(".view",p===i)
-  expect(js).toMatch(/\.jss\);/)
+  // should match e.g. await import(`../files/mxd.js`);o(".view",p===i)
+  expect(js).toMatch(/`\.\.\/files\/mxd\.js`\);/)
 })
 
 describe('dynamic import of a CommonJS dep', () => {

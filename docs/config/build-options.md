@@ -48,6 +48,8 @@ type ResolveModulePreloadDependenciesFn = (
 
 The `resolveDependencies` function will be called for each dynamic import with a list of the chunks it depends on, and it will also be called for each chunk imported in entry HTML files. A new dependencies array can be returned with these filtered or more dependencies injected, and their paths modified. The `deps` paths are relative to the `build.outDir`. The return value should be a relative path to the `build.outDir`.
 
+For JavaScript hosts, this callback runs before Rolldown computes chunk hashes. Paths may contain placeholders such as `!~{001}~`, which filename filters can match. Preserve placeholders in paths you return so Rolldown can resolve them.
+
 ```js twoslash
 /** @type {import('vite').UserConfig} */
 const config = {
@@ -64,7 +66,7 @@ modulePreload: {
 }
 ```
 
-The resolved dependency paths can be further modified using [`experimental.renderBuiltUrl`](../guide/build.md#advanced-base-options).
+The resolved dependency paths can be further modified using the [`renderBuiltUrl` plugin hook or `experimental.renderBuiltUrl` config option](../guide/build.md#advanced-base-options).
 
 ## build.polyfillModulePreload
 

@@ -194,6 +194,14 @@
     },
     // .env with ?import&raw
     { testId: 'unsafe-dotenv-import-raw', path: '/root/src/.env?import&raw' },
+    // .env with import attributes
+    ...['text', 'bytes'].map((type) => {
+      const attributes = btoa(JSON.stringify({ type })).replace(/=+$/, '')
+      return {
+        testId: `unsafe-dotenv-import-${type}`,
+        path: `/root/src/.env?import&attributes=${attributes}`,
+      }
+    }),
     // .env with ?vite-wasm-instance
     {
       testId: 'unsafe-dotenv-vite-wasm-instance',
