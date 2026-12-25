@@ -3,7 +3,11 @@ import { describe, expect, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
-import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
+import {
+  buildHtmlPlugin,
+  getCssFilesForChunk,
+  injectToHead,
+} from '../plugins/html'
 import { normalizePath } from '../utils'
 
 test('buildHtmlPlugin escapes HTML proxy imports', async () => {
@@ -294,5 +298,26 @@ describe('getCssFilesForChunk', () => {
       'b.css',
       'a.css',
     ])
+  })
+})
+
+describe('injectToHead', () => {
+  test('omits attributes with undefined values', () => {
+    const html = '<head></head>'
+    const result = injectToHead(html, [
+      {
+        tag: 'script',
+        attrs: {
+          type: 'module',
+          src: '/main.js',
+          crossorigin: true,
+          async: false,
+          nonce: undefined,
+        },
+      },
+    ])
+    expect(result).toBe(
+      '<head>  <script type="module" src="/main.js" crossorigin></script>\n</head>',
+    )
   })
 })

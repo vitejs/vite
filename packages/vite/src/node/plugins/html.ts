@@ -1810,6 +1810,9 @@ function serializeTags(
 function serializeAttrs(attrs: HtmlTagDescriptor['attrs']): string {
   let res = ''
   for (const key in attrs) {
+    if (attrs[key] === undefined) {
+      continue
+    }
     if (typeof attrs[key] === 'boolean') {
       res += attrs[key] ? ` ${key}` : ``
     } else {
