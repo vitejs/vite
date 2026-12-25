@@ -231,5 +231,7 @@ The different values of `NODE_ENV` and mode also reflect on its corresponding `i
 
 `NODE_ENV=...` can be set in the command, and also in your `.env` file. If `NODE_ENV` is specified in a `.env.[mode]` file, the mode can be used to control its value. However, both `NODE_ENV` and modes remain as two different concepts.
 
+Only `NODE_ENV=development` is supported in `.env` files, to create a development build of your project. Other values are ignored with a warning. `NODE_ENV` in `.env` files is also ignored if it is already set in the command. To use other values, set `NODE_ENV` in the command, or set `process.env.NODE_ENV` in your Vite config instead.
+
 The main benefit with `NODE_ENV=...` in the command is that it allows Vite to detect the value early. It also allows you to read `process.env.NODE_ENV` in your Vite config as Vite can only load the env files once the config is evaluated.
 :::
