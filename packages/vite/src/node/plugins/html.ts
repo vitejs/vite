@@ -1341,37 +1341,36 @@ export function postImportMapHook(
           importMapAppendRE,
           (match) => `${importMap}\n${match}`,
         )
-        if (chunkImportMapEnabled) {
-          // https://caniuse.com/mdn-html_elements_script_type_importmap_multiple_import_maps
-          this.warn(
-            `The \`build.chunkImportMap\` option is enabled but an import map also exists in the input HTML file.` +
-              ` This leads to multiple import maps generated in the output HTML, which is not supported by older browsers and Firefox.`,
-          )
-        }
       }
     }
 
     if (chunkImportMapEnabled) {
+      if (importMapRE.test(html)) {
+        // https://caniuse.com/mdn-html_elements_script_type_importmap_multiple_import_maps
+        this.warn(
+          `The \`build.chunkImportMap\` option is enabled but an import map also exists in the input HTML file.` +
+            ` This leads to multiple import maps generated in the output HTML, which is not supported by older browsers and Firefox.`,
+        )
+      }
       const nonce = config.html?.cspNonce
       const importMap = bundle![
         getImportMapFilename(config.environments.client)
       ] as OutputAsset
-      const importMapHtml = serializeTag({
+      const importMapTag: HtmlTagDescriptor = {
         tag: 'script',
         attrs: { type: 'importmap', ...(nonce ? { nonce } : {}) },
         children: (typeof importMap.source === 'string'
           ? importMap.source
           : decoder.decode(importMap.source)
         ).replaceAll('<', '\\u003c'),
-      })
+      }
       if (importMapAppendRE.test(html)) {
-        // NOTE: insert before the existing import map so that our import map takes precedence
         html = html.replace(
           importMapAppendRE,
-          (match) => `${importMapHtml}\n${match}`,
+          (match) => `${serializeTag(importMapTag)}\n${match}`,
         )
       } else {
-        html = `${importMapHtml}\n${html}`
+        html = injectToHead(html, [importMapTag])
       }
     }
 
@@ -1691,7 +1690,7 @@ const htmlPrependInjectRE = /([ \t]*)<html[^>]*>/i
 const bodyInjectRE = /([ \t]*)<\/body>/i
 const bodyPrependInjectRE = /([ \t]*)<body[^>]*>/i
 
-const doctypePrependInjectRE = /<!doctype html>/i
+const doctypePrependInjectRE = /<!doctype[^>]*>/i
 
 export function injectToHead(
   html: string,
@@ -1762,7 +1761,10 @@ function injectToBody(
     }
     // if no body tag is present, append to the html tag, or at the end of the file
     if (htmlInjectRE.test(html)) {
-      return html.replace(htmlInjectRE, `${serializeTags(tags)}\n$&`)
+      return html.replace(
+        htmlInjectRE,
+        (match) => `${serializeTags(tags)}\n${match}`,
+      )
     }
     return html + `\n` + serializeTags(tags)
   }
@@ -1771,10 +1773,16 @@ function injectToBody(
 function prependInjectFallback(html: string, tags: HtmlTagDescriptor[]) {
   // prepend to the html tag, append after doctype, or the document start
   if (htmlPrependInjectRE.test(html)) {
-    return html.replace(htmlPrependInjectRE, `$&\n${serializeTags(tags)}`)
+    return html.replace(
+      htmlPrependInjectRE,
+      (match) => `${match}\n${serializeTags(tags)}`,
+    )
   }
   if (doctypePrependInjectRE.test(html)) {
-    return html.replace(doctypePrependInjectRE, `$&\n${serializeTags(tags)}`)
+    return html.replace(
+      doctypePrependInjectRE,
+      (match) => `${match}\n${serializeTags(tags)}`,
+    )
   }
   return serializeTags(tags) + html
 }
