@@ -7,6 +7,7 @@ import {
   getColor,
   isBuild,
   isBundled,
+  isBundledDev,
   isServe,
   page,
   readFile,
@@ -150,6 +151,25 @@ describe('nested w/ query', () => {
   })
 
   testPage(true)
+})
+
+describe.runIf(isBundledDev)('bundled dev', () => {
+  test('entry scripts are deferred', async () => {
+    const html = await (await fetchHtml('/scriptAsync.html')).text()
+    const scriptTags = html.match(/<script[^>]*type="module"[^>]*>/g) ?? []
+    expect(scriptTags.length).toBeGreaterThan(0)
+    for (const tag of scriptTags) {
+      expect(tag).not.toContain('async')
+    }
+  })
+
+  test('page with only async scripts loads without runtime errors', async () => {
+    await page.goto(viteTestUrl + '/scriptAsync.html')
+    expect(await page.textContent('h1')).toBe('scriptAsync.html')
+    expect(
+      browserLogs.some((log) => log.includes('__rolldown_runtime__')),
+    ).toBe(false)
+  })
 })
 
 describe.runIf(isBuild)('build', () => {
