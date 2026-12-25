@@ -343,6 +343,12 @@ async function loadAndTransform(
     removeImportQuery(url),
     resolved,
   )
+  if (loadResult.meta) {
+    mod.meta = { ...mod.meta, ...loadResult.meta }
+    if (mod.info) {
+      mod.info.meta = { ...mod.info.meta, ...loadResult.meta }
+    }
+  }
   pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
 
   // transform

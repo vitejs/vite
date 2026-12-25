@@ -134,6 +134,125 @@ describe('plugin container', () => {
       expect.assertions(1)
     })
 
+    it('is available in load hooks before the module is in the graph', async () => {
+      const entryUrl = '/x.js'
+      const virtualId = '\0virtual:x.js'
+      const moduleInfoDuringLoad: unknown[] = []
+      const plugin: Plugin = {
+        name: 'p1',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === entryUrl) {
+            return virtualId
+          }
+        },
+        load(id) {
+          if (id === virtualId) {
+            const moduleInfo = this.getModuleInfo(id)
+            moduleInfoDuringLoad.push(
+              moduleInfo
+                ? { id: moduleInfo.id, meta: { ...moduleInfo.meta } }
+                : null,
+            )
+            if (!moduleInfo) {
+              throw new Error('load should always see module info')
+            }
+            moduleInfo.meta.fromLoad = true
+            return {
+              code: 'export default 1',
+              meta: { returnedFromLoad: true },
+            }
+          }
+        },
+        transform(_code, id) {
+          if (id === virtualId) {
+            expect(this.getModuleInfo(id)?.meta).toStrictEqual({
+              fromLoad: true,
+              returnedFromLoad: true,
+            })
+          }
+        },
+      }
+
+      await using environment = await getDevEnvironment({
+        plugins: [plugin],
+        optimizeDeps: { noDiscovery: true },
+      })
+
+      const result = await environment.transformRequest(entryUrl)
+      expect(result?.code).toContain('export default 1')
+      expect(moduleInfoDuringLoad).toStrictEqual([{ id: virtualId, meta: {} }])
+      expect(
+        environment.moduleGraph.getModuleById(virtualId)?.meta,
+      ).toStrictEqual({
+        fromLoad: true,
+        returnedFromLoad: true,
+      })
+    })
+
+    it('keeps load meta when the module is added to the graph while loading', async () => {
+      const entryUrl = '/x.js'
+      const virtualId = '\0virtual:x.js'
+      const loadStarted = promiseWithResolvers<void>()
+      const releaseLoad = promiseWithResolvers<void>()
+      const plugin: Plugin = {
+        name: 'p1',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === entryUrl) {
+            return virtualId
+          }
+        },
+        async load(id) {
+          if (id === virtualId) {
+            const moduleInfo = this.getModuleInfo(id)
+            expect(moduleInfo).not.toBeNull()
+            moduleInfo!.meta.fromLoad = true
+            loadStarted.resolve()
+            await releaseLoad.promise
+            return {
+              code: 'export default 1',
+              meta: { returnedFromLoad: true },
+            }
+          }
+        },
+        transform(_code, id) {
+          if (id === virtualId) {
+            expect(this.getModuleInfo(id)?.meta).toStrictEqual({
+              fromLoad: true,
+              returnedFromLoad: true,
+            })
+          }
+        },
+      }
+
+      await using environment = await getDevEnvironment({
+        plugins: [plugin],
+        optimizeDeps: { noDiscovery: true },
+      })
+
+      const pending = environment.transformRequest(entryUrl)
+      await loadStarted.promise
+      // Another request or plugin adds the module to the graph mid-load.
+      environment.moduleGraph._ensureEntryFromResolvedUrl('/x.js', {
+        moduleUrl: '/x.js',
+        id: virtualId,
+        rawId: virtualId,
+        attributes: {},
+      })
+      environment.pluginContainer.getModuleInfo(virtualId)
+      releaseLoad.resolve()
+
+      const result = await pending
+      expect(result?.code).toContain('export default 1')
+      expect(
+        environment.moduleGraph.getModuleById(virtualId)?.meta,
+      ).toStrictEqual({
+        fromLoad: true,
+        returnedFromLoad: true,
+      })
+    })
+
     it('can pass custom resolve opts between plugins', async () => {
       const entryUrl = '/x.js'
 

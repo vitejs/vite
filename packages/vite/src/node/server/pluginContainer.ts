@@ -175,6 +175,28 @@ type LoadResultWithMetadata = Partial<SourceDescription> & {
 
 type LoadOptions = Partial<LoadExtraOptions> & { withMetadata: true }
 
+function createModuleInfo(info: {
+  id: string
+  meta: Record<string, any>
+}): ModuleInfo {
+  return new Proxy(info as ModuleInfo, {
+    // throw when an unsupported ModuleInfo property is accessed,
+    // so that incompatible plugins fail in a non-cryptic way.
+    get(target: any, key: string) {
+      if (key in target) {
+        return target[key]
+      }
+      // Don't throw an error when returning from an async function
+      if (key === 'then') {
+        return undefined
+      }
+      throw Error(
+        `[vite] The "${key}" property of ModuleInfo is not supported.`,
+      )
+    },
+  })
+}
+
 function getModuleId(
   importAttributes: boolean | undefined,
   id: UniqueModuleId,
@@ -272,25 +294,10 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       return null
     }
     if (!module.info) {
-      module.info = new Proxy(
-        { id, meta: module.meta || EMPTY_OBJECT } as ModuleInfo,
-        // throw when an unsupported ModuleInfo property is accessed,
-        // so that incompatible plugins fail in a non-cryptic way.
-        {
-          get(info: any, key: string) {
-            if (key in info) {
-              return info[key]
-            }
-            // Don't throw an error when returning from an async function
-            if (key === 'then') {
-              return undefined
-            }
-            throw Error(
-              `[vite] The "${key}" property of ModuleInfo is not supported.`,
-            )
-          },
-        },
-      )
+      module.info = createModuleInfo({
+        id,
+        meta: module.meta || EMPTY_OBJECT,
+      })
     }
     return module.info ?? null
   }
@@ -546,6 +553,14 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
         : loadOptions
     const options = { ssr, rawId, attributes, phase: 'evaluation' as const }
     const ctx = new LoadPluginContext(this, id)
+    const getLoadedMeta = (result?: LoadResult) => {
+      const loadingMeta = ctx._loadingModuleInfo?.meta
+      if (!loadingMeta || Object.keys(loadingMeta).length === 0) {
+        return undefined
+      }
+      const resultMeta = isObject(result) ? result.meta : undefined
+      return resultMeta ? { ...loadingMeta, ...resultMeta } : loadingMeta
+    }
     for (const plugin of this.getSortedPlugins('load')) {
       if (this._closed && this.environment.config.dev.recoverable)
         throwClosedServerError()
@@ -588,16 +603,27 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
           ctx._updateModuleInfo(id, result)
         }
         this._updateModuleLoadAddedImports(id, ctx._addedImports)
-        if (!loadOptions?.withMetadata) return result
+        const loadedMeta = getLoadedMeta(result)
+        if (!loadOptions?.withMetadata) {
+          if (loadedMeta && isObject(result)) {
+            return { ...result, meta: loadedMeta }
+          }
+          return result
+        }
         return {
           ...(typeof result === 'string' ? { code: result } : result),
+          ...(loadedMeta ? { meta: loadedMeta } : {}),
           addedImports: ctx._addedImports,
         }
       }
     }
     this._updateModuleLoadAddedImports(id, ctx._addedImports)
+    const loadedMeta = getLoadedMeta()
     if (!loadOptions?.withMetadata) return null
-    return { addedImports: ctx._addedImports }
+    return {
+      ...(loadedMeta ? { meta: loadedMeta } : {}),
+      addedImports: ctx._addedImports,
+    }
   }
 
   async transform(
@@ -1182,10 +1208,22 @@ class ResolveIdContext extends PluginContext {
 
 class LoadPluginContext extends PluginContext {
   _addedImports: Set<string> | null = null
+  _loadingModuleInfo: ModuleInfo | null = null
 
   constructor(container: EnvironmentPluginContainer, id: string) {
     super(null!, container)
     this._activeId = id
+  }
+
+  override getModuleInfo(id: string): ModuleInfo | null {
+    const moduleInfo = super.getModuleInfo(id)
+    if (moduleInfo || id !== this._activeId) {
+      return moduleInfo
+    }
+    // The module is added to the module graph only after the load hooks
+    // succeed. Expose a provisional module info for the module being loaded
+    // so that `this.getModuleInfo(id)` works like in Rollup.
+    return (this._loadingModuleInfo ??= createModuleInfo({ id, meta: {} }))
   }
 
   override addWatchFile(id: string): void {
@@ -1206,6 +1244,10 @@ class TransformPluginContext
   originalSourcemap: SourceMap | null = null
   sourcemapChain: NonNullable<SourceDescription['map']>[] = []
   combinedMap: SourceMap | { mappings: '' } | null = null
+
+  override getModuleInfo(id: string): ModuleInfo | null {
+    return this._container.getModuleInfo(id)
+  }
 
   constructor(
     container: EnvironmentPluginContainer,
