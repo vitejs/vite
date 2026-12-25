@@ -27,7 +27,7 @@ import {
   mergeConfig,
   preview,
 } from 'vite'
-import { inject, vi } from 'vitest'
+import { inject } from 'vitest'
 import type { RunnerTestSuite } from 'vitest'
 
 export const sourcemapSnapshot = Symbol()
@@ -303,38 +303,15 @@ export async function startDefaultServe(): Promise<void> {
       server.resolvedUrls.local[0],
       server.config.base,
     )
-    // hmr-full-bundle-mode asserts the fallback page itself.
-    const waitForBundledDev =
-      isBundledDev && testName !== 'hmr-full-bundle-mode'
-    await page.goto(viteTestUrl)
-    // bundled dev serves a self-reloading fallback page until the first
-    // bundle completes; tests must not assert against that placeholder.
-    // Wait server-side for the first build to settle (success or error) so
-    // slow builds (e.g. many HTML inputs) don't race a fixed page timeout.
-    // A playground whose first bundle fails keeps the fallback page, and its
-    // tests are expected to handle that state themselves.
-    if (waitForBundledDev) {
-      // `initialBuildCompleted` / `lastBuildError` are private — the harness
-      // reaches in rather than widening the public API for tests only.
+    // Bundled dev serves a self-reloading fallback page until the first build
+    // is done. Open the page only after that build, so tests start on the
+    // built page. hmr-full-bundle-mode tests the fallback page itself.
+    if (isBundledDev && testName !== 'hmr-full-bundle-mode') {
+      // `_waitForInitialBuild` is internal, so the published types omit it
       const bundledDev = viteServer.environments.client.bundledDev as any
-      if (bundledDev) {
-        await vi.waitUntil(
-          () => bundledDev.initialBuildCompleted || bundledDev.lastBuildError,
-          { timeout: 40_000 },
-        )
-      }
-      if (bundledDev?.initialBuildCompleted && !bundledDev.lastBuildError) {
-        await page
-          .waitForFunction(
-            () => !(globalThis as any).__vite_is_fallback_page__,
-            undefined,
-            { timeout: 15_000 },
-          )
-          .catch(() => {})
-        // no wait for the HMR connection: a late page catches up
-        await page.waitForFunction(() => document.readyState === 'complete')
-      }
+      await bundledDev?._waitForInitialBuild()
     }
+    await page.goto(viteTestUrl)
   } else {
     process.env.VITE_INLINE = 'inline-build'
     let resolvedConfig: ResolvedConfig

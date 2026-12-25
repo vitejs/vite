@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
   editFile,
-  gotoLatestBuild,
   hotUpdatedLog,
   isBuild,
   page,
@@ -12,8 +11,7 @@ import {
 
 describe.runIf(!isBuild)('acceptExports with hmrPartialAccept off', () => {
   const CONNECTED = /connected/
-  const openPage = (testDir: string) =>
-    gotoLatestBuild(`${viteTestUrl}/${testDir}/`)
+  const openPage = (testDir: string) => page.goto(`${viteTestUrl}/${testDir}/`)
 
   describe('importer that uses only accepted exports', () => {
     const testDir = 'accept-exports/main-accepted'
