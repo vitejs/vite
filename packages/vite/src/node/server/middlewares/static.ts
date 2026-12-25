@@ -320,7 +320,9 @@ export function looksLikeWindowsShortNamePath(filePath: string): boolean {
  * Warning: parameters are not validated, only works with normalized absolute paths
  */
 export function isFileLoadingAllowed(
-  environmentConfig: ResolvedConfig & ResolvedEnvironmentOptions,
+  environmentConfig: Pick<ResolvedConfig, 'fsDenyGlob'> & {
+    server: Pick<ResolvedConfig['server'], 'fs'>
+  } & Pick<ResolvedEnvironmentOptions, 'consumer' | 'safeModulePaths'>,
   filePath: string,
 ): boolean {
   const { fs } = environmentConfig.server
