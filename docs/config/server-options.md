@@ -83,7 +83,7 @@ A valid certificate is needed. For a basic setup, you can add [@vitejs/plugin-ba
 
 ## server.open
 
-- **Type:** `boolean | string`
+- **Type:** `boolean | string | { path?: string, app?: { name: string | readonly string[], arguments?: string[] } }`
 
 Automatically open the app in the browser on server start. When the value is a string, it will be used as the URL's pathname. If you want to open the server in a specific browser you like, you can set the env `process.env.BROWSER` (e.g. `firefox`). You can also set `process.env.BROWSER_ARGS` to pass additional arguments (e.g. `--incognito`).
 
@@ -95,6 +95,21 @@ Automatically open the app in the browser on server start. When the value is a s
 export default defineConfig({
   server: {
     open: '/docs/index.html',
+  },
+})
+```
+
+To choose the browser from the config, pass an object. `path` works the same as the string form, and `app` is passed to [the `open` package's `app` option](https://github.com/sindresorhus/open#app). It takes precedence over `BROWSER` and `BROWSER_ARGS`. `name` can be a list of names to try in order, such as `open.apps.chrome`, which resolves the browser name across platforms:
+
+```js
+import { apps } from 'open'
+
+export default defineConfig({
+  server: {
+    open: {
+      path: '/docs/index.html',
+      app: { name: apps.chrome, arguments: ['--incognito'] },
+    },
   },
 })
 ```
