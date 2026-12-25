@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import path from 'node:path'
 import { URL } from 'node:url'
 import escapeHtml from 'escape-html'
@@ -35,6 +36,7 @@ import {
   encodeURIPath,
   generateCodeFrame,
   getHash,
+  injectQuery,
   isCSSRequest,
   isDataUrl,
   isExternalUrl,
@@ -42,7 +44,9 @@ import {
   partialEncodeURIPath,
   processSrcSet,
   removeLeadingSlash,
+  removeUrlQuery,
   unique,
+  urlRE,
 } from '../utils'
 import {
   assetUrlRE,
@@ -51,7 +55,7 @@ import {
   publicAssetUrlRE,
   urlToBuiltUrl,
 } from './asset'
-import { cssBundleNameCache } from './css'
+import { cssBundleNameCache, cssUrlAssetCache } from './css'
 import { modulePreloadPolyfillId } from './modulePreloadPolyfill'
 import {
   getBuiltImportRewrites,
@@ -70,6 +74,9 @@ const htmlProxyRE =
 const isHtmlProxyRE = /[?&]html-proxy\b/
 
 const inlineCSSRE = /__VITE_INLINE_CSS__([a-z\d]{8}_\d+)__/g
+const shadowCssRE = /__VITE_SHADOW_CSS__([\da-f]+)__/g
+const shadowCssVirtualPrefix = '\0vite-shadow-css:'
+const shadowCssVirtualRE = /^\0vite-shadow-css:/
 // Do not allow preceding '.', but do allow preceding '...' for spread operations
 const inlineImportRE =
   /(?<!(?<!\.\.)\.)\bimport\s*\(("(?:[^"]|(?<=\\)")*"|'(?:[^']|(?<=\\)')*')\)/dg
@@ -207,18 +214,30 @@ export function nodeIsElement(
 
 function traverseNodes(
   node: DefaultTreeAdapterMap['node'],
-  visitor: (node: DefaultTreeAdapterMap['node']) => void,
+  visitor: (
+    node: DefaultTreeAdapterMap['node'],
+    inShadowTemplate: boolean,
+  ) => void,
+  inShadowTemplate = false,
 ) {
   if (node.nodeName === 'template') {
-    node = (node as DefaultTreeAdapterMap['template']).content
+    const template = node as DefaultTreeAdapterMap['template']
+    const shadowrootmode = template.attrs.find(
+      (attr) => attr.name === 'shadowrootmode',
+    )?.value
+    inShadowTemplate ||=
+      shadowrootmode != null && /^(?:open|closed)$/i.test(shadowrootmode)
+    node = template.content
   }
-  visitor(node)
+  visitor(node, inShadowTemplate)
   if (
     nodeIsElement(node) ||
     node.nodeName === '#document' ||
     node.nodeName === '#document-fragment'
   ) {
-    node.childNodes.forEach((childNode) => traverseNodes(childNode, visitor))
+    node.childNodes.forEach((childNode) =>
+      traverseNodes(childNode, visitor, inShadowTemplate),
+    )
   }
 }
 
@@ -228,7 +247,10 @@ export async function traverseHtml(
   html: string,
   filePath: string,
   warn: Logger['warn'],
-  visitor: (node: DefaultTreeAdapterMap['node']) => void,
+  visitor: (
+    node: DefaultTreeAdapterMap['node'],
+    inShadowTemplate: boolean,
+  ) => void,
 ): Promise<void> {
   // lazy load compiler
   const { parse, ErrorCodes } = await import('parse5')
@@ -452,6 +474,14 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
   postHooks.push(injectNonceAttributeTagHook(config))
   postHooks.push(postImportMapHook(config))
   const processedHtml = perEnvironmentState(() => new Map<string, string>())
+  const emittedShadowCss = perEnvironmentState(() => new Set<string>())
+
+  const removeUrlQueries = (id: string) => {
+    while (urlRE.test(id)) {
+      id = removeUrlQuery(id)
+    }
+    return id
+  }
 
   const isExcludedUrl = (url: string) =>
     url[0] === '#' || isExternalUrl(url) || isDataUrl(url)
@@ -464,6 +494,31 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
 
     applyToEnvironment(environment) {
       return environment.config.isBundled
+    },
+
+    buildStart() {
+      emittedShadowCss(this).clear()
+    },
+
+    resolveId: {
+      filter: { id: shadowCssVirtualRE },
+      handler(id) {
+        return id
+      },
+    },
+
+    load: {
+      filter: { id: shadowCssVirtualRE },
+      handler(id) {
+        const cssId = Buffer.from(
+          id.slice(shadowCssVirtualPrefix.length),
+          'hex',
+        ).toString('utf8')
+        return {
+          code: `export { default } from ${JSON.stringify(injectQuery(cssId, 'url'))}`,
+          map: { mappings: '' },
+        }
+      },
     },
 
     transform: {
@@ -556,6 +611,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         let someScriptsAreDefer = false
 
         const assetUrlsPromises: Promise<void>[] = []
+        const shadowCssPromises: Promise<void>[] = []
 
         // for each encountered asset url, rewrite original html so that it
         // references the post-build location, ignoring empty attributes and
@@ -581,7 +637,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         const setModuleSideEffectPromises: Promise<void>[] = []
-        await traverseHtml(html, id, config.logger.warn, (node) => {
+        await traverseHtml(html, id, config.logger.warn, (node, shadow) => {
           if (!nodeIsElement(node)) {
             return
           }
@@ -721,7 +777,47 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                   toOutputPublicFilePath(url),
                 )
               } else if (!isExcludedUrl(url)) {
-                if (
+                const isShadowStylesheet =
+                  shadow &&
+                  node.nodeName === 'link' &&
+                  isCSSRequest(cleanUrl(url)) &&
+                  parseRelAttr(attr.attributes.rel ?? '').includes('stylesheet')
+                if (isShadowStylesheet) {
+                  // keep the stylesheet link inside the shadow template and
+                  // point it at a separately processed CSS asset (#23981)
+                  shadowCssPromises.push(
+                    (async () => {
+                      const hashIndex = url.indexOf('#')
+                      const hash = hashIndex === -1 ? '' : url.slice(hashIndex)
+                      const urlWithoutHash =
+                        hashIndex === -1 ? url : url.slice(0, hashIndex)
+                      const resolved = await this.resolve(urlWithoutHash, id)
+                      if (resolved == null || resolved.external) {
+                        config.logger.warnOnce(
+                          `\n${url} doesn't exist at build time, it will remain unchanged to be resolved at runtime`,
+                        )
+                        return
+                      }
+                      const cssId = removeUrlQueries(resolved.id)
+                      if (!emittedShadowCss(this).has(cssId)) {
+                        emittedShadowCss(this).add(cssId)
+                        this.emitFile({
+                          type: 'chunk',
+                          id: `${shadowCssVirtualPrefix}${Buffer.from(cssId).toString('hex')}`,
+                          preserveSignature: 'exports-only',
+                        })
+                      }
+                      const postfix = escapeHtml(
+                        splitFileAndPostfix(cssId).postfix + hash,
+                      )
+                      overwriteAttrValue(
+                        s,
+                        attr.location,
+                        `__VITE_SHADOW_CSS__${Buffer.from(cssId).toString('hex')}__${postfix}`,
+                      )
+                    })(),
+                  )
+                } else if (
                   node.nodeName === 'link' &&
                   isCSSRequest(url) &&
                   // should not be converted if following attributes are present (#6748)
@@ -813,6 +909,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
 
         await Promise.all(assetUrlsPromises)
+        await Promise.all(shadowCssPromises)
 
         // emit <script>import("./aaa")</script> asset
         for (const { start, end, url } of scriptUrls) {
@@ -873,6 +970,7 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
     async generateBundle(options, bundle) {
       const analyzedImportedCssFiles = new Map<OutputChunk, string[]>()
       const inlineEntryChunk = new Set<string>()
+      const shadowCssChunkFiles = new Set<string>()
       const getImportedChunks = (
         chunk: OutputChunk,
         preloadUrls: Map<string, string | false>,
@@ -1133,6 +1231,31 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         if (s) {
           result = s.toString()
         }
+        shadowCssRE.lastIndex = 0
+        result = result.replace(shadowCssRE, (full, idHex: string) => {
+          const cssId = Buffer.from(idHex, 'hex').toString('utf8')
+          const cssFile = cssUrlAssetCache
+            .get(this.environment)
+            ?.get(injectQuery(cssId, 'transform-only'))
+          if (!cssFile) {
+            return full
+          }
+          const shadowCssChunk = Object.values(bundle).find(
+            (output): output is OutputChunk =>
+              output.type === 'chunk' &&
+              output.facadeModuleId === `${shadowCssVirtualPrefix}${idHex}`,
+          )
+          if (shadowCssChunk) {
+            shadowCssChunkFiles.add(shadowCssChunk.fileName)
+          }
+          if (chunk) {
+            chunk.viteMetadata!.importedAssets.add(cleanUrl(cssFile))
+          }
+          const cssUrl =
+            renderHtmlAssetUrl(this, cssFile, '', 'asset', relativeUrlPath) ??
+            encodeURIPath(toOutputFilePath(cssFile, 'asset'))
+          return escapeHtml(cssUrl)
+        })
         result = await applyHtmlTransforms(
           result,
           [...normalHooks, ...postHooks],
@@ -1195,6 +1318,11 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
       for (const fileName of inlineEntryChunk) {
         // all imports from entry have been inlined to html, prevent rollup from outputting it
         delete bundle[fileName]
+      }
+      for (const fileName of shadowCssChunkFiles) {
+        // the chunk is only used to process the shadow template stylesheet
+        delete bundle[fileName]
+        delete bundle[`${fileName}.map`]
       }
     },
   }

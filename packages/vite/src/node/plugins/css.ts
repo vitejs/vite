@@ -347,6 +347,13 @@ export const cssChunkCache: WeakMap<
   { pureCssChunks: Set<string>; chunkCssReferences: Map<string, string> }
 > = new WeakMap()
 
+// Emitted stylesheet filenames for `?url` CSS imports in the current output,
+// keyed by the transform-only module id.
+export const cssUrlAssetCache: WeakMap<
+  PartialEnvironment,
+  Map<string, string>
+> = new WeakMap()
+
 // Used only if the config doesn't code-split CSS (builds a single CSS file)
 export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
 
@@ -625,6 +632,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         pureCssChunks: new Set(),
         chunkCssReferences: new Map(),
       })
+      cssUrlAssetCache.set(this.environment, new Map())
       hasEmitted = false
       chunkCSSMap = new Map()
       codeSplitEmitQueue = createSerialPromiseQueue()
@@ -920,6 +928,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
             let s: MagicString | undefined
             const urlEmitTasks: Array<{
+              id: string
               cssAssetName: string
               originalFileName: string
               content: string
@@ -952,6 +961,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 )
 
                 urlEmitTasks.push({
+                  id,
                   cssAssetName,
                   originalFileName,
                   content: cssContent,
@@ -974,6 +984,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               s ||= new MagicString(code)
 
               for (const {
+                id,
                 cssAssetName,
                 originalFileName,
                 content,
@@ -988,6 +999,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 })
 
                 const filename = this.getFileName(referenceId)
+                cssUrlAssetCache
+                  .get(this.environment)
+                  ?.set(id, cleanUrl(filename))
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
                 const replacement = renderAssetOutputUrlInJS(
                   this,

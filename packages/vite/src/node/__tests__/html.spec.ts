@@ -1,6 +1,16 @@
-import type { OutputBundle, OutputChunk } from 'rolldown'
-import { describe, expect, test } from 'vitest'
+import fsp from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  OutputAsset,
+  OutputBundle,
+  OutputChunk,
+  RolldownOptions,
+  RolldownOutput,
+} from 'rolldown'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { PartialEnvironment } from '../baseEnvironment'
+import { build } from '../build'
 import { resolveConfig } from '../config'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { buildHtmlPlugin, getCssFilesForChunk } from '../plugins/html'
@@ -294,5 +304,208 @@ describe('getCssFilesForChunk', () => {
       'b.css',
       'a.css',
     ])
+  })
+})
+
+describe('stylesheet links in declarative shadow DOM templates', () => {
+  const shadowHtml = (links: string, extraBody = '') => `<!doctype html>
+<html>
+  <head></head>
+  <body>
+    <div id="host">
+      <template shadowrootmode="open">
+        ${links}
+        <p>inside shadow</p>
+      </template>
+    </div>
+    ${extraBody}
+  </body>
+</html>
+`
+
+  async function buildShadowProject(
+    files: Record<string, string>,
+    getBuildOptions: (root: string) => {
+      rolldownOptions?: RolldownOptions
+    } = () => ({}),
+  ) {
+    const root = await fsp.realpath(
+      await fsp.mkdtemp(join(tmpdir(), 'vite-shadow-css-')),
+    )
+    onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+    await Promise.all(
+      Object.entries(files).map(([name, source]) =>
+        fsp.writeFile(join(root, name), source),
+      ),
+    )
+    const result = (await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        assetsInlineLimit: 0,
+        cssMinify: false,
+        modulePreload: false,
+        ...getBuildOptions(root),
+      },
+    })) as RolldownOutput
+    const html = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName === 'index.html',
+    )
+    return { result, root, htmlSource: String(html?.source ?? '') }
+  }
+
+  function getShadowHrefs(htmlSource: string) {
+    const templateHtml =
+      /<template shadowrootmode="open">([\s\S]*?)<\/template>/.exec(
+        htmlSource,
+      )?.[1] ?? ''
+    return [
+      ...templateHtml.matchAll(/<link rel="stylesheet" href="([^"]+)"/g),
+    ].map((match) => match[1])
+  }
+
+  function findAssetForHref(result: RolldownOutput, href: string) {
+    const fileName = href.split(/[?#]/)[0].replace(/^\//, '')
+    return result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName === fileName,
+    )
+  }
+
+  test('keeps the link inside the template and emits a processed CSS asset (#23981)', async () => {
+    const { result, htmlSource } = await buildShadowProject({
+      'index.html': shadowHtml('<link rel="stylesheet" href="./shadow.css" />'),
+      'shadow.css': `@import './base.css';
+:host { color: red; background: url(./pixel.svg); }
+`,
+      'base.css': `p { color: blue; }
+`,
+      'pixel.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>
+`,
+    })
+
+    const headHtml = /<head>([\s\S]*?)<\/head>/.exec(htmlSource)?.[1] ?? ''
+    expect(headHtml).not.toContain('rel="stylesheet"')
+    expect(htmlSource).not.toContain('__VITE_SHADOW_CSS__')
+
+    const hrefs = getShadowHrefs(htmlSource)
+    expect(hrefs).toHaveLength(1)
+    const linkHref = hrefs[0]
+
+    const cssAsset = findAssetForHref(result, linkHref)
+    expect(cssAsset).toBeDefined()
+    expect(linkHref).toBe('/' + cssAsset!.fileName)
+    expect(String(cssAsset!.source)).toContain(':host')
+    expect(String(cssAsset!.source)).toContain('p {')
+    expect(String(cssAsset!.source)).toMatch(
+      /url\(\/assets\/pixel-[\w-]+\.svg\)/,
+    )
+
+    // the hidden chunk used to process the CSS should not be emitted
+    expect(
+      result.output.filter((output) => output.type === 'chunk'),
+    ).toStrictEqual([])
+  })
+
+  test('does not clash with `?url` CSS imports or inputs', async () => {
+    const { result, htmlSource } = await buildShadowProject(
+      {
+        'index.html': shadowHtml(
+          '<link rel="stylesheet" href="./shadow.css" />',
+          '<script type="module" src="/main.js"></script>',
+        ),
+        'main.js': `import url from './shadow.css?url'
+console.log(url)
+`,
+        'shadow.css': `:host { color: red; }
+`,
+      },
+      (root) => ({
+        rolldownOptions: {
+          input: {
+            index: join(root, 'index.html'),
+            cssUrl: `${normalizePath(join(root, 'shadow.css'))}?url`,
+          },
+        },
+      }),
+    )
+
+    expect(htmlSource).not.toContain('__VITE_SHADOW_CSS__')
+    const hrefs = getShadowHrefs(htmlSource)
+    expect(hrefs).toHaveLength(1)
+    const cssAsset = findAssetForHref(result, hrefs[0])
+    expect(cssAsset).toBeDefined()
+    expect(String(cssAsset!.source)).toContain(':host')
+
+    const chunks = result.output.filter(
+      (output): output is OutputChunk => output.type === 'chunk',
+    )
+    // the user-provided entry chunk is preserved
+    expect(
+      chunks.some(
+        (chunk) =>
+          chunk.facadeModuleId?.endsWith('shadow.css?url') && chunk.isEntry,
+      ),
+    ).toBe(true)
+    // internal chunks are removed and no placeholder leaks into JS
+    expect(
+      chunks.some((chunk) =>
+        chunk.facadeModuleId?.startsWith('\0vite-shadow-css:'),
+      ),
+    ).toBe(false)
+    expect(
+      chunks.every((chunk) => !chunk.code.includes('__VITE_SHADOW_CSS__')),
+    ).toBe(true)
+    expect(
+      chunks.some((chunk) => chunk.code.includes('/' + cssAsset!.fileName)),
+    ).toBe(true)
+  })
+
+  test('links the template to its own CSS asset when the CSS references another CSS file', async () => {
+    const { result, htmlSource } = await buildShadowProject({
+      'index.html': shadowHtml('<link rel="stylesheet" href="./shadow.css" />'),
+      'shadow.css': `:host { color: red; background: url(./other.css); }
+`,
+      'other.css': `p { color: blue; }
+`,
+    })
+
+    expect(htmlSource).not.toContain('__VITE_SHADOW_CSS__')
+    const hrefs = getShadowHrefs(htmlSource)
+    expect(hrefs).toHaveLength(1)
+    const cssAsset = findAssetForHref(result, hrefs[0])
+    expect(cssAsset).toBeDefined()
+    expect(cssAsset!.fileName).toMatch(/^assets\/shadow-/)
+    expect(String(cssAsset!.source)).toContain(':host')
+    expect(String(cssAsset!.source)).toMatch(
+      /url\(\/assets\/other-[\w-]+\.css\)/,
+    )
+  })
+
+  test('preserves query strings and hashes and handles multiple links', async () => {
+    const { result, htmlSource } = await buildShadowProject({
+      'index.html': shadowHtml(
+        '<link rel="stylesheet" href="./shadow.css?v=1&amp;lang=en#top" />\n' +
+          '        <link rel="stylesheet" href="./shadow.css?v=2#bottom" />',
+      ),
+      'shadow.css': `:host { color: red; }
+`,
+    })
+
+    expect(htmlSource).not.toContain('__VITE_SHADOW_CSS__')
+    const hrefs = getShadowHrefs(htmlSource)
+    expect(hrefs).toHaveLength(2)
+    expect(hrefs[0]).toMatch(
+      /^\/assets\/shadow-[\w-]+\.css\?v=1&amp;lang=en#top$/,
+    )
+    expect(hrefs[1]).toMatch(/^\/assets\/shadow-[\w-]+\.css\?v=2#bottom$/)
+    expect(findAssetForHref(result, hrefs[0])).toBeDefined()
+    expect(findAssetForHref(result, hrefs[1])).toBeDefined()
+    expect(
+      result.output.filter((output) => output.type === 'chunk'),
+    ).toStrictEqual([])
   })
 })
