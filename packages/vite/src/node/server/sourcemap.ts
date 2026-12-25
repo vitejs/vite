@@ -67,6 +67,14 @@ async function computeSourceRoute(map: SourceMapLike, file: string) {
   return sourceRoot
 }
 
+async function computePackageRoot(packageRoot: string): Promise<string> {
+  try {
+    return normalizePath(await fsp.realpath(packageRoot))
+  } catch {
+    return packageRoot
+  }
+}
+
 export async function injectSourcesContent(
   map: SourceMapLike,
   file: string,
@@ -77,6 +85,7 @@ export async function injectSourcesContent(
   }
 
   let sourceRootPromise: Promise<string | undefined>
+  let packageRootPromise: Promise<string> | undefined
 
   const packageRoot = getNodeModulesPackageRoot(file)
   const missingSources: string[] = []
@@ -102,10 +111,20 @@ export async function injectSourcesContent(
           // Block path traversal outside the package boundary for node_modules
           // A malicious package may point to a sensitive file
           if (packageRoot) {
+            packageRootPromise ??= computePackageRoot(packageRoot)
+            const resolvedPackageRoot = await packageRootPromise
             const resolvedSourcePathNormalized = normalizePath(
-              path.resolve(resolvedSourcePath),
+              await fsp
+                .realpath(resolvedSourcePath)
+                .catch(() => path.resolve(resolvedSourcePath)),
             )
-            if (!isParentDirectory(packageRoot, resolvedSourcePathNormalized)) {
+            if (
+              !isParentDirectory(
+                resolvedPackageRoot,
+                resolvedSourcePathNormalized,
+              ) &&
+              !isParentDirectory(packageRoot, resolvedSourcePathNormalized)
+            ) {
               sourcesContent[index] = null
               logger.warnOnce(
                 colors.yellow(
