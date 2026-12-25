@@ -84,6 +84,11 @@ export let testName: string
 export const serverLogs: string[] = []
 export const browserLogs: string[] = []
 export const browserErrors: Error[] = []
+/**
+ * Requests of `page` that failed or got an error status. The console message
+ * of such a request does not name its URL.
+ */
+export const failedRequests: string[] = []
 
 export let page: Page = undefined!
 export let browser: Browser = undefined!
@@ -132,6 +137,7 @@ export async function setupTest(suite: RunnerTestSuite) {
   serverLogs.length = 0
   browserLogs.length = 0
   browserErrors.length = 0
+  failedRequests.length = 0
 
   const cwd = process.cwd()
   const warn = console.warn
@@ -181,6 +187,14 @@ export async function setupTest(suite: RunnerTestSuite) {
     })
     page.on('pageerror', (error) => {
       browserErrors.push(error)
+    })
+    page.on('requestfailed', (request) => {
+      failedRequests.push(`${request.url()}: ${request.failure()?.errorText}`)
+    })
+    page.on('response', (response) => {
+      if (response.status() >= 400) {
+        failedRequests.push(`${response.url()}: ${response.status()}`)
+      }
     })
 
     // if this is a test placed under playground/xxx/__tests__
@@ -285,6 +299,48 @@ async function loadConfig(configEnv: ConfigEnv) {
     merged = mergeConfig(merged, { experimental: { bundledDev: true } })
   }
   return merged
+}
+
+type LogPositions = [
+  server: number,
+  browser: number,
+  errors: number,
+  requests: number,
+]
+
+export function logPositions(): LogPositions {
+  return [
+    serverLogs.length,
+    browserLogs.length,
+    browserErrors.length,
+    failedRequests.length,
+  ]
+}
+
+const maxPrintedLogLines = 100
+
+/**
+ * Prints what the server and the page logged since `start`. A test can clear
+ * a log; then the whole log is printed.
+ */
+export function printLogsSince(start: LogPositions): void {
+  const logs: [string, string[]][] = [
+    ['server logs', serverLogs],
+    ['browser logs', browserLogs],
+    ['browser errors', browserErrors.map((error) => error.stack ?? `${error}`)],
+    ['failed requests', failedRequests],
+  ]
+  const sections = logs.map(([name, log], i) => {
+    const lines = log.slice(start[i] > log.length ? 0 : start[i])
+    const left = lines.length - maxPrintedLogLines
+    const shown = left > 0 ? lines.slice(left) : lines
+    return [
+      `--- ${name} (${lines.length})`,
+      ...(left > 0 ? [`(${left} earlier lines left out)`] : []),
+      ...shown,
+    ].join('\n')
+  })
+  console.error(sections.join('\n'))
 }
 
 export async function startDefaultServe(): Promise<void> {

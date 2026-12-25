@@ -1,5 +1,10 @@
-import { beforeAll, expect } from 'vitest'
-import { setupTest, sourcemapSnapshot } from './vitestSetupUtils'
+import { beforeAll, beforeEach, expect } from 'vitest'
+import {
+  logPositions,
+  printLogsSince,
+  setupTest,
+  sourcemapSnapshot,
+} from './vitestSetupUtils'
 
 // Vitest reruns this setup file for each test file, even with isolation disabled.
 // Imported modules stay cached, so keep shared state in vitestSetupUtils.ts so
@@ -9,6 +14,14 @@ import { setupTest, sourcemapSnapshot } from './vitestSetupUtils'
 // Parallel workers have separate module state.
 // eslint-disable-next-line no-empty-pattern
 beforeAll(async ({}, suite) => setupTest(suite))
+
+// A failed test on CI prints what the server and the page logged while it
+// ran: a flaky failure there often cannot be reproduced locally.
+beforeEach(({ onTestFailed }) => {
+  if (!process.env.CI) return
+  const start = logPositions()
+  onTestFailed(() => printLogsSince(start))
+})
 
 const generateVisualizationLink = (code: string, map: string) => {
   const utf16ToUTF8 = (x) => unescape(encodeURIComponent(x))
