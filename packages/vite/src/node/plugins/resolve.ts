@@ -262,7 +262,12 @@ export function oxcResolvePlugin(
             tryIndex: options.tryIndex ?? true,
             tryPrefix: options.tryPrefix,
             preserveSymlinks: options.preserveSymlinks,
-            tsconfigPaths: options.tsconfigPaths,
+            // During builds, resolve tsconfig `paths` here instead of leaving
+            // them to Rolldown's resolver. Rolldown does not normalize the
+            // ids produced from tsconfig `paths`, so on Windows the same file
+            // resolves to a backslash id through the alias and a forward-slash
+            // id through a relative import, and gets bundled twice (#22506).
+            tsconfigPaths: options.tsconfigPaths || options.isBuild,
           },
           environmentConsumer: partialEnv.config.consumer,
           environmentName: partialEnv.name,

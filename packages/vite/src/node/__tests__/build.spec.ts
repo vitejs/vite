@@ -1351,6 +1351,52 @@ describe('build', () => {
     ])
   })
 
+  for (const ssr of [false, true]) {
+    test(`module imported by relative path and tsconfig paths alias is bundled once (ssr: ${ssr})`, async () => {
+      const root = resolve(dirname, 'fixtures/tsconfig-alias-duplication')
+      const result = (await build({
+        root,
+        // Pin the tsconfig so discovery does not depend on the process cwd.
+        tsconfig: resolve(root, 'tsconfig.json'),
+        logLevel: 'silent',
+        build: {
+          write: false,
+          ssr,
+          rolldownOptions: {
+            input: resolve(root, 'src/main.js'),
+          },
+        },
+      })) as RolldownOutput
+
+      const chunk = result.output.find(
+        (output): output is OutputChunk => output.type === 'chunk',
+      )!
+      expect(chunk.code.match(/shared-singleton/g)).toHaveLength(1)
+    })
+  }
+
+  test('module imported by relative path and tsconfig paths alias is bundled once with resolve.tsconfigPaths', async () => {
+    const root = resolve(dirname, 'fixtures/tsconfig-alias-duplication')
+    const result = (await build({
+      root,
+      tsconfig: resolve(root, 'tsconfig.json'),
+      logLevel: 'silent',
+      resolve: { tsconfigPaths: true },
+      build: {
+        write: false,
+        ssr: true,
+        rolldownOptions: {
+          input: resolve(root, 'src/main.js'),
+        },
+      },
+    })) as RolldownOutput
+
+    const chunk = result.output.find(
+      (output): output is OutputChunk => output.type === 'chunk',
+    )!
+    expect(chunk.code.match(/shared-singleton/g)).toHaveLength(1)
+  })
+
   test('css entries with the same basename should not cross-link manifest assets', async () => {
     const root = resolve(dirname, 'fixtures/css-entry-same-basename')
     const result = (await build({
