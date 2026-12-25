@@ -94,6 +94,8 @@ Array of plugins to use. Falsy plugins are ignored and arrays of plugins are fla
 
 Directory to serve as plain static assets. Files in this directory are served at `/` during dev and copied to the root of `outDir` during build, and are always served or copied as-is without transform. The value can be either an absolute file system path or a path relative to project root.
 
+During build, Vite skips the top-level `.git` entry in `publicDir` to avoid overwriting Git metadata in `outDir`.
+
 Defining `publicDir` as `false` disables this feature.
 
 See [The `public` Directory](/guide/assets#the-public-directory) for more details.
