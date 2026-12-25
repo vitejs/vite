@@ -61,6 +61,12 @@ test('direct wasm import with reserved export names', async () => {
     .toBe('42 42 42')
 })
 
+test('direct wasm import with export names colliding with generated identifiers', async () => {
+  await expect
+    .poll(() => page.textContent('.direct-wasm-collision-names .result'))
+    .toBe('42 42 42 42 42')
+})
+
 test('direct wasm import with wasm imports', async () => {
   await expect
     .poll(() => page.textContent('.direct-wasm-with-imports .result'))
