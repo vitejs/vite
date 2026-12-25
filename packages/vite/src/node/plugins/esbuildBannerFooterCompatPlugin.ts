@@ -2,7 +2,9 @@ import MagicString from 'magic-string'
 import { cleanUrl } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import type { Plugin } from '../plugin'
+import { isJsModuleType, isOxcModuleType } from '../server/moduleType'
 import { createFilter } from '../utils'
+import { createExplicitExcludeMatcher } from './oxc'
 
 /**
  * This plugin supports `esbuild.banner` and `esbuild.footer` options.
@@ -20,11 +22,24 @@ export function esbuildBannerFooterCompatPlugin(
   if (!banner && !footer) return
 
   const filter = createFilter(include || /\.(m?ts|[jt]sx)$/, exclude || /\.js$/)
+  const isExplicitlyExcluded = createExplicitExcludeMatcher(
+    exclude,
+    config.root,
+  )
 
   return {
     name: 'vite:esbuild-banner-footer-compat',
-    transform(code, id) {
-      if (filter(id) || filter(cleanUrl(id))) {
+    transform(code, id, options) {
+      const moduleType = options?.moduleType
+      if (moduleType !== undefined && !isJsModuleType(moduleType)) return
+      const excluded = !!(
+        isExplicitlyExcluded?.(id) || isExplicitlyExcluded?.(cleanUrl(id))
+      )
+      if (
+        (isOxcModuleType(moduleType) && !excluded) ||
+        filter(id) ||
+        filter(cleanUrl(id))
+      ) {
         const needsSourcemap =
           this.environment.mode === 'dev' ||
           (this.environment.mode === 'build' &&

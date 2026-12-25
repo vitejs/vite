@@ -387,6 +387,7 @@ const devHtmlHook: IndexHtmlTransformHook = async (
         await server!.environments.client.pluginContainer.transform(
           code,
           mod.id!,
+          { moduleType: 'css' },
         )
       let content = ''
       if (result.map && 'version' in result.map) {
@@ -409,7 +410,11 @@ const devHtmlHook: IndexHtmlTransformHook = async (
           false,
         )
 
-      await server?.environments.client.pluginContainer.transform(code, mod.id!)
+      await server?.environments.client.pluginContainer.transform(
+        code,
+        mod.id!,
+        { moduleType: 'css' },
+      )
 
       const hash = getHash(cleanUrl(mod.id!))
       const result = htmlProxyResult.get(`${hash}_${index}`)

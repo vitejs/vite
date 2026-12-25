@@ -13,6 +13,7 @@ import { perEnvironmentState } from '../environment'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { Plugin } from '../plugin'
+import { isJsModuleType } from '../server/moduleType'
 import {
   createFilter,
   normalizePath,
@@ -260,7 +261,13 @@ export function dynamicImportVarsPlugin(config: ResolvedConfig): Plugin {
         id: { exclude: exactRegex(CLIENT_ENTRY) },
         code: hasDynamicImportRE,
       },
-      async handler(source, importer) {
+      async handler(source, importer, options) {
+        if (
+          options?.moduleType !== undefined &&
+          !isJsModuleType(options.moduleType)
+        ) {
+          return
+        }
         const { environment } = this
         if (!getFilter(this)(importer)) {
           return

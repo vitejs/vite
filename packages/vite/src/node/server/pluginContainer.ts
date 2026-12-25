@@ -106,6 +106,7 @@ import type {
   EnvironmentModuleGraph,
   EnvironmentModuleNode,
 } from './moduleGraph'
+import { getModuleTypeFromId } from './moduleType'
 import { withModuleUrlAttributes } from './moduleUrl'
 
 // same default value of "moduleInfo.meta" as in Rollup
@@ -618,13 +619,22 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       options?.rawId === undefined
         ? getParsedModuleId(topLevelConfig.experimental.importAttributes, id)
         : options
-    const optionsWithSSR = {
+    const baseOptions = {
       ...options,
-      moduleType: options?.moduleType ?? 'js',
       rawId,
       attributes,
       phase: 'evaluation' as const,
       ssr,
+    }
+    let optionsWithSSR = {
+      ...baseOptions,
+      moduleType:
+        options?.moduleType ??
+        getModuleTypeFromId(
+          rawId,
+          topLevelConfig.experimental.importAttributes ? attributes : undefined,
+        ) ??
+        'js',
     }
     const inMap = options?.inMap
 
@@ -692,8 +702,14 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
             ctx.sourcemapChain.push(result.map)
           }
         }
-        if (result.moduleType !== undefined) {
-          optionsWithSSR.moduleType = result.moduleType
+        if (
+          result.moduleType !== undefined &&
+          result.moduleType !== optionsWithSSR.moduleType
+        ) {
+          optionsWithSSR = {
+            ...baseOptions,
+            moduleType: result.moduleType,
+          }
         }
         ctx._updateModuleInfo(id, result)
       } else {

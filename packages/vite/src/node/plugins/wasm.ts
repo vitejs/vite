@@ -4,6 +4,7 @@ import { exactRegex } from 'rolldown/filter'
 import { cleanUrl } from '../../shared/utils'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import { type Plugin, perEnvironmentPlugin } from '../plugin'
+import { isJsModuleType } from '../server/moduleType'
 import { injectQuery } from '../utils'
 import { fileToUrl } from './asset'
 
@@ -120,7 +121,13 @@ export const wasmHelperPlugin = (): Plugin => {
       // This polyfills the proposal on top of Vite's existing module pipeline.
       transform: {
         filter: { code: wasmSourcePhaseRE },
-        async handler(code) {
+        async handler(code, _id, options) {
+          if (
+            options?.moduleType !== undefined &&
+            !isJsModuleType(options.moduleType)
+          ) {
+            return
+          }
           await initEsModuleLexer()
           let imports: ReturnType<typeof parseWithEsModuleLexer>[0]
           try {

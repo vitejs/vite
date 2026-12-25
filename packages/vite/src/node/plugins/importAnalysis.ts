@@ -43,7 +43,7 @@ import {
   lexAcceptedHmrExports,
 } from '../server/hmr'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
-import { isModuleTypeOverride } from '../server/moduleType'
+import { isJsModuleType, isModuleTypeOverride } from '../server/moduleType'
 import {
   browserUrlToModuleUrl,
   resolvedIdToModuleUrl,
@@ -255,13 +255,16 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
     async transform(
       source,
       importer,
-      { rawId: rawImporter, attributes: importerAttributes },
+      { rawId: rawImporter, attributes: importerAttributes, moduleType },
     ) {
       const environment = this.environment as DevEnvironment
       const ssr = environment.config.consumer === 'server'
       const moduleGraph = environment.moduleGraph
 
-      if (canSkipImportAnalysis(rawImporter)) {
+      if (
+        canSkipImportAnalysis(rawImporter) ||
+        (moduleType !== undefined && !isJsModuleType(moduleType))
+      ) {
         debug?.(colors.dim(`[skipped] ${prettifyUrl(rawImporter, root)}`))
         return null
       }

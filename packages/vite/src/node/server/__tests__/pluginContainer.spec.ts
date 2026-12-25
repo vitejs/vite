@@ -429,6 +429,31 @@ describe('plugin container', () => {
   })
 
   describe('transform', () => {
+    it('infers moduleType from id when options.moduleType is omitted', async () => {
+      const id = '/index.html?html-proxy&direct&index=0.css'
+      const transformCss = vi.fn((code: string) => code)
+      await using environment = await getDevEnvironment({
+        plugins: [
+          {
+            name: 'transform-css',
+            transform: {
+              filter: { moduleType: ['css'] },
+              handler: transformCss,
+            },
+          },
+        ],
+      })
+
+      await environment.pluginContainer.buildStart()
+      await environment.pluginContainer.transform('.a { color: red; }', id)
+
+      expect(transformCss).toHaveBeenCalledExactlyOnceWith(
+        '.a { color: red; }',
+        id,
+        expect.objectContaining({ moduleType: 'css' }),
+      )
+    })
+
     it('combines a plugin sourcemap with `sources: [""]` (#13657)', async () => {
       const entryUrl = '/zoo.js'
       const originalCode = `export const zoo = 'zoo'\n`
