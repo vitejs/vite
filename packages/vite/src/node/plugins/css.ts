@@ -20,6 +20,7 @@ import type {
   MinimalPluginContext,
   OutputAsset,
   OutputChunk,
+  PluginContext,
   RenderedChunk,
   RenderedModule,
   RollupError,
@@ -556,14 +557,97 @@ interface ChunkStyle {
   moduleId: string
 }
 
+interface CodeSplitChunkCSS {
+  chunkStyles: ChunkStyle[]
+  isEntry: boolean
+  cssAssetName: string
+  originalFileName: string | undefined
+}
+
+function ensureFileExt(name: string, ext: string) {
+  return normalizePath(
+    path.format({ ...path.parse(name), base: undefined, ext }),
+  )
+}
+
+function resolveAssetUrlsInCss(
+  ctx: PluginContext,
+  config: ResolvedConfig,
+  publicAssetUrlMap: Map<string, string>,
+  chunkCSS: string,
+  cssAssetName: string,
+  assetDirname: string,
+  importedAssets: Set<string>,
+): string {
+  const cssAssetDirname = slash(assetDirname)
+
+  const toRelative = (filename: string) => {
+    // relative base + extracted CSS
+    const relativePath = normalizePath(path.relative(cssAssetDirname, filename))
+    return relativePath[0] === '.' ? relativePath : './' + relativePath
+  }
+
+  // replace asset url references with resolved url.
+  chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
+    const filename = ctx.getFileName(fileHash)
+    const postfix = getAssetUrlPostfix(ctx.environment, urlId)
+    importedAssets.add(filename)
+    return (
+      renderBuiltAssetUrl(
+        ctx,
+        filename,
+        postfix,
+        { type: 'asset', hostId: cssAssetName, hostType: 'css' },
+        toRelative,
+      ) ??
+      encodeURIPath(
+        toOutputFilePathInCss(
+          filename + postfix,
+          'asset',
+          cssAssetName,
+          'css',
+          config,
+          toRelative,
+        ),
+      )
+    )
+  })
+  // resolve public URL from CSS paths
+  const relativePathToPublicFromCSS = normalizePath(
+    path.relative(cssAssetDirname, ''),
+  )
+  chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
+    const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
+    const { file, postfix } = splitFileAndPostfix(publicUrl)
+    return (
+      renderBuiltAssetUrl(
+        ctx,
+        file,
+        postfix,
+        { type: 'public', hostId: cssAssetName, hostType: 'css' },
+        toRelative,
+      ) ??
+      encodeURIPath(
+        toOutputFilePathInCss(
+          publicUrl,
+          'public',
+          cssAssetName,
+          'css',
+          config,
+          () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+        ),
+      )
+    )
+  })
+  return chunkCSS
+}
+
 /**
  * Plugin applied after user plugins
  */
 export function cssPostPlugin(config: ResolvedConfig): Plugin {
   // styles initialization in buildStart causes a styling loss in watch
   const styles = new Map<string, string>()
-  // queue to emit css serially to guarantee the files are emitted in a deterministic order
-  let codeSplitEmitQueue = createSerialPromiseQueue<string>()
   const urlEmitQueue = createSerialPromiseQueue<unknown>()
 
   // when there are multiple rollup outputs and extracting CSS, only emit once,
@@ -571,6 +655,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   let hasEmitted = false
   // the CSS of each style module in a chunk, keyed by the chunk's file name
   let chunkCSSMap: Map<string, ChunkStyle[]>
+  let codeSplitChunkCSSMap: Map<string, CodeSplitChunkCSS>
 
   const rolldownOptionsOutput = config.build.rolldownOptions.output
   const assetFileNames = (
@@ -627,7 +712,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       })
       hasEmitted = false
       chunkCSSMap = new Map()
-      codeSplitEmitQueue = createSerialPromiseQueue()
+      codeSplitChunkCSSMap = new Map()
     },
 
     transform: {
@@ -840,83 +925,20 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             const publicAssetUrlMap = publicAssetUrlCache.get(config)!
 
             // resolve asset URL placeholders to their built file URLs
-            const resolveAssetUrlsInCss = (
+            const resolveChunkAssetUrls = (
               chunkCSS: string,
               cssAssetName: string,
               assetDirname: string,
-            ) => {
-              const cssAssetDirname = slash(assetDirname)
-
-              const toRelative = (filename: string) => {
-                // relative base + extracted CSS
-                const relativePath = normalizePath(
-                  path.relative(cssAssetDirname, filename),
-                )
-                return relativePath[0] === '.'
-                  ? relativePath
-                  : './' + relativePath
-              }
-
-              // replace asset url references with resolved url.
-              chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
-                const filename = this.getFileName(fileHash)
-                const postfix = getAssetUrlPostfix(this.environment, urlId)
-                chunk.viteMetadata!.importedAssets.add(filename)
-                return (
-                  renderBuiltAssetUrl(
-                    this,
-                    filename,
-                    postfix,
-                    { type: 'asset', hostId: cssAssetName, hostType: 'css' },
-                    toRelative,
-                  ) ??
-                  encodeURIPath(
-                    toOutputFilePathInCss(
-                      filename + postfix,
-                      'asset',
-                      cssAssetName,
-                      'css',
-                      config,
-                      toRelative,
-                    ),
-                  )
-                )
-              })
-              // resolve public URL from CSS paths
-              const relativePathToPublicFromCSS = normalizePath(
-                path.relative(cssAssetDirname, ''),
+            ) =>
+              resolveAssetUrlsInCss(
+                this,
+                config,
+                publicAssetUrlMap,
+                chunkCSS,
+                cssAssetName,
+                assetDirname,
+                chunk.viteMetadata!.importedAssets,
               )
-              chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
-                const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-                const { file, postfix } = splitFileAndPostfix(publicUrl)
-                return (
-                  renderBuiltAssetUrl(
-                    this,
-                    file,
-                    postfix,
-                    { type: 'public', hostId: cssAssetName, hostType: 'css' },
-                    toRelative,
-                  ) ??
-                  encodeURIPath(
-                    toOutputFilePathInCss(
-                      publicUrl,
-                      'public',
-                      cssAssetName,
-                      'css',
-                      config,
-                      () => `${relativePathToPublicFromCSS}/${publicUrl}`,
-                    ),
-                  )
-                )
-              })
-              return chunkCSS
-            }
-
-            function ensureFileExt(name: string, ext: string) {
-              return normalizePath(
-                path.format({ ...path.parse(name), base: undefined, ext }),
-              )
-            }
 
             let s: MagicString | undefined
             const urlEmitTasks: Array<{
@@ -945,7 +967,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   )
                 }
 
-                cssContent = resolveAssetUrlsInCss(
+                cssContent = resolveChunkAssetUrls(
                   cssContent,
                   cssAssetName,
                   getCssAssetDirname(cssAssetName, originalFileName),
@@ -1006,9 +1028,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             }
 
             if (chunkStyles.length > 0) {
-              const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
-                this.environment,
-              )!
+              const { pureCssChunks } = cssChunkCache.get(this.environment)!
               if (
                 isPureCssChunk &&
                 (opts.format === 'es' || opts.format === 'cjs')
@@ -1026,9 +1046,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               }
 
               if (this.environment.config.build.cssCodeSplit) {
-                let chunkCSS = chunkStyles
-                  .map(({ content }) => content)
-                  .join('')
                 if (
                   (opts.format === 'es' || opts.format === 'cjs') &&
                   !chunk.fileName.includes('-legacy')
@@ -1052,35 +1069,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                     ) ?? false,
                   )
 
-                  chunkCSS = resolveAssetUrlsInCss(
-                    chunkCSS,
+                  codeSplitChunkCSSMap.set(chunk.fileName, {
+                    chunkStyles,
+                    isEntry,
                     cssAssetName,
-                    getCssAssetDirname(cssAssetName, originalFileName),
-                  )
-
-                  // wait for previous tasks as well
-                  chunkCSS = await codeSplitEmitQueue.run(async () => {
-                    return finalizeCss(chunkCSS, config)
+                    originalFileName,
                   })
-
-                  if (chunkCSS || isEntry) {
-                    // emit corresponding css file
-                    const referenceId = this.emitFile({
-                      type: 'asset',
-                      name: cssAssetName,
-                      originalFileName,
-                      source: chunkCSS,
-                    })
-                    chunkCssReferences.set(chunk.fileName, referenceId)
-                    if (isEntry) {
-                      cssEntriesMap
-                        .get(this.environment)!
-                        .set(chunk.fileName, { referenceId, name: chunk.name })
-                    }
-                    chunk.viteMetadata!.importedCss.add(
-                      this.getFileName(referenceId),
-                    )
-                  }
                 } else if (this.environment.config.consumer === 'client') {
                   // legacy build and inline css
 
@@ -1090,6 +1084,9 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   // But because entry chunk can be imported by dynamic import,
                   // we shouldn't remove the inlined CSS. (#10285)
 
+                  let chunkCSS = chunkStyles
+                    .map(({ content }) => content)
+                    .join('')
                   chunkCSS = await finalizeCss(chunkCSS, config)
                   let cssString = JSON.stringify(chunkCSS)
                   cssString =
@@ -1116,7 +1113,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   defaultCssBundleName,
                 )
                 for (const style of chunkStyles) {
-                  style.content = resolveAssetUrlsInCss(
+                  style.content = resolveChunkAssetUrls(
                     style.content,
                     cssAssetName,
                     cssAssetDirname,
@@ -1142,8 +1139,182 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           },
 
           renderBundle: {
-            order: 'post',
-            handler(opts, bundle) {
+            order: 'pre',
+            async handler(opts, bundle) {
+              const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
+                this.environment,
+              )!
+
+              if (
+                this.environment.config.build.cssCodeSplit &&
+                (opts.format === 'es' || opts.format === 'cjs') &&
+                !this.environment.config.isOutputOptionsForLegacyChunks?.(
+                  opts,
+                ) &&
+                codeSplitChunkCSSMap.size > 0
+              ) {
+                const publicAssetUrlMap = publicAssetUrlCache.get(config)!
+                const moduleChunkCount = new Map<string, number>()
+                for (const chunk of Object.values(bundle)) {
+                  const info = codeSplitChunkCSSMap.get(chunk.fileName)
+                  if (!info) continue
+                  for (const { moduleId } of info.chunkStyles) {
+                    moduleChunkCount.set(
+                      moduleId,
+                      (moduleChunkCount.get(moduleId) ?? 0) + 1,
+                    )
+                  }
+                }
+
+                // Cache shared CSS assets emitted for modules inlined into multiple chunks
+                const sharedCssAssets = new Map<
+                  string,
+                  { fileName: string; importedAssets: Set<string> } | null
+                >()
+
+                const emitChunkLocalCss = async (
+                  chunk: RenderedChunk,
+                  info: CodeSplitChunkCSS,
+                  localStyles: ChunkStyle[],
+                  isEntryAsset: boolean,
+                ) => {
+                  let chunkCSS = localStyles
+                    .map(({ content }) => content)
+                    .join('')
+                  if (chunkCSS) {
+                    chunkCSS = resolveAssetUrlsInCss(
+                      this,
+                      config,
+                      publicAssetUrlMap,
+                      chunkCSS,
+                      info.cssAssetName,
+                      getCssAssetDirname(
+                        info.cssAssetName,
+                        info.originalFileName,
+                      ),
+                      chunk.viteMetadata!.importedAssets,
+                    )
+                    chunkCSS = await finalizeCss(chunkCSS, config)
+                  }
+
+                  if (chunkCSS || isEntryAsset) {
+                    const referenceId = this.emitFile({
+                      type: 'asset',
+                      name: info.cssAssetName,
+                      originalFileName: info.originalFileName,
+                      source: chunkCSS,
+                    })
+                    if (!chunkCssReferences.has(chunk.fileName)) {
+                      chunkCssReferences.set(chunk.fileName, referenceId)
+                    }
+                    if (isEntryAsset) {
+                      cssEntriesMap
+                        .get(this.environment)!
+                        .set(chunk.fileName, { referenceId, name: chunk.name })
+                    }
+                    chunk.viteMetadata!.importedCss.add(
+                      this.getFileName(referenceId),
+                    )
+                  }
+                }
+
+                for (const chunk of Object.values(bundle)) {
+                  const info = codeSplitChunkCSSMap.get(chunk.fileName)
+                  if (!info) continue
+
+                  const hasSharedStyles = info.chunkStyles.some(
+                    ({ moduleId }) => moduleChunkCount.get(moduleId)! > 1,
+                  )
+                  if (!hasSharedStyles) {
+                    await emitChunkLocalCss(
+                      chunk,
+                      info,
+                      info.chunkStyles,
+                      info.isEntry,
+                    )
+                    continue
+                  }
+
+                  let localStyles: ChunkStyle[] = []
+                  let emittedEntryAsset = false
+                  for (const style of info.chunkStyles) {
+                    if (moduleChunkCount.get(style.moduleId)! > 1) {
+                      if (localStyles.length > 0) {
+                        await emitChunkLocalCss(
+                          chunk,
+                          info,
+                          localStyles,
+                          info.isEntry && !emittedEntryAsset,
+                        )
+                        emittedEntryAsset = true
+                        localStyles = []
+                      }
+
+                      if (!sharedCssAssets.has(style.moduleId)) {
+                        const cleanId = cleanUrl(style.moduleId)
+                        const sharedCssAssetName = ensureFileExt(
+                          path.basename(cleanId),
+                          '.css',
+                        )
+                        const sharedOriginalFileName = cleanId.startsWith('\0')
+                          ? undefined
+                          : normalizePath(path.relative(config.root, cleanId))
+                        const importedAssets = new Set<string>()
+                        let sharedCss = resolveAssetUrlsInCss(
+                          this,
+                          config,
+                          publicAssetUrlMap,
+                          style.content,
+                          sharedCssAssetName,
+                          getCssAssetDirname(
+                            sharedCssAssetName,
+                            sharedOriginalFileName,
+                          ),
+                          importedAssets,
+                        )
+                        sharedCss = await finalizeCss(sharedCss, config)
+                        if (sharedCss) {
+                          const referenceId = this.emitFile({
+                            type: 'asset',
+                            name: sharedCssAssetName,
+                            originalFileName: sharedOriginalFileName,
+                            source: sharedCss,
+                          })
+                          sharedCssAssets.set(style.moduleId, {
+                            fileName: this.getFileName(referenceId),
+                            importedAssets,
+                          })
+                        } else {
+                          sharedCssAssets.set(style.moduleId, null)
+                        }
+                      }
+
+                      const emitted = sharedCssAssets.get(style.moduleId)
+                      if (emitted) {
+                        chunk.viteMetadata!.importedCss.add(emitted.fileName)
+                        for (const asset of emitted.importedAssets) {
+                          chunk.viteMetadata!.importedAssets.add(asset)
+                        }
+                      }
+                    } else {
+                      localStyles.push(style)
+                    }
+                  }
+
+                  if (
+                    localStyles.length > 0 ||
+                    (info.isEntry && !emittedEntryAsset)
+                  ) {
+                    await emitChunkLocalCss(
+                      chunk,
+                      info,
+                      localStyles,
+                      info.isEntry && !emittedEntryAsset,
+                    )
+                  }
+                }
+              }
+
               // The build import analysis plugin removes ES imports.
               if (
                 opts.format !== 'cjs' ||
@@ -1151,7 +1322,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               ) {
                 return
               }
-              const { pureCssChunks } = cssChunkCache.get(this.environment)!
               if (!pureCssChunks.size) return
 
               const rewritten = new Map<string, { code: string }>()
