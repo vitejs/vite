@@ -10,6 +10,11 @@ Unless noted, the options in this section are only applied to build.
 
 Browser compatibility target for the final bundle. The default value is a Vite special value, `'baseline-widely-available'`, which targets the minimum browser versions compatible with [Baseline](https://web-platform-dx.github.io/baseline/) Widely Available as of a date fixed for each major release ([2026-01-01 for this major](https://web-platform-dx.github.io/supported-browsers/?widelyAvailableOnDate=2026-01-01)). Specifically, it is `['chrome111', 'edge111', 'firefox114', 'safari16.4', 'ios16.4']`.
 
+To keep the same Baseline cutoff across Vite major releases, use one of these strings:
+
+- `'baseline 2023'` targets browsers that support all features that were Baseline Newly Available by the end of 2023.
+- `'baseline widely available on 2023-12-31'` targets browsers that support all features that were Baseline Widely Available on that date.
+
 Another special value is `'esnext'` - which assumes native dynamic imports support and will only perform minimal transpiling.
 
 The transform is performed with Oxc Transformer and the value should be a valid [Oxc Transformer target option](https://oxc.rs/docs/guide/usage/transformer/lowering#target). Custom targets can either be an ES version (e.g. `es2015`), a browser with version (e.g. `chrome58`), or an array of multiple target strings.

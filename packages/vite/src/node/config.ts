@@ -1033,7 +1033,7 @@ function normalizeDevSourcemap(
     : { js: sourcemap?.js ?? true, css: sourcemap?.css ?? cssDefault }
 }
 
-function resolveEnvironmentOptions(
+async function resolveEnvironmentOptions(
   options: EnvironmentOptions,
   alias: Alias[],
   preserveSymlinks: boolean,
@@ -1047,7 +1047,7 @@ function resolveEnvironmentOptions(
   // Backward compatibility
   isSsrTargetWebworkerSet?: boolean,
   preTransformRequests?: boolean,
-): ResolvedEnvironmentOptions {
+): Promise<ResolvedEnvironmentOptions> {
   const isClientEnvironment = environmentName === 'client'
   const consumer =
     options.consumer ?? (isClientEnvironment ? 'client' : 'server')
@@ -1108,7 +1108,7 @@ function resolveEnvironmentOptions(
       preTransformRequests,
       cssDevSourcemap,
     ),
-    build: resolveBuildEnvironmentOptions(
+    build: await resolveBuildEnvironmentOptions(
       options.build ?? {},
       logger,
       consumer,
@@ -1810,7 +1810,7 @@ export async function resolveConfig(
 
   const resolvedEnvironments: Record<string, ResolvedEnvironmentOptions> = {}
   for (const environmentName of Object.keys(config.environments)) {
-    resolvedEnvironments[environmentName] = resolveEnvironmentOptions(
+    resolvedEnvironments[environmentName] = await resolveEnvironmentOptions(
       config.environments[environmentName],
       resolvedDefaultResolve.alias,
       resolvedDefaultResolve.preserveSymlinks,
@@ -1842,7 +1842,7 @@ export async function resolveConfig(
     config.css?.devSourcemap,
   )
 
-  const resolvedBuildOptions = resolveBuildEnvironmentOptions(
+  const resolvedBuildOptions = await resolveBuildEnvironmentOptions(
     config.build ?? {},
     logger,
     undefined,

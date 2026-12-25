@@ -107,6 +107,9 @@ export interface BuildEnvironmentOptions {
    * are included in the Baseline Widely Available on 2026-01-01.
    * (Chrome 111+, Edge 111+, Firefox 114+, Safari 16.4+).
    *
+   * Use 'baseline YYYY' for features Newly Available by the end of a year,
+   * or 'baseline widely available on YYYY-MM-DD' for a specific date.
+   *
    * Another special value is 'esnext' - which only performs minimal transpiling
    * (for minification compat).
    *
@@ -437,14 +440,14 @@ export const buildEnvironmentOptionsDefaults: Readonly<
   Partial<BuildEnvironmentOptions>
 > = _buildEnvironmentOptionsDefaults
 
-export function resolveBuildEnvironmentOptions(
+export async function resolveBuildEnvironmentOptions(
   raw: BuildEnvironmentOptions,
   logger: Logger,
   consumer: 'client' | 'server' | undefined,
   isBundledDev: boolean,
   input?: InputOption,
   isSsrTargetWebworkerEnvironment?: boolean,
-): ResolvedBuildEnvironmentOptions {
+): Promise<ResolvedBuildEnvironmentOptions> {
   const deprecatedPolyfillModulePreload = raw.polyfillModulePreload
   const { polyfillModulePreload, ...rest } = raw
   raw = rest
@@ -492,6 +495,12 @@ export function resolveBuildEnvironmentOptions(
   // handle special build targets
   if (merged.target === 'baseline-widely-available') {
     merged.target = ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET
+  } else if (
+    typeof merged.target === 'string' &&
+    /^baseline /i.test(merged.target)
+  ) {
+    const { resolveBaselineTarget } = await import('./baseline')
+    merged.target = resolveBaselineTarget(merged.target)
   }
   // dedupe target
   if (Array.isArray(merged.target)) {
