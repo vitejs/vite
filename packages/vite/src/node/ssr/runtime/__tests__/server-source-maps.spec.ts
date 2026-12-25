@@ -31,6 +31,21 @@ describe('module runner initialization', () => {
       .map((s) => s.replace(server.config.root, '<root>'))
   }
 
+  describe('in full bundle mode', () => {
+    it.override('fullBundle', ['./fixtures/throws-error-method.ts'])
+
+    it('resolves entry sourcemaps from the output directory', async ({
+      runner,
+      server,
+    }) => {
+      const mod = await runner.import('/fixtures/throws-error-method.ts')
+      const error = await getError(async () => mod.throwError())
+      expect(serializeStack(server, error)).toContain(
+        '<root>/fixtures/throws-error-method.ts:6:9',
+      )
+    })
+  })
+
   it('source maps are correctly applied to stack traces', async ({
     runner,
     server,

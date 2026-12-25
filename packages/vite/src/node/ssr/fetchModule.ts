@@ -215,15 +215,15 @@ async function fetchBundledModule(
   const map = memoryFile?.sourcemapPath
     ? bundledDev.memoryFiles.get(memoryFile.sourcemapPath)?.source.toString()
     : undefined
+  // Stack traces use the chunk id to resolve relative sources in its map.
+  const file = normalizePath(path.resolve(outDir, fileName))
   const result: ViteFetchResult = {
     code: code.toString(),
     // To make sure dynamic imports resolve assets correctly.
     // (Dynamic import resolves relative urls with importer url)
     url: fileName,
-    id: fileName,
-    // The potential position on the file system.
-    // We don't actually keep it there, it's virtual.
-    file: normalizePath(path.resolve(outDir, fileName)),
+    id: file,
+    file,
     // chunks cannot be invalidated manually
     invalidate: false,
     // TODO: seems like rolldown uses `process.cwd()` instead of `config.root`
