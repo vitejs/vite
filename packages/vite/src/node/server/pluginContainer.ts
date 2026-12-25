@@ -107,6 +107,7 @@ import type {
   EnvironmentModuleNode,
 } from './moduleGraph'
 import { withModuleUrlAttributes } from './moduleUrl'
+import { pluginTracingChannel, tracePluginHook } from './tracing'
 
 // same default value of "moduleInfo.meta" as in Rollup
 const EMPTY_OBJECT = Object.freeze({})
@@ -483,7 +484,15 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       const pluginResolveStart = debugPluginResolve ? performance.now() : 0
       const handler = getPluginHookHandler(plugin, 'resolveId')
       const result = await this.handleHookPromise(
-        handler.call(ctx, rawId, importerString, normalizedOptions),
+        pluginTracingChannel.hasSubscribers === false
+          ? handler.call(ctx, rawId, importerString, normalizedOptions)
+          : tracePluginHook(
+              plugin.name,
+              'resolveId',
+              rawId,
+              this.environment.name,
+              () => handler.call(ctx, rawId, importerString, normalizedOptions),
+            ),
       )
       if (!result) continue
 
@@ -579,7 +588,17 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       const handler = getPluginHookHandler(plugin, 'load')
       let result: LoadResult | undefined
       try {
-        result = await this.handleHookPromise(handler.call(ctx, id, options))
+        result = await this.handleHookPromise(
+          pluginTracingChannel.hasSubscribers === false
+            ? handler.call(ctx, id, options)
+            : tracePluginHook(
+                plugin.name,
+                'load',
+                id,
+                this.environment.name,
+                () => handler.call(ctx, id, options),
+              ),
+        )
       } catch (e) {
         ctx.error(e)
       }
@@ -670,7 +689,15 @@ class EnvironmentPluginContainer<Env extends Environment = Environment> {
       const handler = getPluginHookHandler(plugin, 'transform')
       try {
         result = await this.handleHookPromise(
-          handler.call(ctx, code, id, optionsWithSSR),
+          pluginTracingChannel.hasSubscribers === false
+            ? handler.call(ctx, code, id, optionsWithSSR)
+            : tracePluginHook(
+                plugin.name,
+                'transform',
+                id,
+                this.environment.name,
+                () => handler.call(ctx, code, id, optionsWithSSR),
+              ),
         )
       } catch (e) {
         ctx.error(e)
