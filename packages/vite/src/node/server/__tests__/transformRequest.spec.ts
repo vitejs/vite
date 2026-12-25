@@ -200,3 +200,44 @@ describe('getModuleTypeFromId', () => {
     })
   }
 })
+
+describe('transformRequest', () => {
+  test('serves modules with an indexed source map (sections)', async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'vite-indexed-map-')),
+    )
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+    const indexMap = {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: {
+            version: 3,
+            sources: ['a.cljs'],
+            sourcesContent: ['(def a 1)'],
+            names: [],
+            mappings: 'AAAA',
+          },
+        },
+      ],
+    }
+    await fs.writeFile(
+      path.join(root, 'main.js'),
+      `export const a = 1\n//# sourceMapping` +
+        `URL=data:application/json;base64,${Buffer.from(
+          JSON.stringify(indexMap),
+        ).toString('base64')}\n`,
+    )
+
+    const server = await createTestServer({
+      root,
+      configFile: false,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, watch: null, ws: false },
+    })
+    const result = await server.environments.client.transformRequest('/main.js')
+    expect(result!.code).toContain('export const a = 1')
+    expect((result!.map as any).sources).toStrictEqual(['a.cljs'])
+  })
+})
