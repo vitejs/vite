@@ -344,5 +344,12 @@ export const viteAliasCustomResolver: ResolverFunction = async function (
   options,
 ) {
   const resolved = await this.resolve(id, importer, options)
+  if (resolved && 'scan' in options && options.scan) {
+    // The dependency scanner needs the replacement before it became a file path.
+    return {
+      ...resolved,
+      meta: { ...resolved.meta, 'vite:alias': { replacement: id } },
+    }
+  }
   return resolved || { id, meta: { 'vite:alias': { noResolved: true } } }
 }
