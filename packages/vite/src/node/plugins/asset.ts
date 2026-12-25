@@ -854,6 +854,8 @@ export async function urlToBuiltUrl(
       ? path.join(topLevelConfig.root, url)
       : path.join(path.dirname(importer), url),
   )
+  // The asset is read here instead of imported, so watch the file directly.
+  pluginContext.addWatchFile(splitFileAndPostfix(file).file)
   return fileToBuiltUrl(
     pluginContext,
     file,
