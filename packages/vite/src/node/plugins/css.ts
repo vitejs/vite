@@ -263,9 +263,26 @@ const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
 const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+const inlineQueryRE = /(\?|&)(?:inline(?:=[^&]*)?(?:&|$))+/g
 
 function removeTransformOnlyQuery(url: string): string {
   return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
+}
+
+function removeInlineQuery(url: string): string {
+  const queryStart = url.indexOf('?')
+  if (queryStart === -1) return url
+  const hashStart = url.indexOf('#', queryStart)
+  const query =
+    hashStart === -1 ? url.slice(queryStart) : url.slice(queryStart, hashStart)
+  const cleanedQuery = query
+    .replace(inlineQueryRE, '$1')
+    .replace(trailingSeparatorRE, '')
+  return (
+    url.slice(0, queryStart) +
+    cleanedQuery +
+    (hashStart === -1 ? '' : url.slice(hashStart))
+  )
 }
 
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
@@ -1987,7 +2004,7 @@ async function compilePostCSS(
   }
 
   const result = await runPostCSS(
-    id,
+    isModule ? removeInlineQuery(id) : id,
     code,
     postcssPlugins,
     { ...postcssOptions, parser: postcssParser },
@@ -3574,7 +3591,12 @@ async function compileLightningCSS(
   modules?: Record<string, string>
 }> {
   const { config } = environment
-  const filename = removeDirectQuery(id)
+  const cssModules = cssModuleRE.test(id)
+    ? (config.css.lightningcss?.cssModules ?? true)
+    : undefined
+  const filename = cssModules
+    ? removeInlineQuery(removeDirectQuery(id))
+    : removeDirectQuery(id)
 
   let res: LightningCssTransformAttributeResult | LightningCssTransformResult
   try {
@@ -3680,9 +3702,7 @@ async function compileLightningCSS(
               ? !!config.build.sourcemap
               : config.dev.sourcemap.css,
           analyzeDependencies: { preserveImports: true },
-          cssModules: cssModuleRE.test(id)
-            ? (config.css.lightningcss?.cssModules ?? true)
-            : undefined,
+          cssModules,
         })
   } catch (e) {
     e.message = `[lightningcss] ${e.message}`

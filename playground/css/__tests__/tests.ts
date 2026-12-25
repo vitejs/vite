@@ -262,6 +262,10 @@ export function tests() {
   test('inline css modules', async () => {
     const css = await page.textContent('.modules-inline')
     expect(css).toMatch(/\.inline-module__apply-color-inline___[\w-]{5}/)
+    const classes = JSON.parse(
+      (await page.textContent('.modules-inline-code'))!,
+    )
+    expect(css).toContain(`.${classes['apply-color-inline']}`)
   })
 
   test.runIf(isBuild)('@charset hoist', async () => {

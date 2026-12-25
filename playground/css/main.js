@@ -39,6 +39,8 @@ updateComposedModule(composesPathResolvingMod)
 
 import inlineMod from './inline.module.css?inline'
 text('.modules-inline', inlineMod)
+import inlineModClasses from './inline.module.css'
+text('.modules-inline-code', JSON.stringify(inlineModClasses, null, 2))
 
 import charset from './charset.css?inline'
 text('.charset-css', charset)
