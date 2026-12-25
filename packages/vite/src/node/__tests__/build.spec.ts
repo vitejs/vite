@@ -2404,6 +2404,157 @@ describe('resolveBuildOutputs', () => {
   })
 })
 
+describe('ViteBuilder app hooks', () => {
+  test('runs buildAppStart and buildAppEnd around the app build in hook order', async () => {
+    const calls: string[] = []
+
+    const builder = await createBuilder({
+      configFile: false,
+      root: resolve(dirname, 'fixtures/emit-assets'),
+      logLevel: 'warn',
+      environments: {
+        client: {
+          build: {
+            write: false,
+            rolldownOptions: {
+              input: '/entry.mjs',
+            },
+          },
+        },
+      },
+      builder: {
+        async buildApp() {
+          calls.push('builder')
+        },
+      },
+      // The `post` plugin is listed first and the `pre` plugin last so that the
+      // expected order can only come from the `order` of each hook
+      plugins: [
+        {
+          name: 'post',
+          buildAppStart: {
+            order: 'post',
+            async handler() {
+              calls.push('start:post')
+            },
+          },
+          buildApp: {
+            order: 'post',
+            async handler() {
+              calls.push('build:post')
+            },
+          },
+          buildAppEnd: {
+            order: 'post',
+            async handler() {
+              calls.push('end:post')
+            },
+          },
+        },
+        {
+          name: 'normal',
+          async buildAppStart() {
+            calls.push('start:normal')
+          },
+          async buildApp() {
+            calls.push('build:normal')
+          },
+          async buildAppEnd() {
+            calls.push('end:normal')
+          },
+        },
+        {
+          name: 'pre',
+          buildAppStart: {
+            order: 'pre',
+            async handler() {
+              calls.push('start:pre:begin')
+              await Promise.resolve()
+              calls.push('start:pre:finish')
+            },
+          },
+          buildApp: {
+            order: 'pre',
+            async handler() {
+              calls.push('build:pre')
+            },
+          },
+          buildAppEnd: {
+            order: 'pre',
+            async handler() {
+              // built by the fallback as no `buildApp` built an environment
+              expect(builder.environments.client.isBuilt).toBe(true)
+              calls.push('end:pre:begin')
+              await Promise.resolve()
+              calls.push('end:pre:finish')
+            },
+          },
+        },
+      ],
+    })
+
+    await builder.buildApp()
+
+    expect(calls).toStrictEqual([
+      'start:pre:begin',
+      'start:pre:finish',
+      'start:normal',
+      'start:post',
+      'build:pre',
+      'build:normal',
+      'builder',
+      'build:post',
+      'end:pre:begin',
+      'end:pre:finish',
+      'end:normal',
+      'end:post',
+    ])
+  })
+
+  test('does not start the app build when buildAppStart fails', async () => {
+    const buildApp = vi.fn(async () => {})
+    const buildAppEnd = vi.fn(async () => {})
+    const builder = await createBuilder({
+      configFile: false,
+      root: resolve(dirname, 'fixtures/emit-assets'),
+      logLevel: 'warn',
+      builder: { buildApp },
+      plugins: [
+        {
+          name: 'build-app-start-error',
+          async buildAppStart() {
+            throw new Error('start failed')
+          },
+          buildApp,
+          buildAppEnd,
+        },
+      ],
+    })
+
+    await expect(builder.buildApp()).rejects.toThrow('start failed')
+    expect(buildApp).not.toHaveBeenCalled()
+    expect(buildAppEnd).not.toHaveBeenCalled()
+  })
+
+  test('does not run buildAppEnd when the app build fails', async () => {
+    const buildAppEnd = vi.fn(async () => {})
+    const builder = await createBuilder({
+      configFile: false,
+      root: resolve(dirname, 'fixtures/emit-assets'),
+      logLevel: 'warn',
+      builder: {
+        async buildApp() {
+          throw new Error('build failed')
+        },
+      },
+      plugins: [{ name: 'build-app-end', buildAppEnd }],
+    })
+
+    await expect(builder.buildApp()).rejects.toThrow('build failed')
+    expect(buildAppEnd).not.toHaveBeenCalled()
+  })
+})
+
 test('default sharedConfigBuild true on build api', async () => {
   let counter = 0
   await build({

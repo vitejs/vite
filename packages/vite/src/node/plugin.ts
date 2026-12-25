@@ -17,7 +17,7 @@ import type {
 } from 'rolldown'
 import type { ESTree } from 'rolldown/utils'
 import type { PartialEnvironment } from './baseEnvironment'
-import type { BuildAppHook } from './build'
+import type { BuildAppEndHook, BuildAppHook, BuildAppStartHook } from './build'
 import type { RenderBuiltUrlHook, RenderBuiltUrlType } from './builtUrl'
 import type {
   ConfigEnv,
@@ -375,6 +375,21 @@ export interface Plugin<A = any> extends RolldownPlugin<A> {
    * @experimental
    */
   buildApp?: ObjectHook<BuildAppHook>
+  /**
+   * Run logic before the app build starts. Runs before all `buildApp` hooks
+   * and `builder.buildApp`.
+   *
+   * @experimental
+   */
+  buildAppStart?: ObjectHook<BuildAppStartHook>
+  /**
+   * Run logic after the app build has completed. Runs after all `buildApp`
+   * hooks, `builder.buildApp`, and the fallback build of all environments.
+   * Not called if the app build fails.
+   *
+   * @experimental
+   */
+  buildAppEnd?: ObjectHook<BuildAppEndHook>
   /**
    * Perform custom handling of HMR updates.
    * The handler receives a context containing changed filename, timestamp, a

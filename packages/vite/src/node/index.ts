@@ -161,6 +161,8 @@ export type { ServerWatchOptions } from './watch'
 export type {
   ViteBuilder,
   BuildAppHook,
+  BuildAppStartHook,
+  BuildAppEndHook,
   BuilderOptions,
   BuildOptions,
   BuildEnvironmentOptions,
