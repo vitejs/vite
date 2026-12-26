@@ -68,14 +68,21 @@ export function getRollupJsxPresets(
   preset satisfies never
 }
 
-// Copy from rolldown's packages/rolldown/src/utils/errors.ts
+// Copy from rolldown's packages/rolldown/src/utils/error.ts
 function joinNewLine(s1: string, s2: string): string {
   // ensure single new line in between
   return s1.replace(/\n+$/, '') + '\n' + s2.replace(/^\n+/, '')
 }
 
-// Copy from rolldown's packages/rolldown/src/utils/errors.ts
+// Copy from rolldown's packages/rolldown/src/utils/error.ts
 function getErrorMessage(e: RolldownError): string {
+  // A JavaScript callback may reject with anything, and that value reaches us
+  // unchanged. `Object.hasOwn` throws on `null`/`undefined`, so render those
+  // here instead of losing the whole report to a secondary `TypeError`.
+  if (e == null) {
+    return `Error: ${String(e)}`
+  }
+
   // If the `kind` field is present, we assume it represents
   // a custom error defined by rolldown on the Rust side.
   if (Object.hasOwn(e, 'kind')) {
@@ -98,6 +105,9 @@ function getErrorMessage(e: RolldownError): string {
   }
   const message = `${e.name ?? 'Error'}: ${e.message}`
   s += message
+  if (e.url) {
+    s = joinNewLine(s, e.url)
+  }
   if (e.frame) {
     s = joinNewLine(s, e.frame)
   }
@@ -170,7 +180,9 @@ export async function transformWithOxc(
   }
 
   if (result.errors.length > 0) {
-    // Copy from rolldown's packages/rolldown/src/utils/errors.ts
+    // Copy from rolldown's packages/rolldown/src/utils/error.ts
+    // based on https://github.com/evanw/esbuild/blob/9eca46464ed5615cb36a3beb3f7a7b9a8ffbe7cf/lib/shared/common.ts#L1673
+    // combine error messages as a top level error
     let summary = `Transform failed with ${result.errors.length} error${result.errors.length < 2 ? '' : 's'}:\n`
     for (let i = 0; i < result.errors.length; i++) {
       summary += '\n'
