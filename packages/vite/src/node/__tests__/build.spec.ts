@@ -1124,6 +1124,59 @@ describe('build', () => {
     ).rejects.toThrow('CSS files cannot be used as entry points')
   })
 
+  for (const cssCodeSplit of [true, false]) {
+    test(`processes conditional stylesheets without applying them globally (cssCodeSplit: ${cssCodeSplit})`, async () => {
+      const result = (await build({
+        root: resolve(dirname, 'fixtures/html-linked-css'),
+        configFile: false,
+        logLevel: 'silent',
+        base: './',
+        build: {
+          write: false,
+          assetsInlineLimit: 0,
+          manifest: true,
+          cssMinify: false,
+          cssCodeSplit,
+        },
+      })) as RolldownOutput
+      const assets = result.output.filter((file) => file.type === 'asset')
+      const html = String(
+        assets.find((file) => file.fileName === 'index.html')?.source,
+      )
+      const image = assets.find((file) => file.fileName.endsWith('.svg'))
+      assert(image)
+      const styles = assets.filter((file) => file.fileName.endsWith('.css'))
+      expect(styles).toHaveLength(3)
+      const base = styles.find((file) => String(file.source).includes('.base'))
+      assert(base)
+      expect(html.match(/<link /g)).toHaveLength(4)
+      expect(html).toContain(`href="./${base.fileName}"`)
+      expect(base.source).not.toMatch(/\.print|\.optional/)
+      const print = styles.find((file) =>
+        String(file.source).includes('.print'),
+      )
+      assert(print)
+      expect(html).toContain(`media="print" href="./${print.fileName}"`)
+      expect(print.source).not.toContain('@import')
+      expect(print.source).toContain('.optional')
+      expect(print.source).toContain(basename(image.fileName))
+      const optional = styles.find((file) => file !== print && file !== base)
+      assert(optional)
+      expect(html).toContain(`disabled href="./${optional.fileName}?v=1#icon"`)
+      expect(html).toContain(
+        `media="screen" href="./${optional.fileName}#screen"`,
+      )
+      expect(optional.source).toContain(basename(image.fileName))
+      const manifest = assets.find(
+        (file) => file.fileName === '.vite/manifest.json',
+      )
+      assert(manifest)
+      expect(JSON.parse(String(manifest.source))['optional.css'].file).toBe(
+        optional.fileName,
+      )
+    })
+  }
+
   describe('empty CSS assets', () => {
     async function buildProject(
       css: string,

@@ -23,7 +23,7 @@ import { getNodeAssetAttributes } from '../assetSource'
 import { toOutputFilePathInHtml } from '../build'
 import { relativeBuiltUrl, renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig, ResolvedEnvironmentOptions } from '../config'
-import { BUNDLED_DEV_CLIENT_FILENAME } from '../constants'
+import { BUNDLED_DEV_CLIENT_FILENAME, SPECIAL_QUERY_RE } from '../constants'
 import { resolveEnvPrefix } from '../env'
 import { perEnvironmentState } from '../environment'
 import type { Logger } from '../logger'
@@ -35,6 +35,7 @@ import {
   encodeURIPath,
   generateCodeFrame,
   getHash,
+  injectQuery,
   isCSSRequest,
   isDataUrl,
   isExternalUrl,
@@ -51,7 +52,7 @@ import {
   publicAssetUrlRE,
   urlToBuiltUrl,
 } from './asset'
-import { cssBundleNameCache } from './css'
+import { cssChunkCache, isModuleCSSRequest } from './css'
 import { modulePreloadPolyfillId } from './modulePreloadPolyfill'
 import {
   getBuiltImportRewrites,
@@ -70,6 +71,7 @@ const htmlProxyRE =
 const isHtmlProxyRE = /[?&]html-proxy\b/
 
 const inlineCSSRE = /__VITE_INLINE_CSS__([a-z\d]{8}_\d+)__/g
+const htmlStylesheetRE = /__VITE_HTML_CSS__([a-f\d]{16})__/g
 // Do not allow preceding '.', but do allow preceding '...' for spread operations
 const inlineImportRE =
   /(?<!(?<!\.\.)\.)\bimport\s*\(("(?:[^"]|(?<=\\)")*"|'(?:[^']|(?<=\\)')*')\)/dg
@@ -451,7 +453,10 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
   preHooks.push(htmlEnvHook(config))
   postHooks.push(injectNonceAttributeTagHook(config))
   postHooks.push(postImportMapHook(config))
-  const processedHtml = perEnvironmentState(() => new Map<string, string>())
+  type LinkedStylesheets = Map<string, { id: string; postfix: string }>
+  const processedHtml = perEnvironmentState(
+    () => new Map<string, { html: string; stylesheets: LinkedStylesheets }>(),
+  )
 
   const isExcludedUrl = (url: string) =>
     url[0] === '#' || isExternalUrl(url) || isDataUrl(url)
@@ -548,7 +553,16 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         let js = ''
         const s = new MagicString(html)
         const scriptUrls: ScriptAssetsUrl[] = []
-        const styleUrls: ScriptAssetsUrl[] = []
+        const styleUrls: (
+          | ScriptAssetsUrl
+          | {
+              url: string
+              href: Token.Location
+              request: string
+              postfix: string
+            }
+        )[] = []
+        const stylesheets: LinkedStylesheets = new Map()
         let inlineModuleIndex = -1
 
         let everyScriptIsAsync = true
@@ -563,12 +577,11 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const namedOutput = Object.keys(
           config.build.rolldownOptions.input || {},
         )
+        const isNamedOutput = (url: string) =>
+          namedOutput.includes(url) ||
+          namedOutput.includes(removeLeadingSlash(url))
         const processAssetUrl = async (url: string, shouldInline?: boolean) => {
-          if (
-            url !== '' && // Empty attribute
-            !namedOutput.includes(url) && // Direct reference to named output
-            !namedOutput.includes(removeLeadingSlash(url)) // Allow for absolute references as named output can't be an absolute path
-          ) {
+          if (url !== '' && !isNamedOutput(url)) {
             try {
               return await urlToBuiltUrl(this, url, id, shouldInline)
             } catch (e) {
@@ -735,6 +748,32 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
                     end: node.sourceCodeLocation!.endOffset,
                   })
                   js += importExpression
+                } else if (
+                  config.command === 'build' &&
+                  node.nodeName === 'link' &&
+                  ('media' in attr.attributes ||
+                    'disabled' in attr.attributes) &&
+                  attr.key === 'href' &&
+                  attr.attributes.rel &&
+                  parseRelAttr(attr.attributes.rel).includes('stylesheet') &&
+                  !('integrity' in attr.attributes) &&
+                  !isNamedOutput(url) &&
+                  isCSSRequest(cleanUrl(url)) &&
+                  !isModuleCSSRequest(cleanUrl(url)) &&
+                  !SPECIAL_QUERY_RE.test(url) &&
+                  !/[?&](?:inline|no-inline)\b/.test(url)
+                ) {
+                  // Keep the link and its conditions in place. Only its href
+                  // should change when the stylesheet is processed.
+                  styleUrls.push({
+                    url,
+                    href: attr.location,
+                    request: injectQuery(
+                      cleanUrl(url),
+                      'transform-only&html-stylesheet',
+                    ),
+                    postfix: splitFileAndPostfix(attr.value).postfix,
+                  })
                 } else {
                   assetUrlsPromises.push(
                     (async () => {
@@ -831,22 +870,32 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         const resolvedStyleUrls = await Promise.all(
           styleUrls.map(async (styleUrl) => ({
             ...styleUrl,
-            resolved: await this.resolve(styleUrl.url, id),
+            resolved: await this.resolve(
+              'request' in styleUrl ? styleUrl.request : styleUrl.url,
+              id,
+            ),
           })),
         )
-        for (const { start, end, url, resolved } of resolvedStyleUrls) {
+        for (const style of resolvedStyleUrls) {
+          const { url, resolved } = style
           if (resolved == null) {
             config.logger.warnOnce(
               `\n${url} doesn't exist at build time, it will remain unchanged to be resolved at runtime`,
             )
             const importExpression = `\nimport ${JSON.stringify(url)}`
             js = js.replace(importExpression, '')
+          } else if ('href' in style) {
+            if (resolved.external) continue
+            js += `\nimport ${JSON.stringify(style.request)}`
+            const key = getHash(resolved.id + style.postfix, 16)
+            stylesheets.set(key, { id: resolved.id, postfix: style.postfix })
+            overwriteAttrValue(s, style.href, `__VITE_HTML_CSS__${key}__`)
           } else {
-            s.remove(start, end)
+            s.remove(style.start, style.end)
           }
         }
 
-        processedHtml(this).set(id, s.toString())
+        processedHtml(this).set(id, { html: s.toString(), stylesheets })
 
         // inject module preload polyfill only when configured and needed
         const { modulePreload } = this.environment.config.build
@@ -973,17 +1022,13 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
         }
       }
 
-      const sharedCssBundleName = !config.build.cssCodeSplit
-        ? cssBundleNameCache.get(config)
-        : undefined
+      const cssCache = cssChunkCache.get(this.environment)
+      // A separately linked stylesheet can also be called style.css.
       const sharedCssChunk =
-        sharedCssBundleName &&
-        (Object.values(bundle).find(
-          (chunk) =>
-            chunk.type === 'asset' && chunk.names.includes(sharedCssBundleName),
-        ) as OutputAsset | undefined)
+        cssCache?.sharedCssReference &&
+        bundle[this.getFileName(cssCache.sharedCssReference)]
 
-      for (const [normalizedId, html] of processedHtml(this)) {
+      for (const [normalizedId, { html, stylesheets }] of processedHtml(this)) {
         const relativeUrlPath = normalizePath(
           path.relative(config.root, normalizedId),
         )
@@ -1145,17 +1190,33 @@ export function buildHtmlPlugin(config: ResolvedConfig): Plugin {
           },
         )
         // resolve asset url references
-        result = result.replace(assetUrlRE, (_, fileHash, urlId) => {
+        const renderAsset = (fileHash: string, postfix: string) => {
           const file = this.getFileName(fileHash)
           if (chunk) {
             chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
           }
-          const postfix = getAssetUrlPostfix(this.environment, urlId)
           return (
             renderHtmlAssetUrl(this, file, postfix, 'asset', relativeUrlPath) ??
             encodeURIPath(toOutputFilePath(file, 'asset')) + postfix
           )
-        })
+        }
+        if (stylesheets.size) {
+          result = result.replace(htmlStylesheetRE, (match, key) => {
+            const stylesheet = stylesheets.get(key)
+            if (!stylesheet) return match
+            const { id, postfix } = stylesheet
+            const reference = cssCache?.htmlStylesheets.get(id)
+            if (!reference) {
+              throw new Error(
+                `Missing linked stylesheet ${id} in ${relativeUrlPath}`,
+              )
+            }
+            return escapeHtml(renderAsset(reference, postfix))
+          })
+        }
+        result = result.replace(assetUrlRE, (_, fileHash, urlId) =>
+          renderAsset(fileHash, getAssetUrlPostfix(this.environment, urlId)),
+        )
 
         result = result.replace(publicAssetUrlRE, (_, fileHash) => {
           const filename = getPublicAssetFilename(fileHash, config)!
