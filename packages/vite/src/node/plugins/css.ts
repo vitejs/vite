@@ -263,6 +263,7 @@ const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
 const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+const htmlStylesheetRE = /[?&]html-stylesheet(?:&|$)/
 
 function removeTransformOnlyQuery(url: string): string {
   return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
@@ -344,11 +345,13 @@ function getRenderedModule(
 // preliminary chunk filename.
 export const cssChunkCache: WeakMap<
   PartialEnvironment,
-  { pureCssChunks: Set<string>; chunkCssReferences: Map<string, string> }
+  {
+    pureCssChunks: Set<string>
+    chunkCssReferences: Map<string, string>
+    htmlStylesheets: Map<string, string>
+    sharedCssReference?: string
+  }
 > = new WeakMap()
-
-// Used only if the config doesn't code-split CSS (builds a single CSS file)
-export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
 
 export function getCssImportMapKey(chunkFileName: string): string {
   const extension = path.posix.extname(chunkFileName)
@@ -601,19 +604,15 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
     }
   }
 
+  let cssBundleName: string | undefined
   function getCssBundleName() {
-    const cached = cssBundleNameCache.get(config)
-    if (cached) return cached
-
-    const cssBundleName = config.build.lib
+    return (cssBundleName ??= config.build.lib
       ? resolveLibCssFilename(
           config.build.lib,
           config.root,
           config.packageCache,
         )
-      : defaultCssBundleName
-    cssBundleNameCache.set(config, cssBundleName)
-    return cssBundleName
+      : defaultCssBundleName)
   }
 
   return {
@@ -624,6 +623,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       cssChunkCache.set(this.environment, {
         pureCssChunks: new Set(),
         chunkCssReferences: new Map(),
+        htmlStylesheets: new Map(),
       })
       hasEmitted = false
       chunkCSSMap = new Map()
@@ -800,6 +800,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       ? {
           async renderChunk(code, chunk, opts, meta) {
             const chunkStyles: ChunkStyle[] = []
+            const cssUrls: Array<{
+              id: string
+              target: string | { start: number; end: number }
+            }> = []
             // the chunk is empty if it's a dynamic entry chunk that only contains a CSS import
             const isJsChunkEmpty = code === '' && !chunk.isEntry
             let isPureCssChunk = chunk.exports.length === 0
@@ -807,8 +811,11 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             for (const id of ids) {
               const content = styles.get(id)
               if (content !== undefined) {
-                // ?transform-only is used for ?url and shouldn't be included in normal CSS chunks
+                // URL imports and conditional HTML links must stay out of the
+                // regular CSS bundle, including when cssCodeSplit is disabled.
                 if (transformOnlyRE.test(id)) {
+                  if (htmlStylesheetRE.test(id))
+                    cssUrls.push({ id, target: id })
                   continue
                 }
 
@@ -919,47 +926,47 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             }
 
             let s: MagicString | undefined
-            const urlEmitTasks: Array<{
-              cssAssetName: string
-              originalFileName: string
-              content: string
-              start: number
-              end: number
-            }> = []
-
             if (code.includes('__VITE_CSS_URL__')) {
               let match: RegExpExecArray | null
               cssUrlAssetRE.lastIndex = 0
               while ((match = cssUrlAssetRE.exec(code))) {
                 const [full, idHex] = match
                 const id = Buffer.from(idHex, 'hex').toString()
-                const originalFileName = cleanUrl(id)
-                const cssAssetName = ensureFileExt(
-                  path.basename(originalFileName),
-                  '.css',
-                )
-                let cssContent = styles.get(id)
-                if (cssContent === undefined) {
-                  throw new Error(
-                    `css content for ${JSON.stringify(id)} was not found`,
-                  )
-                }
-
-                cssContent = resolveAssetUrlsInCss(
-                  cssContent,
-                  cssAssetName,
-                  getCssAssetDirname(cssAssetName, originalFileName),
-                )
-
-                urlEmitTasks.push({
-                  cssAssetName,
-                  originalFileName,
-                  content: cssContent,
-                  start: match.index,
-                  end: match.index + full.length,
+                cssUrls.push({
+                  id,
+                  target: {
+                    start: match.index,
+                    end: match.index + full.length,
+                  },
                 })
               }
             }
+
+            const urlEmitTasks = cssUrls.map(({ id, target }) => {
+              // HTML links previously went through the asset plugin. Preserve
+              // its root-relative names in the manifest and assetFileNames.
+              const file = cleanUrl(id)
+              const originalFileName =
+                typeof target === 'string'
+                  ? normalizePath(path.relative(config.root, file))
+                  : file
+              const cssAssetName = ensureFileExt(
+                path.basename(originalFileName),
+                '.css',
+              )
+              const cssContent = styles.get(id)
+              if (cssContent === undefined) {
+                throw new Error(
+                  `css content for ${JSON.stringify(id)} was not found`,
+                )
+              }
+              const content = resolveAssetUrlsInCss(
+                cssContent,
+                cssAssetName,
+                getCssAssetDirname(cssAssetName, originalFileName),
+              )
+              return { cssAssetName, originalFileName, content, target }
+            })
 
             // should await even if this chunk does not include __VITE_CSS_URL__
             // so that code after this line runs in the same order
@@ -971,14 +978,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               ),
             )
             if (urlEmitTasks.length > 0) {
-              s ||= new MagicString(code)
-
+              const { htmlStylesheets } = cssChunkCache.get(this.environment)!
               for (const {
                 cssAssetName,
                 originalFileName,
                 content,
-                start,
-                end,
+                target,
               } of urlEmitTasks) {
                 const referenceId = this.emitFile({
                   type: 'asset',
@@ -987,6 +992,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   source: content,
                 })
 
+                if (typeof target === 'string') {
+                  htmlStylesheets.set(target, referenceId)
+                  continue
+                }
                 const filename = this.getFileName(referenceId)
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
                 const replacement = renderAssetOutputUrlInJS(
@@ -1001,7 +1010,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   typeof replacement === 'string'
                     ? JSON.stringify(replacement).slice(1, -1)
                     : `"+${replacement.runtime}+"`
-                s.update(start, end, replacementString)
+                s ||= new MagicString(code)
+                s.update(target.start, target.end, replacementString)
               }
             }
 
@@ -1275,7 +1285,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // Emit the asset if CSS remains after finalization.
         if (extractedCss) {
           hasEmitted = true
-          this.emitFile({
+          const referenceId = this.emitFile({
             name: getCssBundleName(),
             type: 'asset',
             source: extractedCss,
@@ -1283,6 +1293,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             // this name is also used as a key in the manifest
             originalFileName: defaultCssBundleName,
           })
+          cssChunkCache.get(this.environment)!.sharedCssReference = referenceId
         }
       }
 
