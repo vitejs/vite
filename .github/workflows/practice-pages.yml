@@ -1,0 +1,59 @@
+name: Deploy practice site to GitHub Pages
+
+on:
+  push:
+    branches:
+      - practice-site
+    paths:
+      - "PRACTICE.md"
+      - ".github/workflows/practice-pages.yml"
+      - "practice-site/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: practice-site/package-lock.json
+
+      - name: Install dependencies
+        working-directory: practice-site
+        run: npm ci
+
+      - name: Build site
+        working-directory: practice-site
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: practice-site/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
