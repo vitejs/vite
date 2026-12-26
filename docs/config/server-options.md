@@ -381,7 +381,7 @@ createServer()
 - **Type:** `boolean | 'extended'`
 - **Default:** `true` (enabled by default since Vite 2.7)
 
-Restrict serving files outside of workspace root.
+Restrict serving files outside of [`server.fs.allow`](#server-fs-allow), which defaults to the workspace root.
 
 Set to `'extended'` to also apply the access checks to modules `load`ed by plugins except with the IDs starting with `\0`.
 
@@ -389,7 +389,7 @@ Set to `'extended'` to also apply the access checks to modules `load`ed by plugi
 
 - **Type:** `string[]`
 
-Restrict files that could be served via `/@fs/`. When `server.fs.strict` is set to `true` or `'extended'`, accessing files outside this directory list that aren't imported from an allowed file will result in a 403.
+Restrict which files the dev server can serve, both under the project root and through `/@fs/`. When `server.fs.strict` is set to `true` or `'extended'`, accessing files outside this directory list that aren't imported from an allowed file will result in a 403.
 
 Both directories and files can be provided.
 
@@ -473,7 +473,7 @@ export default defineConfig({
 - **Type:** `false | (sourcePath: string, sourcemapPath: string) => boolean`
 - **Default:** `(sourcePath) => /(?:^|[\\/])node_modules(?:[\\/]|$)/.test(sourcePath)`
 
-Whether or not to ignore source files in the server sourcemap, used to populate the [`x_google_ignoreList` source map extension](https://developer.chrome.com/articles/x-google-ignore-list/).
+Whether or not to ignore source files in the server sourcemap, used to populate the `ignoreList` source map field (formerly known as the [`x_google_ignoreList` source map extension](https://developer.chrome.com/articles/x-google-ignore-list/)).
 
 `server.sourcemapIgnoreList` is the equivalent of [`build.rolldownOptions.output.sourcemapIgnoreList`](https://rolldown.rs/reference/OutputOptions.sourcemapIgnoreList) for the dev server. A difference between the two config options is that the Rolldown function is called with a relative path for `sourcePath` while `server.sourcemapIgnoreList` is called with an absolute path. During dev, most modules have the map and the source in the same folder, so the relative path for `sourcePath` is the file name itself. In these cases, absolute paths make it convenient to be used instead.
 

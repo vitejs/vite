@@ -14,6 +14,9 @@ const runtimeFiles = [
 ]
 
 export default defineConfig({
+  experimental: {
+    importAttributes: true,
+  },
   plugins: [
     {
       name: 'copy',

@@ -1,3 +1,4 @@
+import net from 'node:net'
 import path from 'node:path'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
@@ -733,6 +734,77 @@ describe('closePreviewServer hook', () => {
   })
 })
 
+describe('preview startup failure', () => {
+  test('closes the server when configurePreviewServer throws', async () => {
+    const error = new Error('configurePreviewServer failed')
+    const closePreviewServer = vi.fn()
+
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [
+          {
+            name: 'throws',
+            configurePreviewServer() {
+              throw error
+            },
+          },
+          { name: 'test', closePreviewServer },
+        ],
+        logLevel: 'error',
+      }),
+    ).rejects.toBe(error)
+    // the caller never gets a server to call close() on, so the hooks run here
+    expect(closePreviewServer).toHaveBeenCalledOnce()
+  })
+
+  test('closes the server when a configurePreviewServer post hook throws', async () => {
+    const error = new Error('post hook failed')
+    const closePreviewServer = vi.fn()
+
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [
+          {
+            name: 'throws',
+            configurePreviewServer() {
+              return () => {
+                throw error
+              }
+            },
+          },
+          { name: 'test', closePreviewServer },
+        ],
+        logLevel: 'error',
+      }),
+    ).rejects.toBe(error)
+    expect(closePreviewServer).toHaveBeenCalledOnce()
+  })
+
+  test('closes the server when the port cannot be used', async () => {
+    await using blocker = net.createServer()
+    await new Promise<void>((resolve) =>
+      blocker.listen(0, '127.0.0.1', resolve),
+    )
+    const port = (blocker.address() as net.AddressInfo).port
+    const closePreviewServer = vi.fn()
+
+    await expect(
+      preview({
+        configFile: false,
+        root: import.meta.dirname,
+        plugins: [{ name: 'test', closePreviewServer }],
+        logLevel: 'error',
+        preview: { port, strictPort: true, host: '127.0.0.1' },
+      }),
+    ).rejects.toThrow(`Port ${port} is already in use`)
+    expect(closePreviewServer).toHaveBeenCalledOnce()
+  })
+})
+
 describe('plugin hook errors', () => {
   for (const [hook, run] of [
     ['config', resolveConfigWithPlugin],
@@ -758,6 +830,21 @@ describe('plugin hook errors', () => {
         plugin: 'throws',
         hook,
         message: 'missing apiKey',
+      })
+    })
+  }
+
+  for (const hook of ['load', 'transform'] as const) {
+    test(`${hook} hook error has the module id`, async () => {
+      const plugin = {
+        name: 'throws',
+        [hook]() {
+          throw new Error('missing apiKey')
+        },
+      } as Plugin
+
+      await expect(transformRequestWithPlugin(plugin)).rejects.toMatchObject({
+        id: RESOLVED_ENTRY_ID,
       })
     })
   }
@@ -790,18 +877,24 @@ describe('plugin hook errors', () => {
     })
   }
 
-  test('keeps the plugin of an error that already has one', async () => {
-    const error = Object.assign(new Error('bad syntax'), { plugin: 'inner' })
+  for (const [hook, run] of [
+    ['configureServer', createServerWithPlugin],
+    ['load', transformRequestWithPlugin],
+    ['transform', transformRequestWithPlugin],
+  ] as const) {
+    test(`${hook} hook keeps the plugin of an error that already has one`, async () => {
+      const error = Object.assign(new Error('bad syntax'), { plugin: 'inner' })
 
-    await expect(
-      createServerWithPlugin({
-        name: 'outer',
-        configureServer() {
-          throw error
-        },
-      }),
-    ).rejects.toMatchObject({ plugin: 'inner', message: 'bad syntax' })
-  })
+      await expect(
+        run({
+          name: 'outer',
+          [hook]() {
+            throw error
+          },
+        } as Plugin),
+      ).rejects.toMatchObject({ plugin: 'inner', message: 'bad syntax' })
+    })
+  }
 
   test('rethrows a non-error value as is', async () => {
     await expect(

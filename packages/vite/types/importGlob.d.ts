@@ -24,6 +24,10 @@ export interface ImportGlobOptions<
    */
   import?: string
   /**
+   * Import attributes to pass to each generated import.
+   */
+  with?: Record<string, string>
+  /**
    * Custom queries
    */
   query?: QueryType

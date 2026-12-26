@@ -589,3 +589,8 @@ export function bundledDevUnsupported(
 ): TestOptions {
   return { tags: ['bundled-dev/unsupported'], meta: { reason, issues } }
 }
+
+/** Matches the code of a bundled dev payload that registers the factory of `file`. */
+export function factoryPattern(file: string): RegExp {
+  return new RegExp(`registerFactory\\("[^"]*/${file.replaceAll('.', '\\.')}"`)
+}

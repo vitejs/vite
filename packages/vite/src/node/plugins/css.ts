@@ -38,15 +38,21 @@ import type { LightningCSSOptions } from '#types/internal/lightningcssOptions'
 import type { CustomPluginOptionsVite } from '#types/metadata'
 import { type DevEnvironment } from '..'
 import { NULL_BYTE_PLACEHOLDER } from '../../shared/constants'
-import { cleanUrl, isWindows, joinUrlSegments, slash } from '../../shared/utils'
+import {
+  cleanUrl,
+  isWindows,
+  joinUrlSegments,
+  slash,
+  splitFileAndPostfix,
+} from '../../shared/utils'
 import { PartialEnvironment } from '../baseEnvironment'
 import {
-  createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   resolveUserExternal,
   toOutputFilePathInCss,
-  toOutputFilePathInJS,
 } from '../build'
 import type { LibraryOptions } from '../build'
+import { renderBuiltAssetUrl } from '../builtUrl'
 import type { ResolvedConfig } from '../config'
 import {
   CLIENT_PUBLIC_PATH,
@@ -64,6 +70,7 @@ import { findNearestMainPackageData } from '../packages'
 import type { Plugin } from '../plugin'
 import { checkPublicFile } from '../publicDir'
 import type { EnvironmentModuleNode } from '../server/moduleGraph'
+import { isModuleTypeOverride } from '../server/moduleType'
 import type { TransformPluginContext } from '../server/pluginContainer'
 import { searchForWorkspaceRoot } from '../server/searchRoot'
 import { getCodeWithSourcemap, injectSourcesContent } from '../server/sourcemap'
@@ -94,6 +101,7 @@ import {
   removeDirectQuery,
   removeUrlQuery,
   stripBomTag,
+  trailingSeparatorRE,
   urlRE,
 } from '../utils'
 import {
@@ -105,11 +113,13 @@ import {
   publicAssetUrlRE,
   publicFileToBuiltUrl,
   renderAssetUrlInJS,
+  toOutputFilePathInJSForBundledDev,
 } from './asset'
 import type { ESBuildOptions } from './esbuild'
 import { addToHTMLProxyTransformResult, getImportMap } from './html'
 import { getChunkOriginalFileName } from './manifest'
 import { IIFE_BEGIN_RE, UMD_BEGIN_RE } from './oxc'
+import { getPreliminaryBuiltImportRewrites } from './renderBuiltImports'
 
 const decoder = new TextDecoder()
 // const debug = createDebugger('vite:css')
@@ -252,7 +262,12 @@ const inlineCSSRE = /[?&]inline-css\b/
 const styleAttrRE = /[?&]style-attr\b/
 const styleTagCloseRE = /<\/style(?=[\t\n\f\r />])/gi
 const functionCallRE = /^[A-Z_][.\w-]*\(/i
-const transformOnlyRE = /[?&]transform-only\b/
+const transformOnlyRE = /(\?|&)transform-only(?:&|$)/
+
+function removeTransformOnlyQuery(url: string): string {
+  return url.replace(transformOnlyRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 const nonEscapedDoubleQuoteRe = /(?<!\\)"/g
 
 const defaultCssBundleName = 'style.css'
@@ -325,13 +340,20 @@ function getRenderedModule(
   }
 }
 
-export const removedPureCssFilesCache: WeakMap<
-  ResolvedConfig,
-  Map<string, RenderedChunk>
+// CSS-only chunks and emitted stylesheets for the current output, keyed by
+// preliminary chunk filename.
+export const cssChunkCache: WeakMap<
+  PartialEnvironment,
+  { pureCssChunks: Set<string>; chunkCssReferences: Map<string, string> }
 > = new WeakMap()
 
 // Used only if the config doesn't code-split CSS (builds a single CSS file)
 export const cssBundleNameCache: WeakMap<ResolvedConfig, string> = new WeakMap()
+
+export function getCssImportMapKey(chunkFileName: string): string {
+  const extension = path.posix.extname(chunkFileName)
+  return `${chunkFileName.slice(0, extension ? -extension.length : undefined)}.css`
+}
 
 const postcssConfigCache = new WeakMap<
   ResolvedConfig,
@@ -375,8 +397,6 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
       moduleCache = new Map<string, Record<string, string>>()
       cssModulesCache.set(config, moduleCache)
 
-      removedPureCssFilesCache.set(config, new Map<string, RenderedChunk>())
-
       preprocessorWorkerController = createPreprocessorWorkerController(
         normalizeMaxWorkers(config.css.preprocessorMaxWorkers),
       )
@@ -394,7 +414,8 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
       filter: {
         id: CSS_LANGS_RE,
       },
-      handler(id) {
+      handler(id, { attributes }) {
+        if (attributes.type !== undefined) return
         if (urlRE.test(id)) {
           if (isModuleCSSRequest(id)) {
             throw new Error(
@@ -405,15 +426,23 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           }
 
           // *.css?url
-          // in dev, it's handled by assets plugin.
-          if (isBuild) {
+          // in unbundled dev, it's handled by the assets plugin.
+          if (this.environment.config.isBundled) {
             id = injectQuery(removeUrlQuery(id), 'transform-only')
-            return (
-              `import ${JSON.stringify(id)};` +
-              `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
-                'hex',
-              )}__"`
-            )
+            if (isBuild) {
+              return {
+                code:
+                  `import ${JSON.stringify(id)};` +
+                  `export default "__VITE_CSS_URL__${Buffer.from(id).toString(
+                    'hex',
+                  )}__"`,
+                map: { mappings: '' },
+              }
+            }
+            return {
+              code: `export { default } from ${JSON.stringify(id)}`,
+              map: { mappings: '' },
+            }
           }
         }
       },
@@ -425,7 +454,8 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      async handler(raw, id) {
+      async handler(raw, id, { attributes }) {
+        if (isModuleTypeOverride(attributes.type)) return
         const { environment } = this
 
         const urlResolver: CssUrlResolver = async (url, importer) => {
@@ -514,7 +544,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
         return {
           code: css,
-          map,
+          map: map ?? null,
         }
       },
     },
@@ -535,8 +565,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
   // queue to emit css serially to guarantee the files are emitted in a deterministic order
   let codeSplitEmitQueue = createSerialPromiseQueue<string>()
   const urlEmitQueue = createSerialPromiseQueue<unknown>()
-  let pureCssChunks: Set<RenderedChunk>
-  let chunkCssReferences: Map<string, string>
 
   // when there are multiple rollup outputs and extracting CSS, only emit once,
   // since output formats have no effect on the generated CSS.
@@ -593,8 +621,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
     renderStart() {
       // Ensure new caches for every build (i.e. rebuilding in watch mode)
-      pureCssChunks = new Set<RenderedChunk>()
-      chunkCssReferences = new Map<string, string>()
+      cssChunkCache.set(this.environment, {
+        pureCssChunks: new Set(),
+        chunkCssReferences: new Map(),
+      })
       hasEmitted = false
       chunkCSSMap = new Map()
       codeSplitEmitQueue = createSerialPromiseQueue()
@@ -607,7 +637,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      async handler(css, id) {
+      async handler(css, id, { attributes }) {
+        if (attributes.type !== undefined) return
         css = stripBomTag(css)
 
         // cache css compile result to map
@@ -647,13 +678,29 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         const modulesCode =
           modules &&
           !inlined &&
-          dataToEsm(modules, { namedExports: true, preferConst: true })
+          dataToEsm(modules, {
+            namedExports: true,
+            preferConst: true,
+            includeArbitraryNames:
+              isArbitraryModuleNamespaceIdentifierNameSupported(
+                config.build.target,
+              ),
+          })
 
         if (config.command === 'serve') {
+          const isBundledCssUrl =
+            this.environment.config.isBundled && transformOnlyRE.test(id)
           const getContentWithSourcemap = async (content: string) => {
             if (this.environment.config.dev.sourcemap.css) {
               const sourcemap = this.getCombinedSourcemap()
               if (sourcemap.mappings) {
+                if (isBundledCssUrl) {
+                  sourcemap.sources = sourcemap.sources.map((source) =>
+                    source != null && transformOnlyRE.test(source)
+                      ? removeTransformOnlyQuery(source)
+                      : source,
+                  )
+                }
                 await injectSourcesContent(
                   sourcemap,
                   cleanUrl(id),
@@ -663,6 +710,26 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               return getCodeWithSourcemap('css', content, sourcemap)
             }
             return content
+          }
+
+          if (isBundledCssUrl) {
+            const filename = cleanUrl(id)
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: path.basename(filename, path.extname(filename)) + '.css',
+              originalFileName: filename,
+              source: await getContentWithSourcemap(css),
+            })
+            const outputUrl = toOutputFilePathInJSForBundledDev(
+              this.environment,
+              this.getFileName(referenceId),
+            )
+            return {
+              code: `export default ${JSON.stringify(encodeURIPath(outputUrl))}`,
+              map: { mappings: '' },
+              moduleSideEffects: false,
+              moduleType: 'js',
+            }
           }
 
           if (isDirectCSSRequest(id)) {
@@ -792,19 +859,27 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
               // replace asset url references with resolved url.
               chunkCSS = chunkCSS.replace(assetUrlRE, (_, fileHash, urlId) => {
-                const filename =
-                  this.getFileName(fileHash) +
-                  getAssetUrlPostfix(this.environment, urlId)
-                chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                return encodeURIPath(
-                  toOutputFilePathInCss(
+                const filename = this.getFileName(fileHash)
+                const postfix = getAssetUrlPostfix(this.environment, urlId)
+                chunk.viteMetadata!.importedAssets.add(filename)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
                     filename,
-                    'asset',
-                    cssAssetName,
-                    'css',
-                    config,
+                    postfix,
+                    { type: 'asset', hostId: cssAssetName, hostType: 'css' },
                     toRelative,
-                  ),
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      filename + postfix,
+                      'asset',
+                      cssAssetName,
+                      'css',
+                      config,
+                      toRelative,
+                    ),
+                  )
                 )
               })
               // resolve public URL from CSS paths
@@ -813,15 +888,25 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               )
               chunkCSS = chunkCSS.replace(publicAssetUrlRE, (_, hash) => {
                 const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-                return encodeURIPath(
-                  toOutputFilePathInCss(
-                    publicUrl,
-                    'public',
-                    cssAssetName,
-                    'css',
-                    config,
-                    () => `${relativePathToPublicFromCSS}/${publicUrl}`,
-                  ),
+                const { file, postfix } = splitFileAndPostfix(publicUrl)
+                return (
+                  renderBuiltAssetUrl(
+                    this,
+                    file,
+                    postfix,
+                    { type: 'public', hostId: cssAssetName, hostType: 'css' },
+                    toRelative,
+                  ) ??
+                  encodeURIPath(
+                    toOutputFilePathInCss(
+                      publicUrl,
+                      'public',
+                      cssAssetName,
+                      'css',
+                      config,
+                      () => `${relativePathToPublicFromCSS}/${publicUrl}`,
+                    ),
+                  )
                 )
               })
               return chunkCSS
@@ -886,11 +971,6 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
               ),
             )
             if (urlEmitTasks.length > 0) {
-              const toRelativeRuntime =
-                createToImportMetaURLBasedRelativeRuntime(
-                  opts.format,
-                  config.isWorker,
-                )
               s ||= new MagicString(code)
 
               for (const {
@@ -909,23 +989,26 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
                 const filename = this.getFileName(referenceId)
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                const replacement = toOutputFilePathInJS(
-                  this.environment,
+                const replacement = renderAssetOutputUrlInJS(
+                  this,
                   filename,
+                  '',
                   'asset',
                   chunk.fileName,
-                  'js',
-                  toRelativeRuntime,
+                  opts.format,
                 )
                 const replacementString =
                   typeof replacement === 'string'
-                    ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+                    ? JSON.stringify(replacement).slice(1, -1)
                     : `"+${replacement.runtime}+"`
                 s.update(start, end, replacementString)
               }
             }
 
             if (chunkStyles.length > 0) {
+              const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
+                this.environment,
+              )!
               if (
                 isPureCssChunk &&
                 (opts.format === 'es' || opts.format === 'cjs')
@@ -939,7 +1022,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                   )
                 }
                 // this is a shared CSS-only chunk that is empty.
-                pureCssChunks.add(chunk)
+                pureCssChunks.add(chunk.fileName)
               }
 
               if (this.environment.config.build.cssCodeSplit) {
@@ -1058,6 +1141,65 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             return null
           },
 
+          renderBundle: {
+            order: 'post',
+            handler(opts, bundle) {
+              // The build import analysis plugin removes ES imports.
+              if (
+                opts.format !== 'cjs' ||
+                this.environment.config.isOutputOptionsForLegacyChunks?.(opts)
+              ) {
+                return
+              }
+              const { pureCssChunks } = cssChunkCache.get(this.environment)!
+              if (!pureCssChunks.size) return
+
+              const rewritten = new Map<string, { code: string }>()
+              for (const { code, fileName, imports } of Object.values(bundle)) {
+                const cssImports = imports.filter((file) =>
+                  pureCssChunks.has(file),
+                )
+                if (!cssImports.length) continue
+
+                const rewrites = getPreliminaryBuiltImportRewrites(
+                  this,
+                  fileName,
+                )
+
+                const staticImportSpecifiers = new Map<string, string>()
+                for (const { type, target, rendered } of rewrites) {
+                  if (
+                    type === 'static-import' &&
+                    !staticImportSpecifiers.has(target)
+                  ) {
+                    staticImportSpecifiers.set(target, rendered)
+                  }
+                }
+
+                const importedPureCssChunkNames: string[] = []
+                const rewrittenSpecifiers: string[] = []
+                for (const file of cssImports) {
+                  const specifier = staticImportSpecifiers.get(file)
+                  if (specifier === undefined) {
+                    importedPureCssChunkNames.push(file)
+                  } else {
+                    rewrittenSpecifiers.push(specifier)
+                  }
+                }
+
+                const updatedCode = getEmptyChunkReplacer(
+                  importedPureCssChunkNames,
+                  opts.format,
+                  rewrittenSpecifiers,
+                )(code, fileName)
+                if (updatedCode !== code) {
+                  rewritten.set(fileName, { code: updatedCode })
+                }
+              }
+              return rewritten
+            },
+          },
+
           augmentChunkHash(chunk) {
             if (chunk.viteMetadata?.importedCss.size) {
               let hash = ''
@@ -1090,7 +1232,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       ) {
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
-        // with `experimentalInlineCommonChunks`, a module can be in more than one chunk
+        // with `inlineChunks`, a module can be in more than one chunk
         const collectedStyleIds = new Set<string>()
         // will be populated in order they are used by entry points
         const dynamicImports = new Set<string>()
@@ -1144,6 +1286,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         }
       }
 
+      const { pureCssChunks, chunkCssReferences } = cssChunkCache.get(
+        this.environment,
+      )!
+
       // With `cssCodeSplit: false`, CSS is emitted as a single stylesheet in the HTML,
       // so this per-chunk import map handling is irrelevant.
       const importMap = getImportMap(bundle, this.environment.config)
@@ -1164,20 +1310,24 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           const chunk = chunksByPreliminaryFileName.get(chunkFileName)
           if (!chunk) continue
 
+          // A hashed chunk that `chunkImportMap.include` leaves out of the import map
+          // has no stable name, so its CSS file is not added to the import map.
+          if (
+            !importMapReverseMapping[chunk.fileName] &&
+            chunk.fileName !== chunk.preliminaryFileName
+          ) {
+            continue
+          }
+
           const stableChunkFileName =
             importMapReverseMapping[chunk.fileName] ?? chunk.fileName
-          const extension = path.posix.extname(stableChunkFileName)
-          const stableCssFileName = `${stableChunkFileName.slice(
-            0,
-            extension ? -extension.length : undefined,
-          )}.css`
-          importMap.content.imports[config.base + stableCssFileName] =
-            config.base + this.getFileName(referenceId)
+          importMap.content.imports[
+            config.base + getCssImportMapKey(stableChunkFileName)
+          ] = config.base + this.getFileName(referenceId)
         }
-        importMap.asset.source = JSON.stringify(importMap.content)
       }
 
-      // remove empty css chunks and their imports
+      // Remove empty CSS chunks and transfer their asset metadata to their importers.
       if (pureCssChunks.size) {
         // map each pure css chunk (rendered chunk) to it's corresponding bundle
         // chunk. we check that by `preliminaryFileName` as they have different
@@ -1193,22 +1343,12 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         // but they are still in `pureCssChunks`.
         // So we need to filter the names and only use those who are defined
         const pureCssChunkNames = [...pureCssChunks]
-          .map(
-            (pureCssChunk) => preliminaryNameToChunkMap[pureCssChunk.fileName],
-          )
+          .map((fileName) => preliminaryNameToChunkMap[fileName])
           .filter(Boolean)
         const pureCssChunkNameSet = new Set(pureCssChunkNames)
-
-        let importMapReverseMapping: Record<string, string> | undefined
-        if (importMap) {
-          importMapReverseMapping = Object.fromEntries(
-            Object.entries(importMap.mapping).map(([k, v]) => [v, k]),
-          )
-        }
         for (const file in bundle) {
           const chunk = bundle[file]
           if (chunk.type === 'chunk') {
-            const importedPureCssChunkNames: string[] = []
             // remove pure css chunk from other chunk's imports,
             // and also register the emitted CSS files under the importer
             // chunks instead.
@@ -1223,23 +1363,13 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
                 importedAssets.forEach((file) =>
                   chunk.viteMetadata!.importedAssets.add(file),
                 )
-                importedPureCssChunkNames.push(
-                  importMapReverseMapping?.[file] ?? file,
-                )
                 return false
               }
               return true
             })
-            if (importedPureCssChunkNames.length) {
-              chunk.code = getEmptyChunkReplacer(
-                importedPureCssChunkNames,
-                opts.format,
-              )(chunk.code, chunk.fileName)
-            }
           }
         }
 
-        const removedPureCssFiles = removedPureCssFilesCache.get(config)!
         pureCssChunkNames.forEach((fileName) => {
           const emptyJsPlaceholder = bundle[fileName] as OutputChunk
           if (emptyJsPlaceholder.isEntry) {
@@ -1259,10 +1389,28 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
             }
           }
 
-          removedPureCssFiles.set(fileName, emptyJsPlaceholder)
           delete bundle[fileName]
           delete bundle[`${fileName}.map`]
         })
+
+        if (importMap) {
+          for (const [specifier, fileName] of Object.entries(
+            importMap.content.imports,
+          )) {
+            if (
+              specifier.startsWith(config.base) &&
+              pureCssChunkNameSet.has(
+                cleanUrl(fileName.slice(config.base.length)),
+              )
+            ) {
+              delete importMap.content.imports[specifier]
+            }
+          }
+        }
+      }
+
+      if (importMap) {
+        importMap.asset.source = JSON.stringify(importMap.content)
       }
 
       const cssAssets = Object.values(bundle).filter(
@@ -1327,7 +1475,8 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
           exclude: [commonjsProxyRE, SPECIAL_QUERY_RE],
         },
       },
-      handler(_, id) {
+      handler(_, id, { attributes }) {
+        if (isModuleTypeOverride(attributes.type)) return
         const { moduleGraph } = this.environment as DevEnvironment
         const thisModule = moduleGraph.getModuleById(id)
 
@@ -1381,13 +1530,14 @@ function isCssScopeToRendered(
 
 /**
  * Create a replacer function that takes code and replaces given pure CSS chunk imports
- * @param pureCssChunkNames The names of the chunks that only contain pure CSS and should be replaced. These are import map keys when chunk import maps are used
+ * @param pureCssChunkNames The names of the chunks that only contain pure CSS and should be replaced.
  * @param outputFormat The module output format to decide whether to replace `import` or `require`
  * @returns A function that takes the code and the file name of the importing chunk
  */
 export function getEmptyChunkReplacer(
   pureCssChunkNames: string[],
   outputFormat: InternalModuleFormat,
+  rewrittenSpecifiers: string[] = [],
 ): (code: string, chunkFileName: string) => string {
   return (code, chunkFileName) => {
     // match the path of each pure css chunk relative to this chunk, so that
@@ -1400,6 +1550,11 @@ export function getEmptyChunkReplacer(
           ? escapeRegex(importPath)
           : `(?:\\./)?${escapeRegex(importPath)}`
       })
+      .concat(
+        rewrittenSpecifiers.map((specifier) =>
+          escapeRegex(JSON.stringify(specifier).slice(1, -1)),
+        ),
+      )
       .join('|')
 
     // for cjs, require calls might be chained by minifier using the comma operator.
@@ -2909,9 +3064,10 @@ async function rebaseUrls(
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
-  file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
-  const fileDir = path.dirname(file)
+  // rootFile is a module id (normalized to posix slashes), so normalize
+  // fileDir to posix slashes as well before comparing
+  const fileDir = normalizePath(path.dirname(file))
   const rootDir = path.dirname(rootFile)
   if (fileDir === rootDir) {
     return { file }
@@ -3730,10 +3886,80 @@ const esMap: Record<number, string[]> = {
     'firefox138',
     'opera121',
   ],
+  // https://caniuse.com/?feats=mdn-javascript_builtins_map_getorinsert%2Cmdn-javascript_builtins_json_rawjson%2Cmdn-javascript_builtins_iterator_concat%2Cmdn-javascript_builtins_uint8array_tobase64%2Cmdn-javascript_builtins_math_sumprecise%2Cmdn-javascript_builtins_error_iserror%2Cmdn-javascript_builtins_array_fromasync
+  2026: [
+    'chrome147',
+    'edge147',
+    'safari26.4',
+    'ios26.4',
+    'firefox147',
+    'opera131',
+  ],
 }
 
 const esRE = /es(6|\d{4})/
 const versionRE = /\d/
+
+// Minimum versions that support arbitrary module namespace identifier names
+// (e.g. `export { x as "string name" }`), matching Oxc's compat table.
+// https://github.com/oxc-project/oxc/blob/crates_v0.158.0/tasks/compat_data/custom-compat-data.js#L28-L45
+const arbitraryModuleNamespaceIdentifierNameSupport: Record<
+  string,
+  [major: number, minor: number]
+> = {
+  chrome: [88, 0],
+  opera: [74, 0],
+  edge: [88, 0],
+  firefox: [87, 0],
+  safari: [14, 1],
+  node: [16, 0],
+  deno: [1, 6],
+  ios: [14, 5],
+  samsung: [15, 0],
+  electron: [12, 0],
+}
+
+export const isArbitraryModuleNamespaceIdentifierNameSupported = (
+  oxcTarget: string | string[] | false,
+): boolean => {
+  if (
+    !oxcTarget ||
+    oxcTarget === 'esnext' ||
+    oxcTarget === 'baseline-widely-available'
+  ) {
+    return true
+  }
+
+  return arraify(oxcTarget).every((entry) => {
+    if (entry === 'esnext') {
+      return true
+    }
+
+    const esMatch = esRE.exec(entry)
+    if (esMatch) {
+      const year = esMatch[1] === '6' ? 2015 : Number(esMatch[1])
+      return year >= 2022
+    }
+
+    const index = entry.search(versionRE)
+    if (index >= 0) {
+      const browser = entry.slice(0, index)
+      const minVersion = arbitraryModuleNamespaceIdentifierNameSupport[browser]
+      if (!minVersion) {
+        return false
+      }
+
+      const [major, minor = 0] = entry
+        .slice(index)
+        .split('.')
+        .map((v) => parseInt(v, 10))
+      const [minMajor, minMinor] = minVersion
+      return major > minMajor || (major === minMajor && minor >= minMinor)
+    }
+
+    return false
+  })
+}
 
 const convertTargetsCache = new Map<
   string | string[],

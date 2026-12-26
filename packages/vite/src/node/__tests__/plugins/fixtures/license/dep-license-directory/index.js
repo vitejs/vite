@@ -1,0 +1,1 @@
+export default 'license directory'

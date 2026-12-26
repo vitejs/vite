@@ -42,11 +42,14 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
 
   return {
     name: 'vite:import-glob',
+    perEnvironmentStartEndDuringDev: true,
     applyToEnvironment(environment) {
       if (environment.config.isBundled) {
         return nativeImportGlobPlugin({
           root: environment.config.root,
-          sourcemap: !!environment.config.build.sourcemap,
+          sourcemap:
+            environment.config.command !== 'build' ||
+            !!environment.config.build.sourcemap,
           restoreQueryExtension:
             environment.config.experimental.importGlobRestoreExtension,
         })
@@ -54,7 +57,7 @@ export function importGlobPlugin(config: ResolvedConfig): Plugin {
       return true
     },
     buildStart() {
-      importGlobMaps.clear()
+      importGlobMaps.delete(this.environment)
     },
     transform: {
       filter: { code: 'import.meta.glob' },
@@ -136,6 +139,7 @@ const knownOptions = {
   as: ['string'],
   eager: ['boolean'],
   import: ['string'],
+  with: ['object'],
   exhaustive: ['boolean'],
   query: ['object', 'string'],
   base: ['string'],
@@ -214,6 +218,20 @@ function parseGlobOptions(
     opts.query = stringifyQuery(opts.query)
   }
 
+  if (opts.with !== undefined) {
+    if (opts.with == null || Array.isArray(opts.with)) {
+      throw err('Expected glob option "with" to be an object', optsStartIndex)
+    }
+    for (const [key, value] of Object.entries(opts.with)) {
+      if (typeof value !== 'string') {
+        throw err(
+          `Expected glob option "with.${key}" to be of type string, but got ${typeof value}`,
+          optsStartIndex,
+        )
+      }
+    }
+  }
+
   if (opts.as && logger) {
     const importSuggestion = forceDefaultAs.includes(opts.as)
       ? `, import: 'default'`
@@ -267,9 +285,9 @@ export async function parseImportGlob(
   const tasks = matches.map(async (match, index) => {
     const start = match.index!
 
-    const err = (msg: string) => {
+    const err = (msg: string, pos: number = start) => {
       const e = new Error(`Invalid glob import syntax: ${msg}`)
-      ;(e as any).pos = start
+      ;(e as any).pos = pos
       return e
     }
 
@@ -293,7 +311,10 @@ export async function parseImportGlob(
       throw err(`Expect CallExpression, got ${ast.type}`)
     }
     if (ast.arguments.length < 1 || ast.arguments.length > 2)
-      throw err(`Expected 1-2 arguments, but got ${ast.arguments.length}`)
+      throw err(
+        `Expected 1-2 arguments, but got ${ast.arguments.length}`,
+        ast.arguments.length > 2 ? start + ast.arguments[2].start : start,
+      )
 
     const arg1 = ast.arguments[0]
     const arg2 = ast.arguments[1]
@@ -308,17 +329,19 @@ export async function parseImportGlob(
         if (typeof element.value !== 'string')
           throw err(
             `Expected glob to be a string, but got "${typeof element.value}"`,
+            start + element.start,
           )
         globs.push(element.value)
       } else if (element.type === 'TemplateLiteral') {
         if (element.expressions.length !== 0) {
           throw err(
             `Expected glob to be a string, but got dynamic template literal`,
+            start + element.start,
           )
         }
         globs.push(element.quasis[0].value.raw)
       } else {
-        throw err('Could only use literals')
+        throw err('Could only use literals', start + element.start)
       }
     }
 
@@ -336,6 +359,7 @@ export async function parseImportGlob(
       if (arg2.type !== 'ObjectExpression')
         throw err(
           `Expected the second argument to be an object literal, but got "${arg2.type}"`,
+          start + arg2.start,
         )
 
       options = parseGlobOptions(
@@ -474,6 +498,13 @@ export async function transformGlobImport(
 
           const objectProps: string[] = []
           const staticImports: string[] = []
+          let importAttributes = ''
+          if (!onlyKeys && options.with && Object.keys(options.with).length) {
+            const attributes = JSON.stringify(options.with)
+            importAttributes = options.eager
+              ? ` with ${attributes}`
+              : `, { with: ${attributes} }`
+          }
 
           const resolvePaths = (file: string) => {
             if (!dir) {
@@ -548,7 +579,7 @@ export async function transformGlobImport(
                 ? `{ ${importKey} as ${variableName} }`
                 : `* as ${variableName}`
               staticImports.push(
-                `import ${expression} from ${JSON.stringify(importPath)}`,
+                `import ${expression} from ${JSON.stringify(importPath)}${importAttributes}`,
               )
               objectProps.push(
                 onlyValues
@@ -556,7 +587,7 @@ export async function transformGlobImport(
                   : `${JSON.stringify(filePath)}: ${variableName}`,
               )
             } else {
-              let importStatement = `import(${JSON.stringify(importPath)})`
+              let importStatement = `import(${JSON.stringify(importPath)}${importAttributes})`
               if (importKey)
                 importStatement += `.then(m => m[${JSON.stringify(importKey)}])`
               objectProps.push(
@@ -720,6 +751,6 @@ export function getCommonBase(globsResolved: string[]): null | string {
 }
 
 export function isVirtualModule(id: string): boolean {
-  // https://vite.dev/guide/api-plugin.html#virtual-modules-convention
+  // https://rolldown.rs/apis/plugin-api#virtual-modules
   return id.startsWith('virtual:') || id[0] === '\0' || !id.includes('/')
 }

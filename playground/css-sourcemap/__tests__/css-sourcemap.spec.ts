@@ -1,7 +1,9 @@
 import { URL } from 'node:url'
+import { normalizePath } from 'vite'
 import { describe, expect, test } from 'vitest'
 import {
   extractSourcemap,
+  findAssetFile,
   formatSourcemapForSnapshot,
   isBuild,
   isBundled,
@@ -9,9 +11,10 @@ import {
   isServe,
   page,
   serverLogs,
+  testDir,
 } from '~utils'
 
-test.runIf(isBuild)('should not output sourcemap warning (#4939)', () => {
+test.runIf(isBundled)('should not output sourcemap warning (#4939)', () => {
   serverLogs.forEach((log) => {
     expect(log).not.toMatch('Sourcemap is likely to be incorrect')
   })
@@ -35,15 +38,23 @@ describe.runIf(isServe)('serve', () => {
       const css = await getStyleTagContentIncluding('.linked ')
       expect(formatSourcemapForSnapshot(extractSourcemap(css), css))
         .toMatchInlineSnapshot(`
-        SourceMap {
-          content: {
-            "mappings": "",
-            "sources": [],
-            "version": 3,
-          },
-          visualization: "https://evanw.github.io/source-map-visualization/#MjYALmxpbmtlZCB7CiAgY29sb3I6IHJlZDsKfQo0MAB7Im1hcHBpbmdzIjoiIiwic291cmNlcyI6W10sInZlcnNpb24iOjN9"
-        }
-      `)
+          SourceMap {
+            content: {
+              "mappings": "AAAA,CAAC,MAAM,CAAC;AACR,CAAC,CAAC,KAAK,CAAC,CAAC,GAAG;AACZ",
+              "sources": [
+                "/root/linked.css",
+              ],
+              "sourcesContent": [
+                ".linked {
+            color: red;
+          }
+          ",
+              ],
+              "version": 3,
+            },
+            visualization: "https://evanw.github.io/source-map-visualization/#MjYALmxpbmtlZCB7CiAgY29sb3I6IHJlZDsKfQoxNjgAeyJtYXBwaW5ncyI6IkFBQUEsQ0FBQyxNQUFNLENBQUM7QUFDUixDQUFDLENBQUMsS0FBSyxDQUFDLENBQUMsR0FBRztBQUNaIiwic291cmNlcyI6WyIvcm9vdC9saW5rZWQuY3NzIl0sInNvdXJjZXNDb250ZW50IjpbIi5saW5rZWQge1xuICBjb2xvcjogcmVkO1xufVxuIl0sInZlcnNpb24iOjN9"
+          }
+        `)
       return
     }
     const res = await page.request.get(
@@ -147,16 +158,22 @@ describe.runIf(isServe)('serve', () => {
     const css = await getStyleTagContentIncluding('.imported ')
     const map = extractSourcemap(css)
     if (isBundledDev) {
-      // the empty map with no sources is a known gap (vitejs/vite#23028);
-      // once fixed, this should match the lightningcss twin
       expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
         SourceMap {
           content: {
-            "mappings": "",
-            "sources": [],
+            "mappings": "AAAA,CAAC,QAAQ,CAAC;AACV,CAAC,CAAC,KAAK,CAAC,CAAC,GAAG;AACZ",
+            "sources": [
+              "/root/imported.css",
+            ],
+            "sourcesContent": [
+              ".imported {
+          color: red;
+        }
+        ",
+            ],
             "version": 3,
           },
-          visualization: "https://evanw.github.io/source-map-visualization/#MjgALmltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9CjQwAHsibWFwcGluZ3MiOiIiLCJzb3VyY2VzIjpbXSwidmVyc2lvbiI6M30="
+          visualization: "https://evanw.github.io/source-map-visualization/#MjgALmltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9CjE3MgB7Im1hcHBpbmdzIjoiQUFBQSxDQUFDLFFBQVEsQ0FBQztBQUNWLENBQUMsQ0FBQyxLQUFLLENBQUMsQ0FBQyxHQUFHO0FBQ1oiLCJzb3VyY2VzIjpbIi9yb290L2ltcG9ydGVkLmNzcyJdLCJzb3VyY2VzQ29udGVudCI6WyIuaW1wb3J0ZWQge1xuICBjb2xvcjogcmVkO1xufVxuIl0sInZlcnNpb24iOjN9"
         }
       `)
       return
@@ -333,9 +350,141 @@ describe.runIf(isServe)('serve', () => {
     `)
   })
 
+  test('css imported with ?url', async () => {
+    const url = await page.textContent('.url-imported-url')
+    const res = await page.request.get(new URL(url, page.url()).href, {
+      headers: {
+        accept: 'text/css',
+      },
+    })
+    const css = await res.text()
+    expect(css).toContain('sourceMappingURL')
+    const map = extractSourcemap(css)
+    if (isBundledDev) {
+      expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+        SourceMap {
+          content: {
+            "mappings": "AAAA;EACE,UAAU;AACZ;ACAA;EACE,UAAU;AACZ",
+            "sources": [
+              "/root/be-imported.css",
+              "/root/url-imported.css",
+            ],
+            "sourcesContent": [
+              ".be-imported {
+          color: red;
+        }
+        ",
+              "@import '@/be-imported.css';
+
+        .url-imported {
+          color: red;
+        }
+        ",
+            ],
+            "version": 3,
+          },
+          visualization: "https://evanw.github.io/source-map-visualization/#NjMALmJlLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9Ci51cmwtaW1wb3J0ZWQgewogIGNvbG9yOiByZWQ7Cn0KMjUzAHsibWFwcGluZ3MiOiJBQUFBO0VBQ0UsVUFBVTtBQUNaO0FDQUE7RUFDRSxVQUFVO0FBQ1oiLCJzb3VyY2VzIjpbIi9yb290L2JlLWltcG9ydGVkLmNzcyIsIi9yb290L3VybC1pbXBvcnRlZC5jc3MiXSwic291cmNlc0NvbnRlbnQiOlsiLmJlLWltcG9ydGVkIHtcbiAgY29sb3I6IHJlZDtcbn1cbiIsIkBpbXBvcnQgJ0AvYmUtaW1wb3J0ZWQuY3NzJztcblxuLnVybC1pbXBvcnRlZCB7XG4gIGNvbG9yOiByZWQ7XG59XG4iXSwidmVyc2lvbiI6M30="
+        }
+      `)
+      return
+    }
+    expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+      SourceMap {
+        content: {
+          "mappings": "AAAA;EACE,UAAU;AACZ;ACAA;EACE,UAAU;AACZ",
+          "sources": [
+            "be-imported.css",
+            "url-imported.css",
+          ],
+          "sourcesContent": [
+            ".be-imported {
+        color: red;
+      }
+      ",
+            "@import '@/be-imported.css';
+
+      .url-imported {
+        color: red;
+      }
+      ",
+          ],
+          "version": 3,
+        },
+        visualization: "https://evanw.github.io/source-map-visualization/#NjMALmJlLWltcG9ydGVkIHsKICBjb2xvcjogcmVkOwp9Ci51cmwtaW1wb3J0ZWQgewogIGNvbG9yOiByZWQ7Cn0KMjQxAHsibWFwcGluZ3MiOiJBQUFBO0VBQ0UsVUFBVTtBQUNaO0FDQUE7RUFDRSxVQUFVO0FBQ1oiLCJzb3VyY2VzIjpbImJlLWltcG9ydGVkLmNzcyIsInVybC1pbXBvcnRlZC5jc3MiXSwic291cmNlc0NvbnRlbnQiOlsiLmJlLWltcG9ydGVkIHtcbiAgY29sb3I6IHJlZDtcbn1cbiIsIkBpbXBvcnQgJ0AvYmUtaW1wb3J0ZWQuY3NzJztcblxuLnVybC1pbXBvcnRlZCB7XG4gIGNvbG9yOiByZWQ7XG59XG4iXSwidmVyc2lvbiI6M30="
+      }
+    `)
+  })
+
+  test('css ?url sourcemap with one source', async () => {
+    await expect.poll(() => page.textContent('.single-source-url')).toBeTruthy()
+    const url = await page.textContent('.single-source-url')
+    const response = await page.request.get(new URL(url, page.url()).href, {
+      headers: { accept: 'text/css' },
+    })
+    const css = await response.text()
+    const map = extractSourcemap(css)
+    if (isBundledDev) {
+      expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+        SourceMap {
+          content: {
+            "mappings": "AACE,SAAC;EACC",
+            "sources": [
+              "/root/imported.less",
+            ],
+            "sourcesContent": [
+              ".imported {
+          &-less {
+            color: @color;
+          }
+        }
+        ",
+            ],
+            "version": 3,
+          },
+          visualization: "https://evanw.github.io/source-map-visualization/#MzMALmltcG9ydGVkLWxlc3MgewogIGNvbG9yOiByZWQ7Cn0KMTUwAHsibWFwcGluZ3MiOiJBQUNFLFNBQUM7RUFDQyIsInNvdXJjZXMiOlsiL3Jvb3QvaW1wb3J0ZWQubGVzcyJdLCJzb3VyY2VzQ29udGVudCI6WyIuaW1wb3J0ZWQge1xuICAmLWxlc3Mge1xuICAgIGNvbG9yOiBAY29sb3I7XG4gIH1cbn1cbiJdLCJ2ZXJzaW9uIjozfQ=="
+        }
+      `)
+      return
+    }
+    expect(formatSourcemapForSnapshot(map, css)).toMatchInlineSnapshot(`
+      SourceMap {
+        content: {
+          "mappings": "AACE,SAAC;EACC",
+          "sources": [
+            "imported.less",
+          ],
+          "sourcesContent": [
+            ".imported {
+        &-less {
+          color: @color;
+        }
+      }
+      ",
+          ],
+          "version": 3,
+        },
+        visualization: "https://evanw.github.io/source-map-visualization/#MzMALmltcG9ydGVkLWxlc3MgewogIGNvbG9yOiByZWQ7Cn0KMTQ0AHsibWFwcGluZ3MiOiJBQUNFLFNBQUM7RUFDQyIsInNvdXJjZXMiOlsiaW1wb3J0ZWQubGVzcyJdLCJzb3VyY2VzQ29udGVudCI6WyIuaW1wb3J0ZWQge1xuICAmLWxlc3Mge1xuICAgIGNvbG9yOiBAY29sb3I7XG4gIH1cbn1cbiJdLCJ2ZXJzaW9uIjozfQ=="
+      }
+    `)
+  })
+
   test('should not output missing source file warning', () => {
     serverLogs.forEach((log) => {
       expect(log).not.toMatch(/Sourcemap for .+ points to missing source files/)
     })
   })
 })
+
+test.runIf(isBuild)(
+  'css ?url import keeps the project path out of the JS sourcemap (#24401)',
+  () => {
+    const map = findAssetFile(/^index-[-\w]+\.js\.map$/)
+    const { sourcesContent } = JSON.parse(map)
+    expect(sourcesContent).toContainEqual(
+      expect.stringContaining('./url-imported.css?url'),
+    )
+    expect(sourcesContent).not.toContainEqual(
+      expect.stringContaining(normalizePath(testDir)),
+    )
+  },
+)

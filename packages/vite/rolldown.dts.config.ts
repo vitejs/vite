@@ -118,6 +118,7 @@ const ignoreConfusingTypeNames = [
   // type names that are declared
   'MinimalPluginContext',
   'ServerOptions',
+  'WebSocketServer',
   // temporary variables for types
   'parseAst',
   'parseAstAsync',

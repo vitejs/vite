@@ -105,12 +105,26 @@ test('asset url', async () => {
 })
 
 describe.runIf(isBuild)('build', () => {
+  test('renderBuiltUrl rewrites script URLs injected by the legacy plugin', () => {
+    const html = readFile('dist/nested/index.html')
+
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /src="\.\.\/assets\/polyfills-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+    expect(html).toMatch(
+      /data-src="\.\.\/assets\/[^"/]+-legacy-[-\w]{8}\.js\?from=nested%2Findex\.html"/,
+    )
+  })
+
   test('should generate correct manifest', async () => {
     const manifest = readManifest()
     // legacy polyfill
-    expect(manifest['../../vite/legacy-polyfills-legacy']).toBeDefined()
-    expect(manifest['../../vite/legacy-polyfills-legacy'].src).toBe(
-      '../../vite/legacy-polyfills-legacy',
+    expect(manifest['vite/legacy-polyfills-legacy']).toBeDefined()
+    expect(manifest['vite/legacy-polyfills-legacy'].src).toBe(
+      'vite/legacy-polyfills-legacy',
     )
     expect(manifest['custom0-legacy.js'].file).toMatch(
       /chunk-X-legacy\.[-\w]{8}.js/,
@@ -122,10 +136,8 @@ describe.runIf(isBuild)('build', () => {
       /chunk-X-legacy[-\w]{8}.js/,
     )
     // modern polyfill
-    expect(manifest['../../vite/legacy-polyfills']).toBeDefined()
-    expect(manifest['../../vite/legacy-polyfills'].src).toBe(
-      '../../vite/legacy-polyfills',
-    )
+    expect(manifest['vite/legacy-polyfills']).toBeDefined()
+    expect(manifest['vite/legacy-polyfills'].src).toBe('vite/legacy-polyfills')
   })
 
   test('should minify legacy chunks', async () => {
@@ -155,8 +167,9 @@ describe.runIf(isBuild)('build', () => {
     expect(mainLegacyChunk).not.toMatch(/\w\?\.\w/)
   })
 
-  test('should emit css file', async () => {
-    expect(listAssets()).toContainEqual(expect.stringMatching(/\.css$/))
+  test('minifies CSS for the IE 11 target', () => {
+    const { file } = readManifest()['style.css']
+    expect(readFile(`dist/${file}`)).toContain('-ms-user-select:none')
   })
 
   test('includes structuredClone polyfill which is supported after core-js v3', () => {

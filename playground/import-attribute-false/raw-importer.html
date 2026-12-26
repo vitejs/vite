@@ -1,0 +1,11 @@
+<button id="load-raw-importer" type="button">Load raw importer</button>
+<output></output>
+
+<script type="module">
+  document
+    .getElementById('load-raw-importer')
+    .addEventListener('click', async () => {
+      const { default: importer } = await import('./raw-importer.js')
+      document.querySelector('output').textContent = importer
+    })
+</script>

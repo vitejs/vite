@@ -36,7 +36,9 @@ async function createRolldownDepPluginTransform(cacheDir: string) {
   const handler = plugin.transform.handler
 
   return async (code: string, id: string) => {
-    const result = await handler.call({}, code, normalizePath(id))
+    const result = await handler.call({}, code, normalizePath(id), {
+      attributes: {},
+    })
     return result?.code || result
   }
 }
