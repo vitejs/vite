@@ -1732,6 +1732,23 @@ function getAtImportResolvers(config: ResolvedConfig) {
   return atImportResolvers
 }
 
+const configToCssUrlResolver = new WeakMap<ResolvedConfig, ResolveIdFn>()
+function getCssUrlResolver(config: ResolvedConfig) {
+  let urlResolver = configToCssUrlResolver.get(config)
+  if (!urlResolver) {
+    urlResolver = createBackCompatIdResolver(config, {
+      preferRelative: true,
+      tryIndex: false,
+      extensions: [],
+      // Avoid automatic externalization when resolving CSS urls.
+      // A regexp preserves the default handling of Node.js built-ins.
+      noExternal: [/./],
+    })
+    configToCssUrlResolver.set(config, urlResolver)
+  }
+  return urlResolver
+}
+
 async function compileCSS(
   environment: PartialEnvironment,
   id: string,
@@ -2469,9 +2486,10 @@ async function resolveCssUrl(
   environment: PartialEnvironment,
   url: string,
   importer?: string,
+  aliasOnly?: boolean,
 ): Promise<string | undefined> {
   try {
-    return await resolver(environment, url, importer)
+    return await resolver(environment, url, importer, aliasOnly)
   } catch (e) {
     // resolve.exports has no error code for an unmatched imports specifier.
     if (
@@ -2888,6 +2906,17 @@ const makeScssWorker = (
         return unquotedUrl.startsWith('#{')
       }
 
+      const resolveAliasOnly = (unquotedUrl: string) => {
+        // Resolve aliases only when Sass interpolation (`#{...}`) appears in
+        // the path segment, before any `?` query or literal `#` fragment, so
+        // filesystem/package resolution does not treat `#{...}` as a URL
+        // fragment and resolve only the preceding prefix.
+        const queryOrHashIndex = unquotedUrl.slice(1).search(/[?#]/)
+        if (queryOrHashIndex === -1) return false
+        const index = queryOrHashIndex + 1
+        return unquotedUrl[index] === '#' && unquotedUrl[index + 1] === '{'
+      }
+
       const internalImporter: Sass.Importer<'async'> = {
         async canonicalize(url, context) {
           const importer = context.containingUrl
@@ -2922,6 +2951,7 @@ const makeScssWorker = (
             options.filename,
             resolvers.sass,
             skipRebaseUrls,
+            resolveAliasOnly,
           )
           const contents =
             result.contents ?? (await fsp.readFile(result.file, 'utf-8'))
@@ -3063,6 +3093,7 @@ async function rebaseUrls(
   rootFile: string,
   resolver: ResolveIdFn,
   ignoreUrl?: (unquotedUrl: string, rawUrl: string) => boolean,
+  resolveAliasOnly?: (unquotedUrl: string) => boolean,
 ): Promise<{ file: string; contents?: string }> {
   // in the same dir, no need to rebase
   // rootFile is a module id (normalized to posix slashes), so normalize
@@ -3086,35 +3117,43 @@ async function rebaseUrls(
   }
 
   let rebased
-  const rebaseFn = async (unquotedUrl: string, rawUrl: string) => {
-    if (ignoreUrl?.(unquotedUrl, rawUrl)) return false
-    if (unquotedUrl[0] === '/') return unquotedUrl
-    const resolved = await resolveCssUrl(
-      resolver,
-      environment,
-      unquotedUrl,
-      file,
-    )
-    if (!resolved && unquotedUrl[0] === '#') {
-      // Keep the fragment's package scope through the final URL rewrite pass.
-      return `__VITE_CSS_LOCAL_FRAGMENT__${Buffer.from(rawUrl).toString('hex')}__`
+  const createRebaseFn =
+    (targetResolver: ResolveIdFn) =>
+    async (unquotedUrl: string, rawUrl: string) => {
+      if (ignoreUrl?.(unquotedUrl, rawUrl)) return false
+      if (unquotedUrl[0] === '/') return unquotedUrl
+      const resolved = await resolveCssUrl(
+        targetResolver,
+        environment,
+        unquotedUrl,
+        file,
+        resolveAliasOnly?.(unquotedUrl),
+      )
+      if (!resolved && unquotedUrl[0] === '#') {
+        // Keep the fragment's package scope through the final URL rewrite pass.
+        return `__VITE_CSS_LOCAL_FRAGMENT__${Buffer.from(rawUrl).toString('hex')}__`
+      }
+      const absolute = resolved || path.resolve(fileDir, unquotedUrl)
+      const relative = path.relative(rootDir, absolute)
+      return normalizePath(relative)
     }
-    const absolute = resolved || path.resolve(fileDir, unquotedUrl)
-    const relative = path.relative(rootDir, absolute)
-    return normalizePath(relative)
-  }
 
   // fix css imports in less such as `@import "foo.css"`
   if (hasImportCss) {
-    rebased = await rewriteImportCss(content, rebaseFn)
+    rebased = await rewriteImportCss(content, createRebaseFn(resolver))
   }
 
-  if (hasUrls) {
-    rebased = await rewriteCssUrls(rebased || content, rebaseFn)
-  }
+  if (hasUrls || hasDataUris) {
+    const urlRebaseFn = createRebaseFn(
+      getCssUrlResolver(environment.getTopLevelConfig()),
+    )
+    if (hasUrls) {
+      rebased = await rewriteCssUrls(rebased || content, urlRebaseFn)
+    }
 
-  if (hasDataUris) {
-    rebased = await rewriteCssDataUris(rebased || content, rebaseFn)
+    if (hasDataUris) {
+      rebased = await rewriteCssDataUris(rebased || content, urlRebaseFn)
+    }
   }
 
   return {

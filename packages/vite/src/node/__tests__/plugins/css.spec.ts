@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
@@ -327,6 +329,120 @@ describe('url()', () => {
       '/foo.css',
     )
     expect(result.code).toContain('100%.png')
+  })
+
+  test('rebases Sass interpolated url() without resolving against matching Sass partials or packages', async () => {
+    const tmpDir = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'vite-scss-rebase-url-')),
+    )
+    onTestFinished(() => fs.rm(tmpDir, { recursive: true, force: true }))
+
+    await fs.mkdir(path.join(tmpDir, 'sub/foobar'), { recursive: true })
+    await fs.mkdir(path.join(tmpDir, 'sub/images'), { recursive: true })
+    await fs.mkdir(path.join(tmpDir, 'sub/my-pkg'), { recursive: true })
+    await fs.mkdir(path.join(tmpDir, 'node_modules/my-pkg'), {
+      recursive: true,
+    })
+    await fs.mkdir(path.join(tmpDir, 'aliased'), { recursive: true })
+
+    await fs.writeFile(path.join(tmpDir, 'sub/foobar/react.png'), 'png')
+    await fs.writeFile(path.join(tmpDir, 'sub/images/react.png'), 'png')
+    await fs.writeFile(path.join(tmpDir, 'sub/icon-dark.png'), 'png')
+    await fs.writeFile(path.join(tmpDir, 'sub/my-pkg/react.png'), 'png')
+    await fs.writeFile(path.join(tmpDir, 'sub/my-pkg-dark.png'), 'png')
+    await fs.writeFile(
+      path.join(tmpDir, 'node_modules/my-pkg/package.json'),
+      JSON.stringify({ name: 'my-pkg', main: 'index.js' }),
+    )
+    await fs.writeFile(
+      path.join(tmpDir, 'node_modules/my-pkg/index.js'),
+      'export default 1\n',
+    )
+    await fs.writeFile(path.join(tmpDir, 'aliased/sprite.svg'), '<svg/>')
+    await fs.writeFile(path.join(tmpDir, 'aliased/react.png'), 'png')
+    // Directory index partial inside the aliased directory
+    await fs.writeFile(path.join(tmpDir, 'aliased/_index.scss'), '')
+
+    // Partial whose basename matches the target directory (`foobar/`)
+    await fs.writeFile(
+      path.join(tmpDir, 'sub/_foobar.scss'),
+      `@use './mixins' as *;\n@include body-background('react');\n`,
+    )
+    // Directory index partial inside `images/`
+    await fs.writeFile(path.join(tmpDir, 'sub/images/_index.scss'), '')
+    // Partial matching prefix before interpolation (`icon#{$suffix}.png`) and fragment (`icon#hash`)
+    await fs.writeFile(path.join(tmpDir, 'sub/_icon.scss'), '')
+    await fs.writeFile(
+      path.join(tmpDir, 'sub/_mixins.scss'),
+      `@mixin body-background($img-name: 'react') {
+  .a { background-image: url("foobar/#{$img-name}.png"); }
+  .b { background-image: url("images/#{$img-name}.png"); }
+  .b-unquoted { background-image: url(images/#{$img-name}.png); }
+  $suffix: '-dark';
+  .c { background-image: url("icon#{$suffix}.png"); }
+  .pkg { background-image: url("my-pkg/#{$img-name}.png"); }
+  .pkg-prefix { background-image: url("my-pkg#{$suffix}.png"); }
+  .aliased-interp { background-image: url("@aliased/#{$img-name}.png"); }
+  $id: 'star';
+  $ver: '2';
+  .d { background-image: url("@aliased/sprite.svg##{$id}"); }
+  .e { background-image: url("@aliased/sprite.svg#icon-#{$id}"); }
+  .f { background-image: url("@aliased/sprite.svg?v=#{$ver}"); }
+  .g { background-image: url("icon#hash"); }
+}
+`,
+    )
+
+    const { transform } = await createCssPluginTransform({
+      configFile: false,
+      root: tmpDir,
+      build: { assetsInlineLimit: 0 },
+      resolve: {
+        alias: {
+          '@aliased': path.join(tmpDir, 'aliased'),
+        },
+      },
+      css: { preprocessorMaxWorkers: 0 },
+    })
+
+    const result = await transform(
+      `@use './sub/foobar';`,
+      path.join(tmpDir, 'style.scss'),
+    )
+
+    expect(result.code).toContain(
+      '.a {\n  background-image: url("/sub/foobar/react.png");',
+    )
+    expect(result.code).toContain(
+      '.b {\n  background-image: url("/sub/images/react.png");',
+    )
+    expect(result.code).toContain(
+      '.b-unquoted {\n  background-image: url("/sub/images/react.png");',
+    )
+    expect(result.code).toContain(
+      '.c {\n  background-image: url("/sub/icon-dark.png");',
+    )
+    expect(result.code).toContain(
+      '.pkg {\n  background-image: url("/sub/my-pkg/react.png");',
+    )
+    expect(result.code).toContain(
+      '.pkg-prefix {\n  background-image: url("/sub/my-pkg-dark.png");',
+    )
+    expect(result.code).toContain(
+      '.aliased-interp {\n  background-image: url("/aliased/react.png");',
+    )
+    expect(result.code).toContain(
+      '.d {\n  background-image: url("/aliased/sprite.svg#star");',
+    )
+    expect(result.code).toContain(
+      '.e {\n  background-image: url("/aliased/sprite.svg#icon-star");',
+    )
+    expect(result.code).toContain(
+      '.f {\n  background-image: url("/aliased/sprite.svg?v=2");',
+    )
+    expect(result.code).toContain(
+      '.g {\n  background-image: url("sub/icon#hash");',
+    )
   })
 })
 
