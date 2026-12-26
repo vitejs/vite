@@ -13,6 +13,15 @@ export function TestCssLinkPlugin(): Plugin {
         )
         ctx.server?.environments.client.addSafeModule(`${id}?direct`)
         return [
+          // A non-stylesheet link with an overlapping href must not be picked
+          // up by CSS HMR in place of the actual stylesheet link.
+          {
+            tag: 'link',
+            attrs: {
+              rel: 'canonical',
+              href: 'https://example.com/css-link/styles.css/',
+            },
+          },
           {
             tag: 'link',
             attrs: {

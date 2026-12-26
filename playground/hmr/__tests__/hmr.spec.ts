@@ -1546,6 +1546,8 @@ document.querySelector('.created-file').textContent = message`,
     async () => {
       await page.goto(viteTestUrl + '/css-link/index.html')
       await expect.poll(() => getColor('.test-css-link')).toBe('orange')
+      // the canonical link should remain untouched on CSS HMR
+      expect(await page.locator('link[rel="canonical"]').count()).toBe(1)
 
       // remove color
       editFile('css-link/styles.css', (code) =>
