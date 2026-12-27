@@ -176,4 +176,37 @@ describe('bindCLIShortcuts', () => {
       await server.close()
     }
   })
+
+  test('preview server opens the `preview.open` path with the o shortcut', async () => {
+    const openBrowser = vi.fn()
+    // `isolate: false` shares the module graph, so reload to apply the mock
+    vi.resetModules()
+    vi.doMock('../server/openBrowser', () => ({ openBrowser }))
+
+    try {
+      const { preview } = await import('../preview')
+      const { bindCLIShortcuts } = await import('../shortcuts')
+      const server = await preview({ preview: { open: '/docs/' } })
+
+      try {
+        bindCLIShortcuts(server, {}, true)
+        openBrowser.mockClear()
+
+        server._shortcutsState!.rl.emit('line', 'o')
+
+        await vi.waitFor(() =>
+          expect(openBrowser).toHaveBeenCalledWith(
+            new URL('/docs/', server.resolvedUrls!.local[0]).href,
+            true,
+            server.config.logger,
+          ),
+        )
+      } finally {
+        await server.close()
+      }
+    } finally {
+      vi.doUnmock('../server/openBrowser')
+      vi.resetModules()
+    }
+  })
 })

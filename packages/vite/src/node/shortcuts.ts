@@ -176,7 +176,9 @@ const BASE_PREVIEW_SHORTCUTS: CLIShortcut<PreviewServer>[] = [
       const url =
         server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
       if (url) {
-        openBrowser(url, true, server.config.logger)
+        const { open } = server.config.preview
+        const path = typeof open === 'string' ? new URL(open, url).href : url
+        openBrowser(path, true, server.config.logger)
       } else {
         server.config.logger.warn('No URL available to open in browser')
       }
