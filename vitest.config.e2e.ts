@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { defaultExclude, defineConfig } from 'vitest/config'
+import './vitest.polyfills.ts'
 
 // Spec files that do not pass yet with `experimental.bundledDev` forced on
 // (`pnpm run test-serve-bundled`) — remove entries as bundled dev gains
