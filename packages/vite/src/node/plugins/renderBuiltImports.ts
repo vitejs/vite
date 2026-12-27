@@ -13,7 +13,9 @@ import { perEnvironmentState } from '../environment'
 import { initEsModuleLexer, parseWithEsModuleLexer } from '../es-module-lexer'
 import type { Plugin } from '../plugin'
 import { escapeRegex } from '../utils'
+import { unescapeHashPlaceholders } from './asset'
 import { clearChunkImportMapAliases, getImportMap } from './html'
+import { getSafariImports, needsSafariImportFix } from './safariImport'
 
 type ImportType = 'static-import' | 'dynamic-import'
 
@@ -29,7 +31,13 @@ interface FinalImportRewrite extends Omit<ImportRewrite, 'original'> {
   preloadUrl: string | false
 }
 
+interface SafariImportState {
+  imports?: ReturnType<typeof getSafariImports>
+  urls: Map<string, string>
+}
+
 const getState = perEnvironmentState(() => ({
+  safari: undefined as SafariImportState | undefined,
   preliminary: new Map<string, ImportRewrite[]>(),
   final: new Map<string, FinalImportRewrite[]>(),
 }))
@@ -52,11 +60,21 @@ export function renderBuiltImportsPlugin(): Plugin {
   return {
     name: 'vite:render-built-imports',
 
-    async renderStart() {
+    async renderStart(opts) {
       const state = getState(this)
+      const { config } = this.environment
+      state.safari =
+        opts.format === 'es' &&
+        config.consumer === 'client' &&
+        !config.isWorker &&
+        !config.build.lib &&
+        !config.isOutputOptionsForLegacyChunks?.(opts) &&
+        needsSafariImportFix(config.build.target)
+          ? { urls: new Map() }
+          : undefined
       state.preliminary.clear()
       state.final.clear()
-      clearChunkImportMapAliases(this.environment.config)
+      clearChunkImportMapAliases(config)
       if (
         getRenderBuiltUrlPlugins(this.environment, 'static-import').length ||
         getRenderBuiltUrlPlugins(this.environment, 'dynamic-import').length
@@ -81,7 +99,29 @@ export function renderBuiltImportsPlugin(): Plugin {
           this.environment,
           'dynamic-import',
         )
-        if (!staticPlugins.length && !dynamicPlugins.length) return
+        const state = getState(this)
+        const { safari } = state
+        if (safari) safari.imports ??= getSafariImports(chunks)
+        const extra = safari?.imports?.get(chunk.fileName)
+        if (!extra && !staticPlugins.length && !dynamicPlugins.length) return
+
+        // Keep the original dependencies first. Parse only the original code
+        // below since the appended imports already use their final URLs.
+        const s = new MagicString(code)
+        if (extra) {
+          for (const [file, host] of extra) {
+            const url = getTransitiveImportUrl(
+              this,
+              file,
+              host,
+              chunk.fileName,
+              staticPlugins,
+            )
+            s.append('\nimport ' + JSON.stringify(url) + ';')
+          }
+        }
+        if (!staticPlugins.length && !dynamicPlugins.length)
+          return { code: s.toString(), map: null }
 
         const getTargets = (imports: readonly string[]) => {
           const targets = new Map<string, string>()
@@ -95,10 +135,9 @@ export function renderBuiltImportsPlugin(): Plugin {
         }
         const staticTargets = getTargets(chunk.imports)
         const dynamicTargets = getTargets(chunk.dynamicImports)
-        if (!staticTargets.size && !dynamicTargets.size) return
+        if (!extra && !staticTargets.size && !dynamicTargets.size) return
 
         const rewrites: ImportRewrite[] = []
-        const s = new MagicString(code)
         const rewrite = (
           original: string,
           type: ImportType,
@@ -111,12 +150,13 @@ export function renderBuiltImportsPlugin(): Plugin {
             type === 'static-import' ? staticTargets : dynamicTargets
           const target = targets.get(cleanUrl(original))
           if (!target || !plugins.length) return
-          const rendered = renderBuiltUrl(
+          const rendered = renderImportUrl(
             this,
             original,
-            { type, hostId: chunk.fileName, hostType: 'js' },
+            type,
+            chunk.fileName,
             plugins,
-          )!.replace(encodedQueryHashPlaceholderRE, decodeURIComponent)
+          )
           if (rendered === original) return
           rewrites.push({ target, type, original, rendered })
           s.update(start, end, JSON.stringify(rendered))
@@ -159,14 +199,13 @@ export function renderBuiltImportsPlugin(): Plugin {
           }).visit(parseSync(chunk.fileName, code).program)
         }
 
-        if (rewrites.length) {
-          getState(this).preliminary.set(chunk.fileName, rewrites)
-          return {
-            code: s.toString(),
-            map: this.environment.config.build.sourcemap
-              ? s.generateMap({ hires: 'boundary' })
-              : null,
-          }
+        if (!extra && !rewrites.length) return
+        if (rewrites.length) state.preliminary.set(chunk.fileName, rewrites)
+        return {
+          code: s.toString(),
+          map: this.environment.config.build.sourcemap
+            ? s.generateMap({ hires: 'boundary' })
+            : null,
         }
       },
     },
@@ -176,10 +215,21 @@ export function renderBuiltImportsPlugin(): Plugin {
       order: 'pre',
       handler(_, bundle) {
         const state = getState(this)
+        const safariImports = state.safari?.imports
+        if (!state.preliminary.size && !safariImports?.size) return
+        const chunks = getOutputChunks(bundle)
+        // Rolldown doesn't propagate changes to renderChunk's imports array.
+        for (const [name, extra] of safariImports ?? []) {
+          const chunk = chunks.get(name)
+          if (!chunk) continue
+          const deps = [...extra.keys()]
+            .map((file) => chunks.get(file)?.fileName)
+            .filter((file) => file !== undefined)
+          chunk.imports = [...chunk.imports, ...deps]
+        }
         if (!state.preliminary.size) return
         const { config } = this.environment
         const importMap = getImportMap(bundle, config)
-        const chunks = getOutputChunks(bundle)
         const stableNames = new Map(
           Object.entries(importMap?.mapping ?? {}).map(([stable, filename]) => [
             filename,
@@ -252,6 +302,63 @@ export function renderBuiltImportsPlugin(): Plugin {
       },
     },
   }
+}
+
+function renderImportUrl(
+  context: PluginContext,
+  original: string,
+  type: ImportType,
+  hostId: string,
+  plugins: ReturnType<typeof getRenderBuiltUrlPlugins>,
+): string {
+  // A hook can return a new query string on each call. The extra import
+  // and the original must identify the same module, whichever renders first.
+  const render = () =>
+    renderBuiltUrl(
+      context,
+      original,
+      { type, hostId, hostType: 'js' },
+      plugins,
+    )!.replace(encodedQueryHashPlaceholderRE, decodeURIComponent)
+  const safari = getState(context).safari
+  if (type !== 'static-import' || !safari?.imports?.size) return render()
+
+  const key = hostId + '\0' + original
+  let url = safari.urls.get(key)
+  if (url === undefined) {
+    url = render()
+    safari.urls.set(key, url)
+  }
+  return url
+}
+
+function getTransitiveImportUrl(
+  context: PluginContext,
+  file: string,
+  importer: string,
+  entry: string,
+  plugins: ReturnType<typeof getRenderBuiltUrlPlugins>,
+): string {
+  if (plugins.length) {
+    const original = encodeBuiltUrlPath(relativeBuiltUrl(file, importer))
+    const rendered = renderImportUrl(
+      context,
+      original,
+      'static-import',
+      importer,
+      plugins,
+    )
+    if (rendered !== original) {
+      const url = unescapeHashPlaceholders(
+        // Keep relative imports relative, even when the app has an absolute base.
+        resolveBuiltImportUrl(rendered, importer, './'),
+        (placeholder) =>
+          rendered.includes(placeholder) || importer.includes(placeholder),
+      )
+      return rebaseBuiltImportUrl(url, entry)
+    }
+  }
+  return encodeBuiltUrlPath(relativeBuiltUrl(file, entry))
 }
 
 function getOutputChunks(bundle: OutputBundle): Map<string, OutputChunk> {
