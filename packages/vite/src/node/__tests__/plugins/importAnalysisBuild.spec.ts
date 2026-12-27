@@ -67,6 +67,12 @@ describe('matchImportsToPreloadMarkers', () => {
     expect(match(code)).toStrictEqual([outerMarker, innerMarker])
   })
 
+  test('keeps the outer marker when a nested import uses a runtime URL', () => {
+    const code = `__vitePreloadThunk(() => import('./panel.js').then(m => () => import(m.url)), ${preloadMarker})`
+    const [marker] = markerPositions(code)
+    expect(match(code)).toStrictEqual([marker, -1])
+  })
+
   test('#3051: a lone import whose marker precedes it still pairs with that marker', () => {
     const code = `const x = ${preloadMarker};import('a')`
     const [marker] = markerPositions(code)
