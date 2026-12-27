@@ -192,6 +192,7 @@ export function applyStaticAlias(
   aliases: Alias[],
 ): string | undefined {
   for (const { find, replacement } of aliases) {
+    if (typeof find !== 'string') find.lastIndex = 0
     const matches =
       typeof find === 'string'
         ? pathname === find || pathname.startsWith(`${find}/`)
