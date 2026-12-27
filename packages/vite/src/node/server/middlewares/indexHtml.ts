@@ -215,8 +215,11 @@ const devHtmlHook: IndexHtmlTransformHook = async (
         if (mod && mod.lastHMRTimestamp > 0) {
           url = injectQuery(url, `t=${mod.lastHMRTimestamp}`)
         }
-        if (scriptType === 'module' && shouldPreTransform(decodedUrl, config)) {
-          preTransformRequest(server!, moduleUrl)
+        if (scriptType === 'module') {
+          server!.environments.client.moduleGraph.markHtmlEntry(moduleUrl)
+          if (shouldPreTransform(decodedUrl, config)) {
+            preTransformRequest(server!, moduleUrl)
+          }
         }
       }
 

@@ -46,6 +46,10 @@ export class EnvironmentModuleNode {
   ssrError: Error | null = null
 
   lastHMRTimestamp = 0
+  /** @internal Whether this module was removed from the active import graph. */
+  isPruned = false
+  /** @internal Whether the module is also loaded directly by an HTML script. */
+  isHtmlEntry = false
   /**
    * `import.meta.hot.invalidate` is called by the client.
    * If there's multiple clients, multiple `invalidate` request is received.
@@ -128,6 +132,8 @@ export class EnvironmentModuleGraph {
    */
   _resolveId: ResolveModuleUrl
 
+  private htmlEntryUrls = new Set<string>()
+
   /** @internal */
   _hasResolveFailedErrorModules: Set<EnvironmentModuleNode> = new Set()
 
@@ -138,6 +144,17 @@ export class EnvironmentModuleGraph {
   ) {
     this.environment = environment
     this._resolveId = resolveId
+  }
+
+  /** @internal Record an HTML entry without eagerly resolving or loading it. */
+  markHtmlEntry(url: string): void {
+    url = removeImportQuery(removeTimestampQuery(url))
+    this.htmlEntryUrls.add(url)
+    const mod = this._getUnresolvedUrlToModule(url)
+    if (mod instanceof EnvironmentModuleNode) {
+      mod.isHtmlEntry = true
+      mod.isPruned = false
+    }
   }
 
   async getModuleByUrl(
@@ -295,11 +312,13 @@ export class EnvironmentModuleGraph {
         resolvePromises.push(
           this.ensureEntryFromUrl(imported).then((dep) => {
             dep.importers.add(mod)
+            dep.isPruned = false
             resolveResults[nextIndex] = dep
           }),
         )
       } else {
         imported.importers.add(mod)
+        imported.isPruned = false
         resolveResults[nextIndex] = imported
       }
     }
@@ -417,6 +436,13 @@ export class EnvironmentModuleGraph {
         this.fileToModulesMap.set(file, fileMappedModules)
       }
       fileMappedModules.add(mod)
+    }
+    if (
+      this.htmlEntryUrls.has(rawModuleUrl) ||
+      this.htmlEntryUrls.has(moduleUrl)
+    ) {
+      mod.isHtmlEntry = true
+      mod.isPruned = false
     }
     this.urlToModuleMap.set(moduleUrl, mod)
     this._setUnresolvedUrlToModule(rawModuleUrl, mod)
