@@ -817,6 +817,12 @@ function propagateUpdate(
   }
   traversedModules.add(node)
 
+  // A pruned dependency no longer has an active HMR boundary. Genuine
+  // entry modules without importers still need to trigger a full reload.
+  if (node.isPruned && !node.isHtmlEntry && !node.importers.size) {
+    return false
+  }
+
   // #7561
   // if the imports of `node` have not been analyzed, then `node` has not
   // been loaded in the browser and we should stop propagation.
@@ -981,15 +987,16 @@ export function handlePrunedModules(
   // since if it's re-imported, it should re-apply side effects
   // and without the timestamp the browser will not re-import it!
   const t = monotonicDateNow()
+  const paths: string[] = []
   mods.forEach((mod) => {
+    if (mod.isHtmlEntry) return
+    paths.push(mod.url)
     mod.lastHMRTimestamp = t
+    if (mod.environment === 'client') mod.isPruned = true
     mod.lastHMRInvalidationReceived = false
     debugHmr?.(`[dispose] ${colors.dim(mod.file)}`)
   })
-  hot.send({
-    type: 'prune',
-    paths: [...mods].map((m) => m.url),
-  })
+  if (paths.length) hot.send({ type: 'prune', paths })
 }
 
 const enum LexerState {

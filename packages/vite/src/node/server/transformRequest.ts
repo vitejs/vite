@@ -167,6 +167,8 @@ async function doTransform(
     module = moduleGraph._ensureEntryFromResolvedUrl(normalizedUrl, resolved)
   }
   if (module) {
+    // A previously pruned module can be requested again as an entry.
+    module.isPruned = false
     const cached = await getCachedTransformResult(
       environment,
       url,

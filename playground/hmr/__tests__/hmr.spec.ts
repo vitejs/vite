@@ -21,6 +21,7 @@ import {
   untilBrowserLogAfter,
   untilBrowserLogAfterNavigation,
   viteTestUrl,
+  viteServer,
 } from '~utils'
 
 test('should render', async () => {
@@ -1091,29 +1092,31 @@ if (!isBuild) {
     editFile('intermediate-file-delete/display.js', (code) =>
       code.replace('count is ${count}', 'count is ${count}!'),
     )
-    // Even though re-export.js is no longer imported, unbundled dev reloads the page
-    // https://github.com/vitejs/vite/issues/17806
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+      .toBe('count is 2!')
 
-    if (!isBundledDev) {
-      await page.click('.intermediate-file-delete-increment')
+    // Removing the pruned module must preserve page state.
+    if (isBundledDev) {
+      removeFile('intermediate-file-delete/re-export.js')
+    } else {
+      const graph = viteServer.environments.client.moduleGraph
+      const mod = await graph.getModuleByUrl(
+        '/intermediate-file-delete/re-export.js',
+      )
+      const timestamp = mod!.lastHMRTimestamp
+      removeFile('intermediate-file-delete/re-export.js')
+      await expect.poll(() => mod!.lastHMRTimestamp).toBeGreaterThan(timestamp)
     }
-
-    // remove unused file. Plain dev reloads the page, because the file is now
-    // an entry point in its module graph. Bundled dev keeps the page as is: the
-    // file is no longer in the bundle, so nothing changes.
-    removeFile('intermediate-file-delete/re-export.js')
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+      .toBe('count is 2!')
 
     // re-add state
     await page.click('.intermediate-file-delete-increment')
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe(isBundledDev ? 'count is 3!' : 'count is 2!')
+      .toBe('count is 3!')
 
     // hmr works after file deletion
     editFile('intermediate-file-delete/display.js', (code) =>
@@ -1121,7 +1124,7 @@ if (!isBuild) {
     )
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe(isBundledDev ? 'count is 3' : 'count is 2')
+      .toBe('count is 3')
   })
 
   test(
@@ -1257,15 +1260,11 @@ if (!isBuild) {
       hotUpdatedLog('orphan-reimport/index.js'),
     )
 
-    // update a dependency of re-export.js. Plain dev reloads the page, because
-    // re-export.js has no importers, so it is an entry point in its module graph.
-    // Bundled dev applies the update and stops at re-export.js.
+    // Update a dependency of the pruned module without resetting page state.
     editFile('orphan-reimport/display.js', (code) =>
       code.replace('count is ${count}', 'count is ${count}!'),
     )
-    await expect
-      .poll(display)
-      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+    await expect.poll(display).toBe('count is 2!')
 
     // import re-export.js again
     await untilBrowserLogAfter(
@@ -1275,9 +1274,7 @@ if (!isBuild) {
         ),
       hotUpdatedLog('orphan-reimport/index.js'),
     )
-    await expect
-      .poll(display)
-      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+    await expect.poll(display).toBe('count is 2!')
   })
 
   test('updating a file that only an unused file imports should not keep old code', async () => {
@@ -1300,11 +1297,8 @@ if (!isBuild) {
     )
     await expect.poll(display).toBe('local 2')
 
-    // update display.js. Plain dev reloads the page, because re-export.js has
-    // no importers, so it is an entry point in its module graph. Bundled dev
-    // finds no hmr boundary, so nothing runs again and no update is logged.
-    // Wait for the dispose log instead, so that this edit is handled on its own
-    // and not in the same update as the next edit.
+    // Update the dependency without resetting page state. Wait for the
+    // invalidation before reimporting it so the edits are processed separately.
     const editDisplay = () =>
       editFile('orphan-no-boundary/display.js', (code) =>
         code.replace('count is ${count}', 'count is ${count}!'),
@@ -1315,9 +1309,13 @@ if (!isBuild) {
         '[orphan-no-boundary] re-export.js disposed',
       )
     } else {
+      const graph = viteServer.environments.client.moduleGraph
+      const mod = await graph.getModuleByUrl('/orphan-no-boundary/display.js')
+      const timestamp = mod!.lastHMRTimestamp
       editDisplay()
+      await expect.poll(() => mod!.lastHMRTimestamp).toBeGreaterThan(timestamp)
     }
-    await expect.poll(display).toBe(isBundledDev ? 'local 2' : 'local 1')
+    await expect.poll(display).toBe('local 2')
 
     // import re-export.js again
     await untilBrowserLogAfter(
@@ -1327,9 +1325,7 @@ if (!isBuild) {
         ),
       hotUpdatedLog('orphan-no-boundary/index.js'),
     )
-    await expect
-      .poll(display)
-      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+    await expect.poll(display).toBe('count is 2!')
   })
 
   // Plain dev serves no built chunk that a page could load as an entry.
