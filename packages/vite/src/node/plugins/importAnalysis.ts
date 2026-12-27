@@ -389,6 +389,15 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         if (isExternalUrl(resolved.id)) {
           return { ...resolved, external: true }
         }
+
+        // Runtime URLs marked external must be left for the SSR runtime to load.
+        if (
+          ssr &&
+          resolved.external &&
+          /^(?:data|npm|jsr):/.test(resolved.id)
+        ) {
+          return resolved
+        }
         // Compatibility: dev plugins can mark an ID external while relying on
         // import analysis to rewrite it and track it as a local dependency.
         if (resolved.external) {

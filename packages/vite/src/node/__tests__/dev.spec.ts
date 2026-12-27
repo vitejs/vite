@@ -10,6 +10,7 @@ import {
   isFileLoadingAllowed,
   isFileServingAllowed,
 } from '../server/middlewares/static'
+import { fetchModule } from '../ssr/fetchModule'
 import { normalizePath } from '../utils'
 import { createTestServer } from './testUtils'
 
@@ -31,6 +32,52 @@ describe('resolveBuildEnvironmentOptions in dev', () => {
 })
 
 describe('the dev server', () => {
+  test('honors plugin external resolutions in SSR imports', async () => {
+    const external = 'data:text/javascript,export default 42'
+    const server = await createTestServer({
+      configFile: false,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, ws: false },
+      plugins: [
+        {
+          name: 'external-ssr-import',
+          resolveId(id) {
+            if (id === 'virtual:entry') return '\0external-ssr-entry'
+            if (id === 'virtual:npm-entry') return '\0external-npm-entry'
+            if (id === 'runtime:dependency')
+              return { id: external, external: true }
+            if (id === 'runtime:npm')
+              return { id: 'npm:preact', external: true }
+          },
+          load(id) {
+            if (id === '\0external-ssr-entry') {
+              return 'export { default } from "runtime:dependency"'
+            }
+            if (id === '\0external-npm-entry') {
+              return 'export { default } from "runtime:npm"'
+            }
+          },
+        },
+      ],
+    })
+
+    expect(await server.ssrLoadModule('virtual:entry')).toMatchObject({
+      default: 42,
+    })
+    expect(
+      (await server.environments.ssr.transformRequest('virtual:npm-entry'))
+        ?.code,
+    ).toContain('npm:preact')
+    for (const url of ['npm:preact', 'jsr:@std/path']) {
+      expect(
+        await fetchModule(server.environments.ssr, url, '/entry.js'),
+      ).toStrictEqual({
+        externalize: url,
+        type: 'module',
+      })
+    }
+  })
+
   test('retains a successful load when an overlapping load fails', async () => {
     const id = '\0overlapping-load.js'
     const loadStarted = promiseWithResolvers<void>()

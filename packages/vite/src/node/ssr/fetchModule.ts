@@ -39,9 +39,15 @@ export async function fetchModule(
 ): Promise<FetchResult> {
   if (
     url.startsWith('data:') ||
+    url.startsWith('npm:') ||
+    url.startsWith('jsr:') ||
     isBuiltin(environment.config.resolve.builtins, url)
   ) {
-    return { externalize: url, type: 'builtin' }
+    return {
+      externalize: url,
+      type:
+        url.startsWith('npm:') || url.startsWith('jsr:') ? 'module' : 'builtin',
+    }
   }
 
   // handle file urls from not statically analyzable dynamic import
