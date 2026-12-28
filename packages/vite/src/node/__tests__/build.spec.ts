@@ -2910,6 +2910,38 @@ test('importmap named asset is not emitted when chunkImportMap is false', async 
   )
 })
 
+test('preserves CSS asset URLs across overlapping environment builds', async () => {
+  const builder = await createBuilder({
+    root: resolve(dirname, 'fixtures/render-built-assets'),
+    logLevel: 'silent',
+    build: { write: false },
+    environments: {
+      client: {},
+      ssr: { build: { ssr: 'entry.js' } },
+    },
+    builder: { sharedConfigBuild: true },
+    plugins: [
+      {
+        name: 'overlap-builds',
+        async buildEnd() {
+          // Transform the same CSS in SSR before the client renders its chunks.
+          if (this.environment.name === 'client') {
+            await builder.build(builder.environments.ssr)
+          }
+        },
+      },
+    ],
+  })
+
+  const { output } = (await builder.build(
+    builder.environments.client,
+  )) as RolldownOutput
+  const css = output.find((file) =>
+    file.fileName.endsWith('.css'),
+  ) as OutputAsset
+  expect(css.source).toMatch(/\/assets\/asset-[\w-]+\.svg\?original=1#icon/)
+})
+
 test('sharedConfigBuild and emitAssets', async () => {
   const root = resolve(dirname, 'fixtures/shared-config-build/emitAssets')
   const builder = await createBuilder({
