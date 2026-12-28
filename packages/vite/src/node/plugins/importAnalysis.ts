@@ -286,6 +286,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       )
 
       const depsOptimizer = environment.depsOptimizer
+      const isInNodeModulesOrDepsCache = isInNodeModules(rawImporter) || !!depsOptimizer?.isOptimizedDepFile(rawImporter)
 
       // since we are already in the transform phase of the importer, it must
       // have been loaded so its entry is guaranteed in the module graph.
@@ -658,7 +659,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                   source.slice(expStart, expEnd),
                 )
                 if (
-                  !isInNodeModules(rawImporter) &&
+                  !isInNodeModulesOrDepsCache &&
                   !attributes &&
                   !hasViteIgnore
                 ) {
@@ -828,7 +829,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               environment.warmupRequest(url)
             }
           } else if (!rawImporter.startsWith(withTrailingSlash(clientDir))) {
-            if (!isInNodeModules(rawImporter) && !hasViteIgnore) {
+            if (!isInNodeModulesOrDepsCache && !hasViteIgnore) {
               this.warn(
                 `\n` +
                   colors.cyan(importerModule.file) +
