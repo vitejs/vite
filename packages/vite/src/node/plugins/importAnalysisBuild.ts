@@ -222,8 +222,14 @@ function preload(
 ) {
   let promise: Promise<PromiseSettledResult<unknown>[] | void> =
     Promise.resolve()
-  // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
-  if (__VITE_IS_MODERN__ && deps && deps.length > 0) {
+  if (
+    // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
+    __VITE_IS_MODERN__ &&
+    // workers don't have a document to add links to
+    typeof document !== 'undefined' &&
+    deps &&
+    deps.length > 0
+  ) {
     let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
     const cspNonceMeta = document.querySelector<HTMLMetaElement>(
       'meta[property=csp-nonce]',
@@ -336,7 +342,8 @@ function preload(
       cancelable: true,
     }) as VitePreloadErrorEvent
     e.payload = err
-    window.dispatchEvent(e)
+    // `self` also exists in workers
+    self.dispatchEvent(e)
     if (!e.defaultPrevented) {
       throw err
     }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { browserLogs, getColor, isBuild, page } from '~utils'
+import { browserLogs, getColor, isBuild, listAssets, page } from '~utils'
 
 test('should have no 404s', () => {
   browserLogs.forEach((msg) => {
@@ -60,6 +60,38 @@ describe.runIf(isBuild)('build', () => {
           (link) => link.nextElementSibling?.id === 'css-precedence-marker',
         ),
     ).toBe(true)
+  })
+
+  const runWorker = () => {
+    const workerFile = listAssets('normal').find((file) =>
+      file.startsWith('worker-'),
+    )
+    return page.evaluate(
+      (url) =>
+        new Promise((resolve) => {
+          const worker = new Worker(url, { type: 'module' })
+          worker.addEventListener('message', (event) => resolve(event.data))
+        }),
+      `/assets/${workerFile}`,
+    )
+  }
+
+  test('dynamic import in a worker', async () => {
+    expect(await runWorker()).toStrictEqual({
+      message: 'lazy [success] message from chunk.js',
+    })
+  })
+
+  test('emits `vite:preloadError` in a worker', async () => {
+    await page.route(/\/assets\/lazy-.*\.js$/, (route) => route.abort())
+
+    const importError = expect.stringMatching(
+      /^Failed to fetch dynamically imported module: .*\/lazy-/,
+    )
+    expect(await runWorker()).toStrictEqual({
+      error: importError,
+      preloadError: importError,
+    })
   })
 
   test('dynamic import with comments', async () => {

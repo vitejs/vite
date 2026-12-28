@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  input: ['index.html', 'src/worker.js'],
   build: {
     outDir: 'dist/normal',
     minify: 'terser',
