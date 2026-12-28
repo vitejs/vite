@@ -157,7 +157,11 @@ export function matchImportsToPreloadMarkers(
       nextImport < imports.length &&
       imports[nextImport].end <= markerStartPos
     ) {
-      openImports.push(nextImport++)
+      // A runtime import such as import(url) has no preload marker of its own.
+      if (imports[nextImport].specifier !== undefined) {
+        openImports.push(nextImport)
+      }
+      nextImport++
     }
     if (openImports.length) {
       importMarkerPos[openImports.pop()!] = markerStartPos
