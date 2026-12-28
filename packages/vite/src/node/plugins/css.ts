@@ -61,6 +61,7 @@ import {
   ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET,
   SPECIAL_QUERY_RE,
 } from '../constants'
+import { perEnvironmentState } from '../environment'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { ResolveIdFn } from '../idResolver'
 import type { Logger } from '../logger'
@@ -560,17 +561,19 @@ interface ChunkStyle {
  * Plugin applied after user plugins
  */
 export function cssPostPlugin(config: ResolvedConfig): Plugin {
-  // styles initialization in buildStart causes a styling loss in watch
-  const styles = new Map<string, string>()
-  // queue to emit css serially to guarantee the files are emitted in a deterministic order
-  let codeSplitEmitQueue = createSerialPromiseQueue<string>()
-  const urlEmitQueue = createSerialPromiseQueue<unknown>()
+  const getState = perEnvironmentState(() => ({
+    // styles initialization in buildStart causes a styling loss in watch
+    styles: new Map<string, string>(),
+    // queue to emit css serially to guarantee the files are emitted in a deterministic order
+    codeSplitEmitQueue: createSerialPromiseQueue<string>(),
+    urlEmitQueue: createSerialPromiseQueue<unknown>(),
 
-  // when there are multiple rollup outputs and extracting CSS, only emit once,
-  // since output formats have no effect on the generated CSS.
-  let hasEmitted = false
-  // the CSS of each style module in a chunk, keyed by the chunk's file name
-  let chunkCSSMap: Map<string, ChunkStyle[]>
+    // when there are multiple rollup outputs and extracting CSS, only emit once,
+    // since output formats have no effect on the generated CSS.
+    hasEmitted: false,
+    // the CSS of each style module in a chunk, keyed by the chunk's file name
+    chunkCSSMap: new Map<string, ChunkStyle[]>(),
+  }))
 
   const rolldownOptionsOutput = config.build.rolldownOptions.output
   const assetFileNames = (
@@ -625,9 +628,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         pureCssChunks: new Set(),
         chunkCssReferences: new Map(),
       })
-      hasEmitted = false
-      chunkCSSMap = new Map()
-      codeSplitEmitQueue = createSerialPromiseQueue()
+      const state = getState(this)
+      state.hasEmitted = false
+      state.chunkCSSMap = new Map()
+      state.codeSplitEmitQueue = createSerialPromiseQueue()
     },
 
     transform: {
@@ -761,7 +765,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
         // record css
         if (!inlined) {
-          styles.set(id, css)
+          getState(this).styles.set(id, css)
         }
 
         let code: string
@@ -799,6 +803,8 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
     ...(config.command === 'build'
       ? {
           async renderChunk(code, chunk, opts, meta) {
+            const { styles, urlEmitQueue, codeSplitEmitQueue, chunkCSSMap } =
+              getState(this)
             const chunkStyles: ChunkStyle[] = []
             // the chunk is empty if it's a dynamic entry chunk that only contains a CSS import
             const isJsChunkEmpty = code === '' && !chunk.isEntry
@@ -1224,12 +1230,14 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
       const canEmitAssets =
         config.command !== 'build' || this.environment.config.build.emitAssets
 
+      const state = getState(this)
       // extract as single css bundle if no codesplit
       if (
         canEmitAssets &&
         !this.environment.config.build.cssCodeSplit &&
-        !hasEmitted
+        !state.hasEmitted
       ) {
+        const { chunkCSSMap } = state
         let extractedCss = ''
         const collected = new Set<OutputChunk>()
         // with `inlineChunks`, a module can be in more than one chunk
@@ -1274,7 +1282,7 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
         // Emit the asset if CSS remains after finalization.
         if (extractedCss) {
-          hasEmitted = true
+          state.hasEmitted = true
           this.emitFile({
             name: getCssBundleName(),
             type: 'asset',
