@@ -588,6 +588,10 @@ snapshots:
 					"specifier": "^0.2.1",
 					"version": "0.2.1",
 				},
+				"generic-names": {
+					"specifier": "^4.0.0",
+					"version": "4.0.0",
+				},
 				"host-validation-middleware": {
 					"specifier": "^0.1.4",
 					"version": "0.1.4",
@@ -599,6 +603,10 @@ snapshots:
 				"launch-editor-middleware": {
 					"specifier": "^3.0.0",
 					"version": "3.0.0",
+				},
+				"lodash.camelcase": {
+					"specifier": "^4.3.0",
+					"version": "4.3.0",
 				},
 				"magic-string": {
 					"specifier": "^1.5.1",
@@ -650,10 +658,6 @@ snapshots:
 					"with": {
 						"jiti": "2.7.0",
 					},
-				},
-				"postcss-modules": {
-					"specifier": "^9.1.4",
-					"version": "9.1.4",
 				},
 				"premove": {
 					"specifier": "^4.0.0",
@@ -10212,17 +10216,6 @@ snapshots:
 			},
 		},
 
-		"icss-utils@5.1.0": {
-			"integrity": "sha512-soFhflCVWLfRNOPU3iv5Z9VUdT44xFRbzjLsEzSr5AQmgqPMTHdU3PMT1Cf1ssx8fLNJDA1juftYl+PUcv3MqA==",
-			"engines": {"node": "^10 || ^12 || >= 14"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.1.0",
-					"version": "8.5.35",
-				},
-			},
-		},
-
 		"ignore@5.3.2": {
 			"integrity": "sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==",
 			"engines": {"node": ">= 4"},
@@ -11847,82 +11840,6 @@ snapshots:
 			],
 		},
 
-		"postcss-modules-extract-imports@3.1.0": {
-			"integrity": "sha512-k3kNe0aNFQDAZGbin48pL2VNidTF0w4/eASDsxlyspobzU3wZQLOGj7L9gfRe0Jo9/4uud09DsjFNH7winGv8Q==",
-			"engines": {"node": "^10 || ^12 || >= 14"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.1.0",
-					"version": "8.5.35",
-				},
-			},
-		},
-
-		"postcss-modules-local-by-default@4.2.0": {
-			"integrity": "sha512-5kcJm/zk+GJDSfw+V/42fJ5fhjL5YbFDl8nVdXkJPLLW+Vf9mTD5Xe0wqIaDnLuL2U6cDNpTr+UQ+v2HWIBhzw==",
-			"engines": {"node": "^10 || ^12 || >= 14"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.1.0",
-					"version": "8.5.35",
-				},
-			},
-			"dependencies": {
-				"icss-utils": "5.1.0",
-				"postcss-selector-parser": "7.1.6",
-				"postcss-value-parser": "4.2.0",
-			},
-		},
-
-		"postcss-modules-scope@3.2.1": {
-			"integrity": "sha512-m9jZstCVaqGjTAuny8MdgE88scJnCiQSlSrOWcTQgM2t32UBe+MUmFSO5t7VMSfAf/FJKImAxBav8ooCHJXCJA==",
-			"engines": {"node": "^10 || ^12 || >= 14"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.1.0",
-					"version": "8.5.35",
-				},
-			},
-			"dependencies": {
-				"postcss-selector-parser": "7.1.6",
-			},
-		},
-
-		"postcss-modules-values@4.0.0": {
-			"integrity": "sha512-RDxHkAiEGI78gS2ofyvCsu7iycRv7oqw5xMWn9iMoR0N/7mf9D50ecQqUo5BZ9Zh2vH4bCUR/ktCqbB9m8vJjQ==",
-			"engines": {"node": "^10 || ^12 || >= 14"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.1.0",
-					"version": "8.5.35",
-				},
-			},
-			"dependencies": {
-				"icss-utils": "5.1.0",
-			},
-		},
-
-		"postcss-modules@9.1.4": {
-			"integrity": "sha512-4zGagIiZalRxlwObUbUIaOH/8Uwx9/q59BPonpI1of0vyBGXS70ODpg6xuoG+rB+AoLZPWE8EE5zuBnFu0KgYw==",
-			"engines": {"node": ">=20.6"},
-			"peerDependencies": {
-				"postcss": {
-					"specifier": "^8.0.0",
-					"version": "8.5.35",
-				},
-			},
-			"dependencies": {
-				"generic-names": "4.0.0",
-				"icss-utils": "5.1.0",
-				"lodash.camelcase": "4.3.0",
-				"postcss-modules-extract-imports": "3.1.0",
-				"postcss-modules-local-by-default": "4.2.0",
-				"postcss-modules-scope": "3.2.1",
-				"postcss-modules-values": "4.0.0",
-				"string-hash": "1.1.3",
-			},
-		},
-
 		"postcss-nested@6.2.0": {
 			"integrity": "sha512-HQbt28KulC5AJzG+cZtj9kvKB93CFCdLvog1WFLf1D+xmMvPGlBstkpTEZfK5+AN9hfJocyBFCNiqyS48bpgzQ==",
 			"engines": {"node": ">=12.0"},
@@ -13191,10 +13108,6 @@ snapshots:
 		"string-argv@0.4.0": {
 			"integrity": "sha512-UOtaksJ3SK3KLHba2i9I27fvuZNfBlImDP5wKsCOxCDMRDNxlipCe8rmnUAaDpqlQ93upnA0SzF2pjWhttozSA==",
 			"engines": {"node": ">=16.20.0"},
-		},
-
-		"string-hash@1.1.3": {
-			"integrity": "sha512-kJUvRUFK49aub+a7T1nNE66EJbZBMnBgoC1UbCZ5n6bsZKBRga4KgBRTMn/pFkeCZSYtNeSyMxPDM0AXWELk2A==",
 		},
 
 		"string-width@4.2.3": {

@@ -8,6 +8,19 @@ declare module 'cors' {
   export = cors
 }
 
+declare module 'generic-names' {
+  function genericNames(
+    pattern: string,
+    options?: { context?: string; hashPrefix?: string },
+  ): (name: string, file: string) => string
+  export = genericNames
+}
+
+declare module 'lodash.camelcase' {
+  function camelCase(string: string): string
+  export = camelCase
+}
+
 declare module 'postcss-import' {
   import type { Plugin } from 'postcss'
   const plugin: (options: {

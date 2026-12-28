@@ -1,0 +1,4 @@
+.a {
+  composes: base from './base.module.css';
+  color: red;
+}
