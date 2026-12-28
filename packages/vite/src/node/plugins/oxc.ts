@@ -15,6 +15,7 @@ import { JS_TYPES_RE } from '../constants'
 import type { Logger } from '../logger'
 import type { Plugin } from '../plugin'
 import type { ViteDevServer } from '../server'
+import { isModuleTypeOverride } from '../server/moduleType'
 import { createFilter, ensureWatchedFile, normalizePath } from '../utils'
 import { type ESBuildOptions, getTSConfigResolutionCache } from './esbuild'
 
@@ -271,6 +272,10 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
   ): OxcTransformOptions => {
     const result: OxcTransformOptions = {
       ...oxcTransformOptions,
+      decorator: {
+        lower: true,
+        ...oxcTransformOptions.decorator,
+      },
       // Use ESM imports for Oxc runtime helpers
       sourceType: 'module',
       sourcemap:
@@ -323,7 +328,10 @@ export function oxcPlugin(config: ResolvedConfig): Plugin {
     configureServer(_server) {
       server = _server
     },
-    async transform(code, id) {
+    async transform(code, _id, { rawId: id, attributes }) {
+      if (isModuleTypeOverride(attributes.type)) {
+        return
+      }
       if (filter(id) || filter(cleanUrl(id)) || jsxRefreshFilter?.(id)) {
         const modifiedOxcTransformOptions = getModifiedOxcTransformOptions(
           oxcTransformOptions,

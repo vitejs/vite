@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import type { RolldownOutput } from 'rolldown'
 import { assert, expect, test, vi } from 'vitest'
 import { build } from '../../build'
-import { urlToBuiltUrl } from '../../plugins/asset'
+import { unescapeHashPlaceholders, urlToBuiltUrl } from '../../plugins/asset'
 
 for (const [forceInline, forceFirst] of [
   [false, false],
@@ -54,3 +54,12 @@ for (const [forceInline, forceFirst] of [
     expect(entry.code).toContain(asset.fileName)
   })
 }
+
+test('unescapes only known hash placeholders in encoded URLs', () => {
+  expect(
+    unescapeHashPlaceholders(
+      '/assets/lazy-!~%7b00%24%7d~.js?other=!~%7bfoo%7d~',
+      (placeholder) => placeholder === '!~{00$}~',
+    ),
+  ).toBe('/assets/lazy-!~{00$}~.js?other=!~%7bfoo%7d~')
+})

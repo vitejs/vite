@@ -109,6 +109,7 @@ export class BundledDev {
   private pendingReloads = new PendingReloads()
   private lastPushGen = -1
   private debouncedReloadNeededFlush = debounce(20, () => {
+    if (this.environment.config.server.hmr === false) return
     const clients = this.pendingReloads.takeClients()
     if (clients.length === 0) return
     for (const client of clients) {
@@ -591,6 +592,7 @@ export class BundledDev {
   }
 
   private handleHmrUpdate(files: string[], update: BindingHmrUpdate) {
+    if (this.environment.config.server.hmr === false) return
     const shortFile = files
       .map((file) => getShortName(file, this.environment.config.root))
       .join(', ')

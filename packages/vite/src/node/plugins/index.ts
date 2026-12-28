@@ -26,6 +26,7 @@ import { esbuildBannerFooterCompatPlugin } from './esbuildBannerFooterCompatPlug
 import { forwardConsolePlugin } from './forwardConsole'
 import { buildHtmlPlugin, htmlInlineProxyPlugin } from './html'
 import { importAnalysisPlugin } from './importAnalysis'
+import { importAttributeLoadersPlugin } from './importAttributes'
 import { importGlobPlugin } from './importMetaGlob'
 import { modulePreloadPolyfillPlugin } from './modulePreloadPolyfill'
 import { optimizedDepsPlugin } from './optimizedDeps'
@@ -127,6 +128,9 @@ export async function resolvePlugins(
       : null,
     config.oxc !== false ? oxcPlugin(config) : null,
     nativeJsonPlugin({ ...config.json, minify: isBuild }),
+    config.experimental.importAttributes
+      ? importAttributeLoadersPlugin()
+      : null,
     wasmHelperPlugin(),
     webWorkerPlugin(config),
     assetPlugin(config),

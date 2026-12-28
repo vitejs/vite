@@ -13,6 +13,7 @@ import type {
   RenderedChunk,
 } from 'rolldown'
 import { makeIdFiltersToMatchWithQuery } from 'rolldown/filter'
+import { stringifyModuleId } from 'rolldown/utils'
 import {
   cleanUrl,
   joinUrlSegments,
@@ -22,6 +23,7 @@ import {
 import type { PartialEnvironment } from '../baseEnvironment'
 import {
   createToImportMetaURLBasedRelativeRuntime,
+  renderAssetOutputUrlInJS,
   toOutputFilePathInJS,
 } from '../build'
 import type { ResolvedConfig } from '../config'
@@ -47,9 +49,17 @@ import { getImportMapFilename } from './html'
 export const assetUrlRE: RegExp =
   /__VITE_ASSET__([\w$]{22})(?:_([a-f\d]{24}))?__/g
 
-const encodedHashPlaceholderRE = /!~%7B([\w$]{1,17})%7D~/g
-function unescapeHashPlaceholders(uri: string): string {
-  return uri.replace(encodedHashPlaceholderRE, '!~{$1}~')
+const encodedHashPlaceholderRE = /!~%7[bB](?:[\w$]|%24){1,17}%7[dD]~/g
+export function unescapeHashPlaceholders(
+  uri: string,
+  shouldUnescape?: (placeholder: string) => boolean,
+): string {
+  return uri.replace(encodedHashPlaceholderRE, (encoded) => {
+    const placeholder = decodeURIComponent(encoded)
+    return !shouldUnescape || shouldUnescape(placeholder)
+      ? placeholder
+      : encoded
+  })
 }
 
 interface FileUrlMetadata {
@@ -129,10 +139,6 @@ export function renderAssetUrlInJS(
   code: string,
 ): MagicString | undefined {
   const { environment } = pluginContext
-  const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-    opts.format,
-    environment.config.isWorker,
-  )
 
   let match: RegExpExecArray | null
   let s: MagicString | undefined
@@ -151,17 +157,17 @@ export function renderAssetUrlInJS(
     const [full, referenceId, urlId] = match
     const file = pluginContext.getFileName(referenceId)
     chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
-    const replacement = toOutputFilePathInJS(
-      environment,
-      file + getAssetUrlPostfix(environment, urlId),
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      getAssetUrlPostfix(environment, urlId),
       'asset',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -176,17 +182,18 @@ export function renderAssetUrlInJS(
     s ||= new MagicString(code)
     const [full, hash] = match
     const publicUrl = publicAssetUrlMap.get(hash)!.slice(1)
-    const replacement = toOutputFilePathInJS(
-      environment,
-      publicUrl,
+    const { file, postfix } = splitFileAndPostfix(publicUrl)
+    const replacement = renderAssetOutputUrlInJS(
+      pluginContext,
+      file,
+      postfix,
       'public',
       chunk.fileName,
-      'js',
-      toRelativeRuntime,
+      opts.format,
     )
     const replacementString =
       typeof replacement === 'string'
-        ? JSON.stringify(encodeURIPath(replacement)).slice(1, -1)
+        ? JSON.stringify(replacement).slice(1, -1)
         : `"+${replacement.runtime}+"`
     s.update(match.index, match.index + full.length, replacementString)
   }
@@ -220,7 +227,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           ),
         ],
       },
-      handler(id) {
+      handler(id, _importer, { attributes }) {
+        if (attributes.type !== undefined) return
         if (!config.assetsInclude(cleanUrl(id)) && !urlRE.test(id)) {
           return
         }
@@ -247,10 +255,11 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           exclude: /^\0/,
         },
       },
-      async handler(id) {
+      async handler(id, { rawId, attributes }) {
+        if (attributes.type !== undefined) return
         // raw requests, read from disk
-        if (rawRE.test(id)) {
-          const file = checkPublicFile(id, config) || cleanUrl(id)
+        if (rawRE.test(rawId)) {
+          const file = checkPublicFile(rawId, config) || cleanUrl(rawId)
           this.addWatchFile(file)
           // raw query, read file and return as string
           return {
@@ -262,12 +271,13 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           }
         }
 
-        if (!urlRE.test(id) && !config.assetsInclude(cleanUrl(id))) {
+        if (!urlRE.test(rawId) && !config.assetsInclude(cleanUrl(rawId))) {
           return
         }
 
-        const assetId = removeUrlQuery(id)
-
+        const assetId = removeUrlQuery(rawId)
+        const assetModuleId =
+          assetId === rawId ? id : stringifyModuleId(assetId, attributes)
         const file = checkPublicFile(assetId, config) || cleanUrl(assetId)
         this.addWatchFile(file)
         let resolved: FileToBuiltUrlResult
@@ -286,7 +296,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           !resolved.value.startsWith('data:') &&
           this.environment.mode === 'dev'
         ) {
-          const mod = this.environment.moduleGraph.getModuleById(assetId)
+          const mod = this.environment.moduleGraph.getModuleById(assetModuleId)
           if (mod && mod.lastHMRTimestamp > 0) {
             resolved = {
               type: 'string',
@@ -304,7 +314,8 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           // Force rollup to keep this module from being shared between other entry points if it's an entrypoint.
           // If the resulting chunk is empty, it will be removed in generateBundle.
           moduleSideEffects:
-            config.command === 'build' && this.getModuleInfo(assetId)?.isEntry
+            config.command === 'build' &&
+            this.getModuleInfo(assetModuleId)?.isEntry
               ? 'no-treeshake'
               : false,
           meta: config.command === 'build' ? { 'vite:asset': true } : undefined,
@@ -330,27 +341,31 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
             }
             files.add(cleanUrl(fileName))
 
-            const toRelativeRuntime = createToImportMetaURLBasedRelativeRuntime(
-              format,
-              environment.config.isWorker,
-            )
             const metadata = urlId
               ? fileUrlMetadata.get(environment)?.get(urlId)
               : undefined
             if (metadata?.asFileUrl) {
-              return toRelativeRuntime(fileName, chunkId).runtime
+              return createToImportMetaURLBasedRelativeRuntime(
+                format,
+                environment.config.isWorker,
+              )(fileName, chunkId).runtime
             }
-            const replacement = toOutputFilePathInJS(
-              environment,
-              fileName + (metadata?.postfix ?? ''),
+            const replacement = renderAssetOutputUrlInJS(
+              this,
+              fileName,
+              metadata?.postfix ?? '',
               'asset',
               chunkId,
-              'js',
-              toRelativeRuntime,
+              format,
             )
             return typeof replacement === 'string'
               ? JSON.stringify(
-                  unescapeHashPlaceholders(encodeURIPath(replacement)),
+                  unescapeHashPlaceholders(
+                    replacement,
+                    (placeholder) =>
+                      fileName.includes(placeholder) ||
+                      chunkId.includes(placeholder),
+                  ),
                 )
               : replacement.runtime
           },
