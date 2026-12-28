@@ -10,6 +10,7 @@ import {
   isFileLoadingAllowed,
   isFileServingAllowed,
 } from '../server/middlewares/static'
+import { fetchModule } from '../ssr/fetchModule'
 import { normalizePath } from '../utils'
 import { createTestServer } from './testUtils'
 
@@ -28,6 +29,62 @@ describe('resolveBuildEnvironmentOptions in dev', () => {
 
     expect(config.build.rolldownOptions).not.toHaveProperty('input')
   })
+})
+
+describe('plugin-resolved external URLs', () => {
+  function createServerWithExternal(url: string) {
+    return createTestServer({
+      configFile: false,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, watch: null, ws: false },
+      plugins: [
+        {
+          name: 'external-import',
+          resolveId(id) {
+            if (id === 'virtual:entry') return '\0entry'
+            if (id === 'runtime:dependency') return { id: url, external: true }
+          },
+          load(id) {
+            if (id === '\0entry') {
+              return 'export { default } from "runtime:dependency"'
+            }
+          },
+        },
+      ],
+    })
+  }
+
+  test('preserves data URLs in client and SSR imports', async () => {
+    const url = 'data:text/javascript,export default 42'
+    const server = await createServerWithExternal(url)
+    const { client } = server.environments
+    expect((await client.transformRequest('virtual:entry'))?.code).toContain(
+      JSON.stringify(url),
+    )
+    expect(await server.ssrLoadModule('virtual:entry')).toMatchObject({
+      default: 42,
+    })
+  })
+
+  for (const [url, type] of [
+    ['DATA:text/javascript,export default 42', 'builtin'],
+    ['npm:preact', 'module'],
+    ['NPM:preact', 'module'],
+    ['jsr:@std/path', 'module'],
+    ['JsR:@std/path', 'module'],
+  ] as const) {
+    test(`preserves ${url} in SSR imports`, async () => {
+      const server = await createServerWithExternal(url)
+      const { ssr } = server.environments
+      expect((await ssr.transformRequest('virtual:entry'))?.code).toContain(
+        JSON.stringify(url),
+      )
+      expect(await fetchModule(ssr, url, '/entry.js')).toStrictEqual({
+        externalize: url,
+        type,
+      })
+    })
+  }
 })
 
 describe('the dev server', () => {

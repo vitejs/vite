@@ -64,6 +64,7 @@ import {
   isFilePathFormatExplicit,
   isInNodeModules,
   isJSRequest,
+  isNpmOrJsrUrl,
   moduleListContains,
   normalizePath,
   prettifyUrl,
@@ -385,13 +386,17 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           )
         }
 
-        // Compatibility: plugin-resolved remote URLs are rewritten as-is.
-        if (isExternalUrl(resolved.id)) {
+        // Rewrite plugin-resolved remote and data URLs as-is.
+        if (isExternalUrl(resolved.id) || isDataUrl(resolved.id)) {
           return { ...resolved, external: true }
         }
-        // Compatibility: dev plugins can mark an ID external while relying on
-        // import analysis to rewrite it and track it as a local dependency.
+
         if (resolved.external) {
+          // Leave external package URLs for the SSR runtime to load.
+          if (ssr && isNpmOrJsrUrl(resolved.id)) return resolved
+
+          // Compatibility: dev plugins can mark an ID external while relying on
+          // import analysis to rewrite it and track it as a local dependency.
           return { ...resolved, external: false }
         }
         return resolved
