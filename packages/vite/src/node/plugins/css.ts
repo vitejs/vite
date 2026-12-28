@@ -323,6 +323,11 @@ const cssModuleReferenceRE = /__VITE_CSS_MODULE_(\d+)__/g
 // marks a file as a CSS module when it is composed from but not named like one
 const composedModuleQuery = '?.module.css'
 
+const removeCSSMarkerQuery = (id: string): string =>
+  id.endsWith(composedModuleQuery)
+    ? id.slice(0, -composedModuleQuery.length)
+    : removeDirectQuery(id)
+
 /** Turns references into imports so that the module graph links CSS modules. */
 function linkCSSModule(
   code: string,
@@ -445,6 +450,13 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
         config,
         preprocessorWorkerController,
       )
+    },
+
+    watchChange(file) {
+      // the circular check must not see what the file composed from before
+      for (const id of moduleCache.keys()) {
+        if (id === file || id.startsWith(`${file}?`)) moduleCache.delete(id)
+      }
     },
 
     async buildEnd() {
@@ -581,15 +593,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
         if (modules) {
           moduleCache.set(id, { exports: modules, references })
         }
-        if (references) {
-          const { environment } = this
-          checkCircularCSSModules(moduleCache, id, (module) =>
-            // skips modules that changed and are not transformed again yet
-            environment.mode === 'dev'
-              ? !!environment.moduleGraph.getModuleById(module)?.transformResult
-              : true,
-          )
-        }
+        if (references) checkCircularCSSModules(moduleCache, id)
 
         if (deps) {
           for (const file of deps) {
@@ -2042,11 +2046,21 @@ async function compilePostCSS(
           }
         },
         resolve,
-        ...(references && {
-          Loader: createReferenceLoader(references, resolve),
-        }),
       }),
     )
+    if (references) {
+      postcssPlugins.unshift(
+        composedReferencesPlugin(references, async (from) => {
+          const file = await resolve(from, removeCSSMarkerQuery(id))
+          // unresolved, or not possible to import by its path
+          if (!path.isAbsolute(file) || cleanUrl(file) !== file) return
+          const composedId = isModuleCSSRequest(file)
+            ? normalizePath(file)
+            : normalizePath(file) + composedModuleQuery
+          if (await canLink!(composedId)) return composedId
+        }),
+      )
+    }
   }
 
   const postcssOptions = postcssConfig?.options ?? {}
@@ -2066,21 +2080,7 @@ async function compilePostCSS(
     environment.logger,
     config.dev.sourcemap.css,
   )
-  if (references?.length) {
-    if (!(await isLinkable(result.code, modules!, references, canLink!))) {
-      return compilePostCSS(
-        environment,
-        id,
-        code,
-        deps,
-        lang,
-        workerController,
-        urlResolver,
-      )
-    }
-    return { ...result, modules, references }
-  }
-  return { ...result, modules }
+  return { ...result, modules, references }
 }
 
 /** Other options need the content or the original names of composed files. */
@@ -2095,59 +2095,51 @@ function supportsLinking(options: CSSModulesOptions = {}): boolean {
   )
 }
 
+const composesFromRE = /\sfrom\s+(?:"([^"]+)"|'([^']+)')$/
+
 /**
  * `postcss-modules` copies a file into every file that composes from it. This
- * loader returns references instead of the names that the file exports.
+ * replaces the names of composed classes with references, which it keeps as is.
  */
-function createReferenceLoader(
+function composedReferencesPlugin(
   references: CSSModuleReference[],
-  resolve: (id: string, importer: string) => Promise<string>,
-): any {
-  return class {
-    async fetch(id: string, importer: string) {
-      const file = normalizePath(await resolve(id, importer))
-      const from = isModuleCSSRequest(file) ? file : file + composedModuleQuery
-      return new Proxy(
-        {},
-        {
-          get: (_, name: string) =>
-            `__VITE_CSS_MODULE_${references.push({ from, name }) - 1}__`,
-        },
-      )
-    }
-  }
-}
+  getLinkedId: (from: string) => Promise<string | undefined>,
+): PostCSS.Plugin {
+  let isCopiedFile = false
+  return {
+    postcssPlugin: 'vite-css-composed-references',
+    async OnceExit(root) {
+      // `postcss-modules` runs the plugins before it for the files it copies
+      if (isCopiedFile) return
+      isCopiedFile = true
 
-/** Whether only class names refer to other files, and those can be imported. */
-async function isLinkable(
-  css: string,
-  modules: Record<string, string>,
-  references: CSSModuleReference[],
-  canLink: (id: string) => Promise<boolean>,
-): Promise<boolean> {
-  // values that are imported by `@value` are needed here
-  if (css.search(cssModuleReferenceRE) >= 0) return false
-  const linked = new Set<string>()
-  for (const name in modules) {
-    // a class name comes before the ones that it composes, a value does not
-    if (modules[name].search(cssModuleReferenceRE) === 0) return false
-    for (const [, i] of modules[name].matchAll(cssModuleReferenceRE)) {
-      linked.add(references[+i].from)
-    }
+      const declarations: PostCSS.Declaration[] = []
+      root.walkDecls('composes', (decl) => {
+        declarations.push(decl)
+      })
+      for (const decl of declarations) {
+        const values = decl.value.split(',').map((value) => value.trim())
+        for (const [i, value] of values.entries()) {
+          const match = composesFromRE.exec(value)
+          const from = match && (await getLinkedId(match[1] ?? match[2]))
+          if (!from) continue
+          const names = value.slice(0, match.index).trim().split(/\s+/)
+          values[i] = names
+            .map((name) => {
+              const index = references.push({ from, name }) - 1
+              return `global(__VITE_CSS_MODULE_${index}__)`
+            })
+            .join(' ')
+        }
+        decl.value = values.join(', ')
+      }
+    },
   }
-  for (const { from } of references) {
-    if (!linked.has(from)) return false
-  }
-  for (const from of linked) {
-    if (!(await canLink(from))) return false
-  }
-  return true
 }
 
 function checkCircularCSSModules(
   modules: Map<string, CSSModule>,
   id: string,
-  isCurrent: (id: string) => boolean,
 ): void {
   const seen = new Set<string>()
   const visit = (current: string, path: string[]) => {
@@ -2155,7 +2147,7 @@ function checkCircularCSSModules(
       if (from === id) {
         throw new Error(`Circular dependency: ${[...path, from].join(' -> ')}`)
       }
-      if (seen.has(from) || !isCurrent(from)) continue
+      if (seen.has(from)) continue
       seen.add(from)
       visit(from, [...path, from])
     }
@@ -2194,9 +2186,7 @@ async function runPostCSS(
 ) {
   let postcssResult: PostCSS.Result
   try {
-    const source = id.endsWith(composedModuleQuery)
-      ? cleanUrl(id)
-      : removeDirectQuery(id)
+    const source = removeCSSMarkerQuery(id)
     const postcss = await importPostcss()
 
     // postcss is an unbundled dep and should be lazy imported

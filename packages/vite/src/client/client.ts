@@ -579,7 +579,7 @@ if ('document' in globalThis) {
 
 // all css imports should be inserted at the same position
 // because after build it will be a single css file
-let lastInsertedStyle: HTMLStyleElement | undefined
+let lastInsertedStyle: Element | undefined
 
 // styles that have to come before the ones that use them
 const importedStyles = new Map<string, string[]>()
@@ -593,6 +593,9 @@ function moveImportedStyles(id: string) {
       imported &&
       style.compareDocumentPosition(imported) & Node.DOCUMENT_POSITION_FOLLOWING
     ) {
+      if (imported === lastInsertedStyle) {
+        lastInsertedStyle = imported.previousElementSibling ?? undefined
+      }
       style.before(imported)
       moveImportedStyles(importedId)
     }

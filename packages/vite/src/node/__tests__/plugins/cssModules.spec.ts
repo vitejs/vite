@@ -1,7 +1,8 @@
 import path from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { build } from '../../build'
 import type { InlineConfig } from '../../config'
+import { createServer } from '../../server'
 
 const root = path.join(import.meta.dirname, '../fixtures/css-module-link')
 
@@ -78,9 +79,28 @@ describe('css modules that are composed from', () => {
     })
   }
 
+  test('can compose from other files that are not named as css modules', async () => {
+    const { code, css } = await buildFixture('nested.module.css')
+    const { default: classes } = await load(code)
+    expect(classes.nested).toMatch(/^_nested_\w+_1 _outer_\w+_1 _inner_\w+_1$/)
+    expect(css).toContain(`.${classes.nested.split(' ')[2]} {`)
+  })
+
   test('can not depend on each other', async () => {
     await expect(buildFixture('circular-a.module.css')).rejects.toThrow(
       'Circular dependency',
     )
+
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    })
+    onTestFinished(() => server.close())
+    await expect(
+      server.ssrLoadModule('/circular-a.module.css'),
+    ).rejects.toThrow('Circular dependency')
   })
 })

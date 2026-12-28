@@ -1,0 +1,3 @@
+.outer {
+  composes: inner from './inner.css';
+}
