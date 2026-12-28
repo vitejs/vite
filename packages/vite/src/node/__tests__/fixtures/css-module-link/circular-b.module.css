@@ -1,0 +1,3 @@
+.b {
+  composes: a from './circular-a.module.css';
+}

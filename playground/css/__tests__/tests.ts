@@ -236,6 +236,24 @@ export function tests() {
     },
   )
 
+  test.runIf(isServe)('css modules HMR for a new composed file', async () => {
+    const imported = await page.$('.path-resolved-modules-css')
+
+    editFile('composes-path-resolving.module.css', (code) =>
+      code.replace(
+        '.path-resolving-css {',
+        `.path-resolving-css {
+  composes: added from './composed-added.module.css';
+  color: green;`,
+      ),
+    )
+    await expect
+      .poll(() => imported.getAttribute('class'))
+      .toContain('composed-added-module__added')
+    // the composed file must not override the file that uses it
+    expect(await getColor(imported)).toBe('green')
+  })
+
   sassModuleTests()
 
   test('less modules composes/from path resolving', async () => {

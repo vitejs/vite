@@ -438,6 +438,9 @@ async function createCssPluginTransform(inlineConfig: InlineConfig = {}) {
             return
           },
           environment,
+          resolve(id: string) {
+            return { id }
+          },
         },
         code,
         id,

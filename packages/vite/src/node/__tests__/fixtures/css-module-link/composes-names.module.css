@@ -1,0 +1,3 @@
+.names {
+  composes: foo-bar default from './names.module.css';
+}

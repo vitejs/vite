@@ -581,7 +581,29 @@ if ('document' in globalThis) {
 // because after build it will be a single css file
 let lastInsertedStyle: HTMLStyleElement | undefined
 
-export function updateStyle(id: string, content: string): void {
+// styles that have to come before the ones that use them
+const importedStyles = new Map<string, string[]>()
+
+function moveImportedStyles(id: string) {
+  const style = sheetsMap.get(id)
+  for (const importedId of importedStyles.get(id) ?? []) {
+    const imported = sheetsMap.get(importedId)
+    if (
+      style &&
+      imported &&
+      style.compareDocumentPosition(imported) & Node.DOCUMENT_POSITION_FOLLOWING
+    ) {
+      style.before(imported)
+      moveImportedStyles(importedId)
+    }
+  }
+}
+
+export function updateStyle(
+  id: string,
+  content: string,
+  importedIds: string[] = [],
+): void {
   if (linkSheetsMap.has(id)) return
 
   let style = sheetsMap.get(id)
@@ -612,6 +634,9 @@ export function updateStyle(id: string, content: string): void {
     style.textContent = content
   }
   sheetsMap.set(id, style)
+  importedStyles.set(id, importedIds)
+  // an edited file can start to use one that is inserted after it
+  moveImportedStyles(id)
 }
 
 export function removeStyle(id: string): void {
