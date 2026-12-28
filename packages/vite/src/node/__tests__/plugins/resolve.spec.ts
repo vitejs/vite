@@ -1,7 +1,7 @@
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { LoadResult, RolldownOutput } from 'rolldown'
 import {
   type TestContext,
@@ -197,3 +197,46 @@ console.log(state === linkedState)
     )
   })
 })
+
+// https://github.com/vitejs/vite/issues/24378
+test.runIf(isWindows)(
+  'dep shared with a linked dep is bundled once when the root has a lowercase drive letter',
+  async () => {
+    const realRoot = fs.realpathSync.native(
+      fs.mkdtempSync(join(os.tmpdir(), 'vite-resolve-')),
+    )
+    onTestFinished(() => fs.rmSync(realRoot, { recursive: true, force: true }))
+    const root = realRoot[0].toLowerCase() + realRoot.slice(1)
+    const upperRoot = realRoot[0].toUpperCase() + realRoot.slice(1)
+
+    const files = {
+      'main.js': 'import "shared"; import "linked-dep"',
+      'linked-dep/index.js': 'import "shared"',
+      'node_modules/shared/index.js': 'console.log("shared")',
+    }
+    for (const [file, code] of Object.entries(files)) {
+      fs.mkdirSync(dirname(join(root, file)), { recursive: true })
+      fs.writeFileSync(join(root, file), code)
+    }
+    // like npm, link to the path with the uppercase drive letter
+    fs.symlinkSync(
+      join(upperRoot, 'linked-dep'),
+      join(root, 'node_modules/linked-dep'),
+      'junction',
+    )
+
+    const { output } = (await build({
+      configFile: false,
+      root,
+      logLevel: 'error',
+      input: 'main.js',
+      build: { write: false },
+    })) as RolldownOutput
+
+    expect(output[0].moduleIds).toStrictEqual(
+      ['node_modules/shared/index.js', 'linked-dep/index.js', 'main.js'].map(
+        (file) => normalizePath(join(root, file)),
+      ),
+    )
+  },
+)
