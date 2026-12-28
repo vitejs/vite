@@ -1314,6 +1314,8 @@ describe('resolveServerUrls', () => {
       .mockReturnValue({
         lo: [
           { address: '127.0.0.1', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+          { address: '127.0.0.10', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
+          { address: '127.0.0.2', family: 'IPv4' } as NetworkInterfaceInfoIPv4,
         ],
         eth0: [
           {
@@ -1337,14 +1339,31 @@ describe('resolveServerUrls', () => {
       { rawBase: '/' } as any,
     )
 
+    expect(result.local).toStrictEqual([
+      'http://localhost:3000/',
+      'http://127.0.0.10:3000/',
+      'http://127.0.0.2:3000/',
+    ])
     expect(result.network).toStrictEqual([
       'http://192.168.1.10:3000/',
       'http://10.0.0.5:3000/',
     ])
     expect(result.networkInterfaceNames).toStrictEqual(['eth0', 'wlan0'])
     expect(result.networkInterfaceNames).toHaveLength(result.network.length)
-    // The loopback interface is reported as a local URL, not a network one.
-    expect(result.local).toContain('http://localhost:3000/')
+  })
+
+  test('lists an explicit IPv4 loopback alias as local', () => {
+    const result = resolveServerUrls(
+      createMockServer('IPv4', '127.0.0.2'),
+      { https: false } as any,
+      { host: '127.0.0.2', name: '127.0.0.2' },
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.local).toStrictEqual(['http://127.0.0.2:3000/'])
+    expect(result.network).toStrictEqual([])
+    expect(result.networkInterfaceNames).toStrictEqual([])
   })
 
   test('uses an undefined interface name for an explicit network host', () => {
@@ -1353,12 +1372,12 @@ describe('resolveServerUrls', () => {
     const result = resolveServerUrls(
       mockServer,
       { https: false } as any,
-      { host: 'example.com', name: 'example.com' } as any,
+      { host: '127.example.com', name: '127.example.com' },
       {},
       { rawBase: '/' } as any,
     )
 
-    expect(result.network).toStrictEqual(['http://example.com:3000/'])
+    expect(result.network).toStrictEqual(['http://127.example.com:3000/'])
     expect(result.networkInterfaceNames).toStrictEqual([undefined])
   })
 
