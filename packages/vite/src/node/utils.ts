@@ -288,6 +288,9 @@ export const isExternalUrl = (url: string): boolean => externalRE.test(url)
 export const dataUrlRE: RegExp = /^\s*data:/i
 export const isDataUrl = (url: string): boolean => dataUrlRE.test(url)
 
+const npmOrJsrUrlRE = /^(?:npm|jsr):/i
+export const isNpmOrJsrUrl = (url: string): boolean => npmOrJsrUrlRE.test(url)
+
 export const virtualModuleRE: RegExp = /^virtual-module:.*/
 export const virtualModulePrefix = 'virtual-module:'
 

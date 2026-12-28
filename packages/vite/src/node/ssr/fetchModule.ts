@@ -15,8 +15,10 @@ import type { DevEnvironment } from '../server/environment'
 import { genSourceMapUrl } from '../server/sourcemap'
 import {
   isBuiltin,
+  isDataUrl,
   isExternalUrl,
   isFilePathESM,
+  isNpmOrJsrUrl,
   normalizePath,
 } from '../utils'
 import { ssrTransform } from './ssrTransform'
@@ -37,17 +39,12 @@ export async function fetchModule(
   importer?: string,
   options: FetchModuleOptions = {},
 ): Promise<FetchResult> {
-  if (
-    url.startsWith('data:') ||
-    url.startsWith('npm:') ||
-    url.startsWith('jsr:') ||
-    isBuiltin(environment.config.resolve.builtins, url)
-  ) {
-    return {
-      externalize: url,
-      type:
-        url.startsWith('npm:') || url.startsWith('jsr:') ? 'module' : 'builtin',
-    }
+  if (isNpmOrJsrUrl(url)) {
+    return { externalize: url, type: 'module' }
+  }
+
+  if (isDataUrl(url) || isBuiltin(environment.config.resolve.builtins, url)) {
+    return { externalize: url, type: 'builtin' }
   }
 
   // handle file urls from not statically analyzable dynamic import
