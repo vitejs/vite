@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { browserLogs, getColor, isBuild, page } from '~utils'
+import { browserLogs, getColor, isBuild, listAssets, page } from '~utils'
 
 test('should have no 404s', () => {
   browserLogs.forEach((msg) => {
@@ -62,6 +62,69 @@ describe.runIf(isBuild)('build', () => {
     ).toBe(true)
   })
 
+  test('reports a failed stylesheet to all imports that wait for it', async () => {
+    const stylesheet = /\/assets\/hello-.*\.css$/
+    let requestCount = 0
+    await page.reload()
+    await page.waitForSelector('#done')
+    await page.route(stylesheet, (route) => {
+      requestCount++
+      return route.abort()
+    })
+    await page.evaluate(() => {
+      window.addEventListener('vite:preloadError', ({ payload }) => {
+        document.body.insertAdjacentHTML(
+          'beforeend',
+          `<div class="preload-error">${payload.message}</div>`,
+        )
+      })
+      const button = document.querySelector<HTMLElement>('#hello .load')
+      button.click()
+      button.click()
+    })
+
+    const error = expect.stringMatching(
+      /^Unable to preload CSS for .*\/assets\/hello-/,
+    )
+    await expect
+      .poll(() => page.locator('.preload-error').allTextContents())
+      .toStrictEqual([error, error])
+    expect(requestCount).toBe(1)
+    await page.unroute(stylesheet)
+  })
+
+  const runWorker = () => {
+    const workerFile = listAssets('normal').find((file) =>
+      file.startsWith('worker-'),
+    )
+    return page.evaluate(
+      (url) =>
+        new Promise((resolve) => {
+          const worker = new Worker(url, { type: 'module' })
+          worker.addEventListener('message', (event) => resolve(event.data))
+        }),
+      `/assets/${workerFile}`,
+    )
+  }
+
+  test('dynamic import in a worker', async () => {
+    expect(await runWorker()).toStrictEqual({
+      message: 'lazy [success] message from chunk.js',
+    })
+  })
+
+  test('emits `vite:preloadError` in a worker', async () => {
+    await page.route(/\/assets\/lazy-.*\.js$/, (route) => route.abort())
+
+    const importError = expect.stringMatching(
+      /^Failed to fetch dynamically imported module: .*\/lazy-/,
+    )
+    expect(await runWorker()).toStrictEqual({
+      error: importError,
+      preloadError: importError,
+    })
+  })
+
   test('dynamic import with comments', async () => {
     await page.click('#hello .load')
     await page.waitForSelector('#hello output')
@@ -76,17 +139,38 @@ describe.runIf(isBuild)('build', () => {
   })
 
   test('does not re-preload a chunk already preloaded by the HTML', async () => {
-    const chunkPreloads = () =>
-      page.$$eval('link[rel="modulepreload"]', (links) =>
-        links
-          .map((l) => (l as HTMLLinkElement).href)
-          .filter((href) => /\/assets\/chunk-[-\w]{8}\.js$/.test(href)),
-      )
-    expect(await chunkPreloads()).toHaveLength(1)
+    await page.reload()
+    await page.waitForSelector('#done')
+    await page.evaluate(
+      (files) => {
+        // links that a server could render for `hello.js` and its stylesheet
+        for (const file of files) {
+          document.head.insertAdjacentHTML(
+            'beforeend',
+            `<link crossorigin href="/assets/${file}" ${
+              file.endsWith('.js')
+                ? 'rel="modulepreload"'
+                : 'rel="preload" as="style"'
+            }>`,
+          )
+        }
+      },
+      listAssets('normal').filter((file) =>
+        /^hello-.*\.(?:js|css)$/.test(file),
+      ),
+    )
 
-    await page.click('#about .load')
-    await page.waitForSelector('#about output')
-    expect(await chunkPreloads()).toHaveLength(1)
+    await page.click('#hello .load')
+    await page.waitForSelector('#hello output')
+    // only the stylesheet has to be added, as it was preloaded but not applied
+    expect(
+      await page
+        .locator('link[href*="/assets/hello-"]')
+        .evaluateAll((links) =>
+          links.map((link) => (link as HTMLLinkElement).rel).sort(),
+        ),
+    ).toStrictEqual(['modulepreload', 'preload', 'stylesheet'])
+    expect(await getColor('#hello .msg')).toBe('red')
   })
 
   test('removes load/error listeners once the preload link settles', async () => {
