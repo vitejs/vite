@@ -1,0 +1,6 @@
+@value accent from './accent.module.css';
+
+.values {
+  composes: base from './base.module.css';
+  color: accent;
+}

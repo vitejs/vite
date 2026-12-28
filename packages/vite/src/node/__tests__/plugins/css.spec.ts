@@ -127,11 +127,7 @@ composes: bar from '@/css/bar.module.css';
 
     expect(result.code).toMatchInlineSnapshot(
       `
-      "._bar_1b4ow_1 {
-        display: block;
-        background: #f0f;
-      }
-      ._foo_86148_1 {
+      "._foo_86148_1 {
       position: fixed;
       }"
     `,
@@ -442,6 +438,9 @@ async function createCssPluginTransform(inlineConfig: InlineConfig = {}) {
             return
           },
           environment,
+          resolve(id: string) {
+            return { id }
+          },
         },
         code,
         id,

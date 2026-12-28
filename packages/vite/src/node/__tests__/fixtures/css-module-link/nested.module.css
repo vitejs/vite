@@ -1,0 +1,3 @@
+.nested {
+  composes: outer from './partials/outer.css';
+}

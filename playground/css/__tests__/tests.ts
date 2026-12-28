@@ -8,6 +8,7 @@ import {
   getColor,
   isBuild,
   isBundled,
+  isBundledDev,
   isServe,
   page,
   removeFile,
@@ -235,6 +236,33 @@ export function tests() {
       await expect.poll(() => getColor(imported)).toBe('red')
     },
   )
+
+  test.runIf(isServe)('css modules HMR for a new composed file', async () => {
+    const imported = await page.$('.path-resolved-modules-css')
+    const color = await getColor(imported)
+    const composes = "  composes: added from './composed-added.module.css';\n"
+
+    editFile('composed.module.css', (code) =>
+      code.replace('.apply-color {\n', (rule) => rule + composes),
+    )
+    await expect
+      .poll(() => imported.getAttribute('class'))
+      .toContain('composed-added-module__added')
+    // the composed file must not override the file that uses it
+    expect(await getColor(imported)).toBe(color)
+
+    editFile('composed.module.css', (code) => code.replace(composes, ''))
+    await expect
+      .poll(() => imported.getAttribute('class'))
+      .not.toContain('composed-added-module__added')
+    // bundled dev does not remove the styles of files that are not imported anymore
+    if (isBundledDev) return
+    await expect
+      .poll(() =>
+        page.locator('style[data-vite-dev-id*=composed-added]').count(),
+      )
+      .toBe(0)
+  })
 
   sassModuleTests()
 
