@@ -655,7 +655,7 @@ With `caseSensitive: false`, the glob will match files regardless of case (e.g.,
 Note that:
 
 - This is a Vite-only feature and is not a web or ES standard.
-- The glob patterns are treated like import specifiers: they must be either relative (start with `./`) or absolute (start with `/`, resolved relative to project root) or an alias path (see [`resolve.alias` option](/config/shared-options.md#resolve-alias)).
+- The glob patterns are treated like import specifiers: they must be either relative (start with `./`) or absolute (start with `/`, resolved relative to project root) or an alias path (see [`resolve.alias` option](/config/shared-options.md#resolve-alias)) or a `#` subpath imports pattern resolved via the [`imports` field](https://nodejs.org/api/packages.html#subpath-imports) in `package.json`. For example, with `"imports": { "#src/*": "./src/*" }`, `import.meta.glob('#src/*.js')` matches the files under `./src`.
 - The glob matching is done via [`tinyglobby`](https://github.com/SuperchupuDev/tinyglobby) - check out its documentation for [supported glob patterns](https://superchupu.dev/tinyglobby/comparison).
 - You should also be aware that all the arguments in the `import.meta.glob` must be **passed as literals**. You can NOT use variables or expressions in them.
 
