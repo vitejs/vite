@@ -286,7 +286,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       )
 
       const depsOptimizer = environment.depsOptimizer
-      const isInNodeModulesOrDepsCache = isInNodeModules(rawImporter) || !!depsOptimizer?.isOptimizedDepFile(rawImporter)
+      const isInNodeModulesOrDepsCache =
+        isInNodeModules(rawImporter) ||
+        !!depsOptimizer?.isOptimizedDepFile(rawImporter)
 
       // since we are already in the transform phase of the importer, it must
       // have been loaded so its entry is guaranteed in the module graph.
