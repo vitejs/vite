@@ -372,6 +372,7 @@ const { HTMLElement = class {} as typeof globalThis.HTMLElement } = globalThis
 export class ErrorOverlay extends HTMLElement {
   root: ShadowRoot
   closeOnEsc: (e: KeyboardEvent) => void
+  copyTimeoutId: ReturnType<typeof setTimeout> | undefined
 
   constructor(err: ErrorPayload['err'], links = true) {
     super()
@@ -405,7 +406,6 @@ export class ErrorOverlay extends HTMLElement {
     })
 
     const copyBtn = this.root.querySelector('.copy-button')!
-    let copyTimeoutId: ReturnType<typeof setTimeout> | undefined
     copyBtn.addEventListener('click', (e) => {
       e.stopPropagation()
       const copyText = [
@@ -422,11 +422,11 @@ export class ErrorOverlay extends HTMLElement {
         .filter(Boolean)
         .join('\n\n')
       copyToClipboard(copyText).then((copied) => {
-        clearTimeout(copyTimeoutId)
+        clearTimeout(this.copyTimeoutId)
         copyBtn.classList.toggle('copied', copied)
         copyBtn.setAttribute('aria-label', copied ? 'Copied' : 'Copy error')
         if (!copied) return
-        copyTimeoutId = setTimeout(() => {
+        this.copyTimeoutId = setTimeout(() => {
           copyBtn.classList.remove('copied')
           copyBtn.setAttribute('aria-label', 'Copy error')
         }, 2000)
@@ -478,6 +478,7 @@ export class ErrorOverlay extends HTMLElement {
     }
   }
   close(): void {
+    clearTimeout(this.copyTimeoutId)
     this.parentNode?.removeChild(this)
     document.removeEventListener('keydown', this.closeOnEsc)
   }
