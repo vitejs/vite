@@ -80,6 +80,9 @@ export interface HmrOptions {
    * @deprecated Use `server.ws.timeout` instead.
    */
   timeout?: number
+  /**
+   * @deprecated Use `server.errorOverlay` instead.
+   */
   overlay?: boolean
   /**
    * @deprecated Use `server.ws.server` instead.

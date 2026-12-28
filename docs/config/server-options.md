@@ -187,15 +187,15 @@ Specify server response headers.
 
 ## server.hmr
 
-- **Type:** `boolean | { overlay?: boolean }`
+- **Type:** `boolean`
 
 Disable or configure HMR behavior.
-
-Set `server.hmr.overlay` to `false` to disable the server error overlay.
 
 ::: warning Deprecated Options
 
 The WebSocket-related options (`protocol`, `host`, `port`, `path`, `clientPort`, `timeout`, `server`) are deprecated. Use [`server.ws`](#server-ws) instead. These options are automatically synced, so existing configurations will continue to work.
+
+The `overlay` option is deprecated. Use [`server.errorOverlay`](#server-erroroverlay) instead.
 
 :::
 
@@ -281,6 +281,25 @@ When unhandled errors are forwarded, they are logged in the server terminal with
      21| }
      22|
  > HTMLButtonElement.<anonymous> src/main.ts:6:2
+```
+
+## server.errorOverlay
+
+- **Type:** `false | 'transform' | 'all'`
+- **Default:** `'transform'`
+
+Configure the error overlay shown in the browser during dev.
+
+- `'transform'` only shows errors that happen while transforming modules.
+- `'all'` additionally captures uncaught runtime errors (including unhandled promise rejections) and shows them with sourcemap-resolved stack traces and code frames.
+- `false` disables the error overlay entirely.
+
+```js
+export default defineConfig({
+  server: {
+    errorOverlay: 'all',
+  },
+})
 ```
 
 ## server.warmup

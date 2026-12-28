@@ -218,6 +218,18 @@ export interface ServerOptions extends CommonServerOptions {
   ) => Promise<void>
 
   forwardConsole?: boolean | ForwardConsoleOptions
+  /**
+   * Configure the error overlay shown in the browser during dev.
+   *
+   * - `'transform'` only shows errors that happen while transforming modules.
+   * - `'all'` additionally captures uncaught runtime errors (including unhandled
+   *   promise rejections) and shows them with sourcemap-resolved stack traces
+   *   and code frames.
+   * - `false` disables the error overlay entirely.
+   *
+   * @default 'transform'
+   */
+  errorOverlay?: false | 'transform' | 'all'
 }
 
 export interface ResolvedServerOptions extends Omit<
@@ -1316,6 +1328,7 @@ const _serverConfigDefaults = Object.freeze({
   perEnvironmentWatchChangeDuringDev: false,
   // hotUpdateEnvironments
   forwardConsole: undefined,
+  errorOverlay: 'transform',
 } satisfies ServerOptions)
 export const serverConfigDefaults: Readonly<Partial<ServerOptions>> =
   _serverConfigDefaults
@@ -1337,6 +1350,18 @@ export async function resolveServerOptions(
   )
 
   setupHmrWsOptionCompat(_server)
+
+  // `server.hmr.overlay` is deprecated in favor of `server.errorOverlay`
+  if (isObject(raw?.hmr) && raw.hmr.overlay !== undefined) {
+    logger.warnOnce(
+      colors.yellow(
+        '`server.hmr.overlay` is deprecated. Use `server.errorOverlay` instead.',
+      ),
+    )
+    if (raw?.errorOverlay === undefined) {
+      _server.errorOverlay = raw.hmr.overlay ? 'transform' : false
+    }
+  }
 
   const workspaceRoot = searchForWorkspaceRoot(root)
   const server: ResolvedServerOptions = {
