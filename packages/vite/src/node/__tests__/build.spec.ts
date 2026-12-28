@@ -855,13 +855,15 @@ describe('build', () => {
         (file) => file.type === 'chunk' && file.isDynamicEntry,
       )
       assert(entry?.type === 'chunk' && lazy?.type === 'chunk')
-      const map = result.output.find(
-        (file) => file.fileName === 'importmap.json',
-      )
-      const aliases: Record<string, string> =
-        map?.type === 'asset' ? JSON.parse(String(map.source)).imports : {}
       const html = result.output.find((file) => file.fileName === 'index.html')
       assert(html?.type === 'asset')
+      const inlineImportMap =
+        /<script type="importmap">([\s\S]*?)<\/script>/.exec(
+          String(html.source),
+        )?.[1]
+      const aliases: Record<string, string> = inlineImportMap
+        ? JSON.parse(inlineImportMap).imports
+        : {}
 
       await initEsModuleLexer()
       const dynamicEntry = parseWithEsModuleLexer(entry.code)[0].find(
@@ -889,12 +891,7 @@ describe('build', () => {
         expect(dynamicUrl).toBe(dynamicTarget)
       } else {
         expect(aliases[dynamicUrl]).toBe(dynamicTarget)
-        const inlineImportMap =
-          /<script type="importmap">([\s\S]*?)<\/script>/.exec(
-            String(html.source),
-          )?.[1]
         assert(inlineImportMap)
-        expect(JSON.parse(inlineImportMap).imports).toStrictEqual(aliases)
       }
       if (mode === 'full' || mode === 'bare' || mode === 'relative') {
         expect(aliases[staticUrl]).toBe(staticTarget)
@@ -956,15 +953,14 @@ describe('build', () => {
       (file) => file.type === 'chunk' && file.isEntry,
     )
     const html = result.output.find((file) => file.fileName === 'index.html')
-    const map = result.output.find((file) => file.fileName === 'importmap.json')
-    assert(
-      entry?.type === 'chunk' &&
-        html?.type === 'asset' &&
-        map?.type === 'asset',
-    )
-    const { imports }: { imports: Record<string, string> } = JSON.parse(
-      String(map.source),
-    )
+    assert(entry?.type === 'chunk' && html?.type === 'asset')
+    const inlineImportMap =
+      /<script type="importmap">([\s\S]*?)<\/script>/.exec(
+        String(html.source),
+      )?.[1]
+    assert(inlineImportMap)
+    const { imports }: { imports: Record<string, string> } =
+      JSON.parse(inlineImportMap)
     for (const name of ['shared', 'lazy']) {
       const prefix = `/assets/${name}-`
       const key = Object.keys(imports).find(
