@@ -74,7 +74,7 @@ import {
   transformStableResult,
   urlRE,
 } from '../utils'
-import { isDirectCSSRequest } from './css'
+import { isDirectCSSRequest, isLinkedCSSModule } from './css'
 import { serializeDefine } from './define'
 import {
   getStaticPropertyName,
@@ -944,15 +944,23 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       // The CSS analysis plugin updates the graph for stylesheets.
       // Handle CSS imports with ?raw, ?url, or a built-in import attribute
       // loader here because they produce JavaScript modules.
+      const isLinkedCSS =
+        isCSSRequest(rawImporter) && isLinkedCSSModule(config, rawImporter)
       if (
         !isCSSRequest(rawImporter) ||
+        isLinkedCSS ||
         SPECIAL_QUERY_RE.test(rawImporter) ||
         isModuleTypeOverride(importerAttributes.type)
       ) {
         // attached by pluginContainer.addWatchFile
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
-        if (pluginImports) {
+        const fileImports: EnvironmentModuleNode[] = []
+        if (pluginImports && isLinkedCSS) {
+          for (const file of pluginImports) {
+            fileImports.push(moduleGraph.createFileOnlyEntry(file))
+          }
+        } else if (pluginImports) {
           const modules = await Promise.all(
             [...pluginImports].map(async (specifier) => {
               const resolved = await resolveId(specifier, 0)
@@ -988,7 +996,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         }
         const prunedImports = await moduleGraph.updateModuleInfo(
           importerModule,
-          importedUrls,
+          fileImports.length
+            ? new Set([...importedUrls, ...fileImports])
+            : importedUrls,
           importedBindings,
           normalizedAcceptedUrls,
           isPartiallySelfAccepting ? acceptedExports : null,

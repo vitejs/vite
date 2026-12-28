@@ -10,6 +10,7 @@ import type {
   TransformAttributeResult as LightningCssTransformAttributeResult,
   TransformResult as LightningCssTransformResult,
 } from 'lightningcss'
+import camelCase from 'lodash.camelcase'
 import MagicString from 'magic-string'
 import colors from 'picocolors'
 import type * as PostCSS from 'postcss'
@@ -300,10 +301,47 @@ export const isDirectCSSRequest = (request: string): boolean =>
 export const isDirectRequest = (request: string): boolean =>
   directRequestRE.test(request)
 
-const cssModulesCache = new WeakMap<
-  ResolvedConfig,
-  Map<string, Record<string, string>>
->()
+interface CSSModule {
+  exports: Record<string, string>
+  /** CSS modules that `exports` refers to by `cssModuleReferenceRE` */
+  references?: CSSModuleReferences
+}
+
+interface CSSModuleReferences {
+  imports: string[]
+  names: Array<{ importIndex: number; key: string }>
+}
+
+const cssModulesCache = new WeakMap<ResolvedConfig, Map<string, CSSModule>>()
+
+/** Whether the generated JS imports the CSS modules that this one uses. */
+export function isLinkedCSSModule(config: ResolvedConfig, id: string): boolean {
+  return !!cssModulesCache.get(config)?.get(id)?.references
+}
+
+const cssModuleReferenceRE = /__VITE_CSS_MODULE_(\d+)__/g
+const loneReferenceRE = /^__VITE_CSS_MODULE_(\d+)__$/
+// marks a file as a CSS module when it is composed from but not named like one
+const composedModuleQuery = '?.module.css'
+const composedModuleQueryRE = /[?&]\.module\.css$/
+// marks a CSS module whose rules are needed even if none of its names are used
+const sideEffectsModuleQuery = '?side-effects&.module.css'
+
+/** Turns references into imports so that the module graph links CSS modules. */
+function linkCSSModule(code: string, references?: CSSModuleReferences): string {
+  if (!references) return code
+  return (
+    references.imports
+      .map(
+        (id, i) => `import * as __vite__css${i} from ${JSON.stringify(id)}\n`,
+      )
+      .join('') +
+    code.replace(cssModuleReferenceRE, (_, i) => {
+      const { importIndex, key } = references.names[i]
+      return `" + __vite__css${importIndex}[${JSON.stringify(key)}] + "`
+    })
+  )
+}
 
 const renderedModulesCache = new WeakMap<
   Record<string, RenderedChunk>,
@@ -372,7 +410,7 @@ const cssLocalFragmentRE = /(['"]?)__VITE_CSS_LOCAL_FRAGMENT__([\da-f]+)__\1/g
  */
 export function cssPlugin(config: ResolvedConfig): Plugin {
   const isBuild = config.command === 'build'
-  let moduleCache: Map<string, Record<string, string>>
+  let moduleCache: Map<string, CSSModule>
 
   const idResolver = createBackCompatIdResolver(config, {
     preferRelative: true,
@@ -394,7 +432,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
 
     buildStart() {
       // Ensure a new cache for every build (i.e. rebuilding in watch mode)
-      moduleCache = new Map<string, Record<string, string>>()
+      moduleCache = new Map<string, CSSModule>()
       cssModulesCache.set(config, moduleCache)
 
       preprocessorWorkerController = createPreprocessorWorkerController(
@@ -523,6 +561,7 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
         const {
           code: css,
           modules,
+          references,
           deps,
           map,
         } = await compileCSS(
@@ -531,9 +570,13 @@ export function cssPlugin(config: ResolvedConfig): Plugin {
           raw,
           preprocessorWorkerController!,
           urlResolver,
+          // the content is used on its own for these, so it has to be complete
+          inlineRE.test(id) || directRequestRE.test(id)
+            ? undefined
+            : { link: true },
         )
         if (modules) {
-          moduleCache.set(id, modules)
+          moduleCache.set(id, { exports: modules, references })
         }
 
         if (deps) {
@@ -678,14 +721,17 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
         const modulesCode =
           modules &&
           !inlined &&
-          dataToEsm(modules, {
-            namedExports: true,
-            preferConst: true,
-            includeArbitraryNames:
-              isArbitraryModuleNamespaceIdentifierNameSupported(
-                config.build.target,
-              ),
-          })
+          linkCSSModule(
+            dataToEsm(modules.exports, {
+              namedExports: true,
+              preferConst: true,
+              includeArbitraryNames:
+                isArbitraryModuleNamespaceIdentifierNameSupported(
+                  config.build.target,
+                ),
+            }),
+            modules.references,
+          )
 
         if (config.command === 'serve') {
           const isBundledCssUrl =
@@ -784,7 +830,10 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
           map: { mappings: '' },
           // avoid the css module from being tree-shaken so that we can retrieve
           // it in renderChunk()
-          moduleSideEffects: modulesCode || inlined ? false : 'no-treeshake',
+          moduleSideEffects:
+            (modulesCode && !id.endsWith(sideEffectsModuleQuery)) || inlined
+              ? false
+              : 'no-treeshake',
           moduleType: 'js',
           ...(cssCodeSplit &&
             !inlined &&
@@ -1477,6 +1526,8 @@ export function cssAnalysisPlugin(config: ResolvedConfig): Plugin {
       },
       handler(_, id, { attributes }) {
         if (isModuleTypeOverride(attributes.type)) return
+        // has JS imports, so the import-analysis plugin updates the graph
+        if (isLinkedCSSModule(config, id)) return
         const { moduleGraph } = this.environment as DevEnvironment
         const thisModule = moduleGraph.getModuleById(id)
 
@@ -1738,10 +1789,12 @@ async function compileCSS(
   code: string,
   workerController: PreprocessorWorkerController,
   urlResolver?: CssUrlResolver,
+  moduleMode: CSSModuleMode = { link: false, loaded: new Map(), css: [] },
 ): Promise<{
   code: string
   map?: SourceMapInput
   modules?: Record<string, string>
+  references?: CSSModuleReferences
   deps?: Set<string>
 }> {
   const { config } = environment
@@ -1784,6 +1837,7 @@ async function compileCSS(
         lang,
         workerController,
         urlResolver,
+        moduleMode,
       ))
 
   const resolvedCode = (transformResult?.code ?? code).replace(
@@ -1827,12 +1881,14 @@ async function compilePostCSS(
   deps: Set<string>,
   lang: CssLang | undefined,
   workerController: PreprocessorWorkerController,
-  urlResolver?: CssUrlResolver,
+  urlResolver: CssUrlResolver | undefined,
+  moduleMode: CSSModuleMode,
 ): Promise<
   | {
       code: string
       map?: Exclude<SourceMapInput, string>
       modules?: Record<string, string>
+      references?: CSSModuleReferences
     }
   | undefined
 > {
@@ -1943,40 +1999,17 @@ async function compilePostCSS(
     )
   }
 
-  let modules: Record<string, string> | undefined
-
-  if (isModule) {
-    postcssPlugins.unshift(
-      (await importPostcssModules()).default({
-        ...modulesOptions,
-        localsConvention: modulesOptions?.localsConvention,
-        getJSON(
-          cssFileName: string,
-          _modules: Record<string, string>,
-          outputFileName: string,
-        ) {
-          modules = _modules
-          if (modulesOptions && typeof modulesOptions.getJSON === 'function') {
-            modulesOptions.getJSON(cssFileName, _modules, outputFileName)
-          }
-        },
-        async resolve(id: string, importer: string) {
-          for (const key of getCssResolversKeys(atImportResolvers)) {
-            const resolved = await atImportResolvers[key](
-              environment,
-              id,
-              importer,
-            )
-            if (resolved) {
-              return path.resolve(resolved)
-            }
-          }
-
-          return id
-        },
-      }),
-    )
-  }
+  const cssModule = isModule
+    ? await createCSSModulePlugins(
+        environment,
+        id,
+        deps,
+        workerController,
+        urlResolver,
+        moduleMode,
+      )
+    : undefined
+  if (cssModule) postcssPlugins.unshift(...cssModule.plugins)
 
   const postcssOptions = postcssConfig?.options ?? {}
   const postcssParser =
@@ -1995,7 +2028,237 @@ async function compilePostCSS(
     environment.logger,
     config.dev.sourcemap.css,
   )
-  return { ...result, modules }
+  return cssModule ? cssModule.finish(result) : result
+}
+
+type CSSModuleMode =
+  /** other CSS modules are imported by the generated JS */
+  | { link: true }
+  /** the CSS and the exports of other CSS modules are included in the result */
+  | {
+      link: false
+      /** exports of every module that is included, before `localsConvention` */
+      loaded: Map<string, Record<string, string>>
+      css: string[]
+    }
+
+/**
+ * `postcss-modules` copies the files that are composed from into the result.
+ * With the loader here it refers to them instead, so that they are only
+ * included when the result has to be complete.
+ */
+async function createCSSModulePlugins(
+  environment: PartialEnvironment,
+  id: string,
+  deps: Set<string>,
+  workerController: PreprocessorWorkerController,
+  urlResolver: CssUrlResolver | undefined,
+  mode: CSSModuleMode,
+) {
+  const { config } = environment
+  const options: CSSModulesOptions = config.css.modules || {}
+  const { getJSON, localsConvention } = options
+  const resolvers = getAtImportResolvers(environment.getTopLevelConfig())
+  const included: Exclude<CSSModuleMode, { link: true }> = mode.link
+    ? { link: false, loaded: new Map(), css: [] }
+    : mode
+  const isIncluded = included.loaded.has(path.resolve(cleanUrl(id)))
+  // these are called with the names that other files export
+  const needsComplete = !!getJSON || typeof localsConvention === 'function'
+
+  const files = new Set<string>()
+  const names: Array<{ file: string; name: string }> = []
+  let modules: Record<string, string> = {}
+
+  const resolve = async (from: string, importer: string) => {
+    for (const key of getCssResolversKeys(resolvers)) {
+      const resolved = await resolvers[key](environment, from, importer)
+      if (resolved) return path.resolve(resolved)
+    }
+    throw new Error(`Unable to resolve "${from}" from ${importer}`)
+  }
+  const load = async (file: string): Promise<Record<string, string>> => {
+    const loaded = included.loaded.get(file)
+    if (loaded) return loaded
+    // set before it is compiled so that cycles end
+    included.loaded.set(file, {})
+    deps.add(normalizePath(file))
+    const result = await compileCSS(
+      environment,
+      toCSSModuleId(file),
+      await fsp.readFile(file, 'utf-8'),
+      workerController,
+      urlResolver,
+      included,
+    )
+    result.deps?.forEach((dep) => deps.add(dep))
+    included.css.push(result.code)
+    included.loaded.set(file, result.modules!)
+    return result.modules!
+  }
+  /** replaces the references to files that are loaded */
+  const complete = (text: string, only?: string) =>
+    text.replace(cssModuleReferenceRE, (reference, i) => {
+      const { file, name } = names[i]
+      return only && file !== only
+        ? reference
+        : included.loaded.get(file)![name]
+    })
+
+  // `postcss-modules` fetches in parallel, but the order has to be stable
+  let queue: Promise<unknown> = Promise.resolve()
+  const fetch = (from: string, importer: string) => {
+    const fetched = queue.then(async () => {
+      const file = await resolve(from, cleanUrl(importer))
+      if (!mode.link) return load(file)
+      files.add(file)
+      if (needsComplete) await load(file)
+      return new Proxy({} as Record<string, string>, {
+        get: (_, name) =>
+          `__VITE_CSS_MODULE_${names.push({ file, name: String(name) }) - 1}__`,
+      })
+    })
+    queue = fetched
+    return fetched
+  }
+
+  const modulesPlugin = (await importPostcssModules()).default({
+    Loader: class {
+      fetch = fetch
+    } as any,
+    ...options,
+    localsConvention: isIncluded
+      ? undefined
+      : typeof localsConvention === 'function'
+        ? (name, value, file) => localsConvention(name, complete(value), file)
+        : localsConvention,
+    getJSON(cssFileName, json, outputFileName) {
+      modules = json
+      if (getJSON && !isIncluded) {
+        const completeJSON = Object.fromEntries(
+          Object.entries(json).map(([name, value]) => [name, complete(value)]),
+        )
+        getJSON(cssFileName, completeJSON, outputFileName!)
+      }
+    },
+  })
+
+  // references that are left in the CSS come from `@value`
+  const valuesPlugin: PostCSS.Plugin = {
+    postcssPlugin: 'vite-css-module-values',
+    async OnceExit(root) {
+      if (!names.length) return
+      const update = (fn: (text: string) => string) =>
+        root.walk((node: any) => {
+          for (const key of ['selector', 'params', 'prop', 'value']) {
+            if (node[key]?.includes?.('__VITE_CSS_MODULE_')) {
+              node[key] = fn(node[key])
+            }
+          }
+        })
+      const used = new Set<string>()
+      update((text) => {
+        for (const [, i] of text.matchAll(cssModuleReferenceRE)) {
+          used.add(names[+i].file)
+        }
+        return text
+      })
+      if (!used.size) return
+      for (const file of used) await load(file)
+      update((text) => complete(text))
+    },
+  }
+
+  const finish = async (result: {
+    code: string
+    map?: Exclude<SourceMapInput, string>
+  }) => {
+    if (!mode.link) {
+      if (isIncluded || !mode.css.length) return { ...result, modules }
+      const s = new MagicString(result.code)
+      s.prepend(mode.css.join('\n') + '\n')
+      return {
+        code: s.toString(),
+        map: config.dev.sourcemap.css
+          ? combineSourcemapsIfExists(
+              cleanUrl(id),
+              s.generateMap({
+                source: cleanUrl(id),
+                includeContent: true,
+                hires: 'boundary',
+              }) as ExistingRawSourceMap,
+              result.map as any,
+            )
+          : result.map,
+        modules,
+      }
+    }
+
+    const references: CSSModuleReferences = { imports: [], names: [] }
+    const importIndexes = new Map<string, number>()
+    for (const file of files) {
+      const values = Object.values(modules)
+      // Class names come after the name of the class that composes them, so a
+      // reference on its own is a value. Its file is not needed for a class.
+      const isValueFile =
+        values.some(
+          (v) => names[+(loneReferenceRE.exec(v)?.[1] ?? -1)]?.file === file,
+        ) ||
+        !values.some((v) =>
+          [...v.matchAll(cssModuleReferenceRE)].some(
+            ([, i]) => names[+i].file === file,
+          ),
+        )
+      if (isValueFile) {
+        await load(file)
+        // files that only define values have no rules left
+        if (!included.css.some((css) => css.trim())) {
+          for (const name in modules) {
+            modules[name] = complete(modules[name], file)
+          }
+          continue
+        }
+      }
+      const id =
+        isValueFile && environment.config.isBundled
+          ? file + sideEffectsModuleQuery
+          : toCSSModuleId(file)
+      importIndexes.set(file, references.imports.push(normalizePath(id)) - 1)
+    }
+    references.names = names.map(({ file, name }) => ({
+      importIndex: importIndexes.get(file) ?? -1,
+      key: toExportKey(
+        localsConvention,
+        name,
+        included.loaded.get(file)?.[name] ?? '',
+        file,
+      ),
+    }))
+    return { ...result, modules, references }
+  }
+
+  return { plugins: [modulesPlugin, valuesPlugin], finish }
+}
+
+function toCSSModuleId(file: string): string {
+  return isModuleCSSRequest(file) ? file : file + composedModuleQuery
+}
+
+/** The name that a CSS module exports for a class or value. */
+function toExportKey(
+  convention: CSSModulesOptions['localsConvention'],
+  name: string,
+  value: string,
+  file: string,
+): string {
+  if (typeof convention === 'function') {
+    return [convention(name, value, file)].flat()[0]
+  }
+  if (convention === 'camelCaseOnly') return camelCase(name)
+  if (convention === 'dashesOnly') {
+    return name.replace(/-+(\w)/g, (_, char) => char.toUpperCase())
+  }
+  return name
 }
 
 async function transformSugarSS(
@@ -2029,7 +2292,9 @@ async function runPostCSS(
 ) {
   let postcssResult: PostCSS.Result
   try {
-    const source = removeDirectQuery(id)
+    const source = composedModuleQueryRE.test(id)
+      ? cleanUrl(id)
+      : removeDirectQuery(id)
     const postcss = await importPostcss()
 
     // postcss is an unbundled dep and should be lazy imported
