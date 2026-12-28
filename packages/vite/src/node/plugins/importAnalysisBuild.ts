@@ -184,157 +184,115 @@ function detectScriptRel() {
     : 'preload'
 }
 
-type PreloadSeen = Record<string, Promise<unknown> | undefined>
-
-export function preloadOnce(
-  seen: PreloadSeen,
-  href: string,
-  preload: () => Promise<unknown> | undefined,
-): Promise<unknown> | undefined {
-  if (href in seen) return seen[href]
-
-  const promise = preload()
-  if (!promise) {
-    seen[href] = undefined
-    return
-  }
-
-  const preloadPromise = promise.then(
-    () => {
-      seen[href] = undefined
-    },
-    (err) => {
-      delete seen[href]
-      throw err
-    },
-  )
-  seen[href] = preloadPromise
-  return preloadPromise
-}
-
 declare const scriptRel: string
-declare const seen: PreloadSeen
+// Files that were already requested. Stylesheets have a promise while they are
+// loading, which resolves with the error if they fail.
+declare const seen: Record<string, Promise<Error | void> | undefined>
 declare const failedCssLinks: Record<string, HTMLLinkElement | undefined>
 function preload(
   baseModule: () => Promise<unknown>,
   deps?: string[],
   importerUrl?: string,
 ) {
-  let promise: Promise<PromiseSettledResult<unknown>[] | void> =
-    Promise.resolve()
+  const pendingStyles: Promise<Error | void>[] = []
   if (
     // @ts-expect-error __VITE_IS_MODERN__ will be replaced with boolean later
     __VITE_IS_MODERN__ &&
     // workers don't have a document to add links to
     typeof document !== 'undefined' &&
-    deps &&
-    deps.length > 0
+    deps
   ) {
-    let preloadedHrefs: { all: Set<string>; styles: Set<string> } | undefined
-    const cspNonceMeta = document.querySelector<HTMLMetaElement>(
-      'meta[property=csp-nonce]',
-    )
-    // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
-    // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
-    // in that case fallback to getAttribute
-    const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
+    // hrefs of the links in the document, and whether they are stylesheets
+    let documentLinks: Map<string, boolean> | undefined
+    let cspNonce: string | null | undefined
 
-    // Promise.allSettled is not supported by Chrome 64-75, Firefox 67-70, Safari 11.1-12.1
-    function allSettled<T>(
-      promises: Array<T | PromiseLike<T>>,
-    ): Promise<PromiseSettledResult<T>[]> {
-      return Promise.all(
-        promises.map((p) =>
-          Promise.resolve(p).then(
-            (value: T) => ({ status: 'fulfilled' as const, value }),
-            (reason: unknown) => ({ status: 'rejected' as const, reason }),
-          ),
-        ),
-      )
-    }
+    const addLink = (specifier: string): Promise<Error | void> | undefined => {
+      // search the document once, and only if there is something new to load
+      if (!documentLinks) {
+        documentLinks = new Map()
+        for (const link of document.querySelectorAll('link')) {
+          // The `link.href` is an absolute URL thanks to browser doing the work
+          // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
+          documentLinks.set(
+            link.href,
+            link.rel === 'stylesheet' || !!documentLinks.get(link.href),
+          )
+        }
 
-    function importMetaResolve(specifier: string): URL {
-      // @ts-expect-error import.meta.resolve is not supported by all browsers we support
-      // But `import.meta.resolve` is only needed when build.chunkImportMap is enabled,
-      // and that option requires `import.meta.resolve` support.
-      if (import.meta.resolve) {
-        return new URL(import.meta.resolve(specifier))
+        const cspNonceMeta = document.querySelector<HTMLMetaElement>(
+          'meta[property=csp-nonce]',
+        )
+        // `.nonce` should be used to get along with nonce hiding (https://developer.mozilla.org/en-US/docs/Web/HTML/Global_attributes/nonce#accessing_nonces_and_nonce_hiding)
+        // Firefox 67-74 uses modern chunks and supports CSP nonce, but does not support `.nonce`
+        // in that case fallback to getAttribute
+        cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute('nonce')
       }
-      return new URL(specifier, /** #__KEEP__ */ import.meta.url)
+
+      const url = new URL(
+        // `import.meta.resolve` is not supported by all browsers we support.
+        // But it is only needed when build.chunkImportMap is enabled, and that
+        // option requires `import.meta.resolve` support.
+        import.meta.resolve?.(specifier) ?? specifier,
+        /** #__KEEP__ */ import.meta.url,
+      )
+      const isCss = isCssPreloadUrl(url)
+      const failedCssLink = failedCssLinks[specifier]
+      // check if the file is already preloaded by SSR markup
+      if (
+        !failedCssLink &&
+        (isCss ? documentLinks.get(url.href) : documentLinks.has(url.href))
+      ) {
+        return
+      }
+
+      const link = document.createElement('link')
+      link.rel = isCss ? 'stylesheet' : scriptRel
+      if (!isCss) {
+        link.as = 'script'
+      }
+      link.crossOrigin = ''
+      link.href = url.href
+      if (cspNonce) {
+        link.setAttribute('nonce', cspNonce)
+      }
+      delete failedCssLinks[specifier]
+      if (failedCssLink?.isConnected) {
+        failedCssLink.replaceWith(link)
+      } else {
+        document.head.appendChild(link)
+      }
+      if (isCss) {
+        return new Promise((resolve) => {
+          const handleSettle = (e: Event) => {
+            link.removeEventListener('load', handleSettle)
+            link.removeEventListener('error', handleSettle)
+            if (e.type === 'error') {
+              failedCssLinks[specifier] = link
+              delete seen[specifier]
+              // not `reject`, as `Promise.all` would not wait for the others
+              resolve(new Error(`Unable to preload CSS for ${url}`))
+            } else {
+              seen[specifier] = undefined
+              resolve()
+            }
+          }
+          link.addEventListener('load', handleSettle)
+          link.addEventListener('error', handleSettle)
+        })
+      }
     }
 
-    promise = allSettled(
-      deps
-        .map((depString) => {
-          // @ts-expect-error assetsURL is declared before preload.toString()
-          depString = assetsURL(depString, importerUrl)
-          const dep = importMetaResolve(depString)
-          const isCss = isCssPreloadUrl(dep)
-
-          return preloadOnce(seen, dep.href, () => {
-            if (preloadedHrefs === undefined) {
-              preloadedHrefs = { all: new Set(), styles: new Set() }
-              const links = document.getElementsByTagName('link')
-              for (let i = links.length - 1; i >= 0; i--) {
-                const link = links[i]
-                // The `links[i].href` is an absolute URL thanks to browser doing the work
-                // for us. See https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes:idl-domstring-5
-                preloadedHrefs.all.add(link.href)
-                if (link.rel === 'stylesheet') {
-                  preloadedHrefs.styles.add(link.href)
-                }
-              }
-            }
-
-            // check if the file is already preloaded by SSR markup
-            // `importMetaResolve` converts `dep` to an absolute URL
-            const preloadedHrefSet = isCss
-              ? preloadedHrefs.styles
-              : preloadedHrefs.all
-            const failedCssLink = isCss ? failedCssLinks[dep.href] : undefined
-            if (!failedCssLink && preloadedHrefSet.has(dep.href)) {
-              return
-            }
-
-            const link = document.createElement('link')
-            link.rel = isCss ? 'stylesheet' : scriptRel
-            if (!isCss) {
-              link.as = 'script'
-            }
-            link.crossOrigin = ''
-            link.href = dep.href
-            if (cspNonce) {
-              link.setAttribute('nonce', cspNonce)
-            }
-            if (failedCssLink) {
-              delete failedCssLinks[dep.href]
-            }
-            if (failedCssLink?.isConnected) {
-              failedCssLink.replaceWith(link)
-            } else {
-              document.head.appendChild(link)
-            }
-            if (isCss) {
-              return new Promise((res, rej) => {
-                const handleSettle = (e: Event) => {
-                  link.removeEventListener('load', handleSettle)
-                  link.removeEventListener('error', handleSettle)
-                  if (e.type === 'error') {
-                    failedCssLinks[dep.href] = link
-                    rej(new Error(`Unable to preload CSS for ${dep}`))
-                  } else {
-                    res(e)
-                  }
-                }
-                link.addEventListener('load', handleSettle)
-                link.addEventListener('error', handleSettle)
-              })
-            }
-          })
-        })
-        // skip undefined to be converted to Promise.resolve for performance
-        .filter((p) => p !== undefined),
-    )
+    for (const dep of deps) {
+      // @ts-expect-error assetsURL is declared before preload.toString()
+      const specifier: string = assetsURL(dep, importerUrl)
+      if (!(specifier in seen)) {
+        seen[specifier] = addLink(specifier)
+      }
+      const pendingStyle = seen[specifier]
+      if (pendingStyle) {
+        pendingStyles.push(pendingStyle)
+      }
+    }
   }
 
   function handlePreloadError(err: Error) {
@@ -349,10 +307,11 @@ function preload(
     }
   }
 
-  return promise.then((res) => {
-    for (const item of res || []) {
-      if (item.status !== 'rejected') continue
-      handlePreloadError(item.reason)
+  return Promise.all(pendingStyles).then((errors) => {
+    for (const error of errors) {
+      if (error) {
+        handlePreloadError(error)
+      }
     }
     return baseModule().catch(handlePreloadError)
   })
@@ -378,19 +337,21 @@ function getPreloadCode(
   // This is maintained to keep backwards compatibility as some users developed plugins
   // using regex over this list to workaround the fact that module preload wasn't
   // configurable.
+  //
+  // Resolved URLs are cached, as parsing them for every `import()` is slow.
   const assetsURL = renderBuiltUrlHook
-    ? `function(dep, importerUrl) { return /^(?:\\/|\\.\\.?\\/|[a-z][a-z\\d+.-]*:)/i.test(dep) ? new URL(dep, importerUrl).href : dep }`
+    ? `function(dep, importerUrl) { return resolvedUrls[importerUrl+dep] ??= /^(?:\\/|\\.\\.?\\/|[a-z][a-z\\d+.-]*:)/i.test(dep) ? new URL(dep, importerUrl).href : dep }`
     : renderBuiltUrlBoolean || isRelativeBase
       ? // If `experimental.renderBuiltUrl` is used, the dependencies might be relative to the current chunk.
         // If relative base is used, the dependencies are relative to the current chunk.
         // The importerUrl is passed as third parameter to __vitePreload in this case
-        `function(dep, importerUrl) { return new URL(dep, importerUrl).href }`
+        `function(dep, importerUrl) { return resolvedUrls[importerUrl+dep] ??= new URL(dep, importerUrl).href }`
       : // If the base isn't relative, then the deps are relative to the projects `outDir` and the base
         // is appended inside __vitePreload too.
         `function(dep) { return ${JSON.stringify(environment.config.base)}+dep }`
   // replace `import` as a workaround for stackblitz: https://stackblitz.com/edit/node-vqfvv8dy?file=index.js
   const preloadMethodCode = preload.toString().replaceAll('𝐢𝐦𝐩𝐨𝐫𝐭', 'import')
-  const preloadCode = `const scriptRel = ${scriptRel};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};const preloadOnce = ${preloadOnce.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
+  const preloadCode = `const scriptRel = ${scriptRel};const resolvedUrls = {};const assetsURL = ${assetsURL};const seen = {};const failedCssLinks = {};const isCssPreloadUrl = ${isCssPreloadUrl.toString()};export const ${preloadMethod} = ${preloadMethodCode}`
   return preloadCode
 }
 
