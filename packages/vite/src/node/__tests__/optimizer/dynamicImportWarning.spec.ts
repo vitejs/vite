@@ -6,9 +6,8 @@ import { createLogger } from '../..'
 import { normalizePath } from '../../utils'
 import { createTestServer } from '../testUtils'
 
-test.each(['node_modules/.vite', 'custom-cache'])(
-  'does not warn on non-analyzable dynamic imports in optimized deps (%s)',
-  async (cacheDir) => {
+for (const cacheDir of ['node_modules/.vite', 'custom-cache']) {
+  test(`does not warn on non-analyzable dynamic imports in optimized deps (${cacheDir})`, async () => {
     const root = fs.mkdtempSync(
       path.join(fs.realpathSync(os.tmpdir()), 'vite-optimizer-import-warning-'),
     )
@@ -66,5 +65,5 @@ test.each(['node_modules/.vite', 'custom-cache'])(
 
     await server.transformRequest('/own.js')
     expect(importWarnings()).toHaveLength(1)
-  },
-)
+  })
+}
