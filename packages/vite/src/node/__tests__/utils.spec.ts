@@ -1352,18 +1352,32 @@ describe('resolveServerUrls', () => {
     expect(result.networkInterfaceNames).toHaveLength(result.network.length)
   })
 
+  test('lists an explicit IPv4 loopback alias as local', () => {
+    const result = resolveServerUrls(
+      createMockServer('IPv4', '127.0.0.2'),
+      { https: false } as any,
+      { host: '127.0.0.2', name: '127.0.0.2' },
+      {},
+      { rawBase: '/' } as any,
+    )
+
+    expect(result.local).toStrictEqual(['http://127.0.0.2:3000/'])
+    expect(result.network).toStrictEqual([])
+    expect(result.networkInterfaceNames).toStrictEqual([])
+  })
+
   test('uses an undefined interface name for an explicit network host', () => {
     const mockServer = createMockServer('IPv4', '0.0.0.0')
 
     const result = resolveServerUrls(
       mockServer,
       { https: false } as any,
-      { host: 'example.com', name: 'example.com' } as any,
+      { host: '127.example.com', name: '127.example.com' },
       {},
       { rawBase: '/' } as any,
     )
 
-    expect(result.network).toStrictEqual(['http://example.com:3000/'])
+    expect(result.network).toStrictEqual(['http://127.example.com:3000/'])
     expect(result.networkInterfaceNames).toStrictEqual([undefined])
   })
 

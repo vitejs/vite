@@ -1128,7 +1128,10 @@ export function resolveServerUrls(
       hostnameName = `[${hostnameName}]`
     }
     const address = `${protocol}://${hostnameName}:${port}${base}`
-    if (loopbackHosts.has(hostname.host)) {
+    if (
+      loopbackHosts.has(hostname.host) ||
+      (hostname.host.startsWith('127.') && net.isIPv4(hostname.host))
+    ) {
       local.push(address)
     } else {
       network.push(address)
