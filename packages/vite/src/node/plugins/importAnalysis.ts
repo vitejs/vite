@@ -286,7 +286,8 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       )
 
       const depsOptimizer = environment.depsOptimizer
-      const isInNodeModulesOrDepsCache =
+      // Optimized deps may live outside node_modules with a custom cacheDir.
+        const isInNodeModulesOrDepsCache =
         isInNodeModules(rawImporter) ||
         !!depsOptimizer?.isOptimizedDepFile(rawImporter)
 
