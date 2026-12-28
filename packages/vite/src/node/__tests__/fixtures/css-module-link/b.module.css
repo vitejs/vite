@@ -1,0 +1,4 @@
+.b {
+  composes: base from './base.module.css';
+  composes: sheet from './sheet.scss';
+}

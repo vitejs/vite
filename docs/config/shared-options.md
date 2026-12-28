@@ -317,7 +317,7 @@ export default defineConfig({
   }
   ```
 
-Configure CSS modules behavior. The options are passed on to [postcss-modules](https://github.com/css-modules/postcss-modules).
+Configure CSS modules behavior. The options work like the ones of [postcss-modules](https://github.com/css-modules/postcss-modules).
 
 This option doesn't have any effect when using [Lightning CSS](../guide/features.md#lightning-css). If enabled, [`css.lightningcss.cssModules`](https://lightningcss.dev/css-modules.html) should be used instead.
 
