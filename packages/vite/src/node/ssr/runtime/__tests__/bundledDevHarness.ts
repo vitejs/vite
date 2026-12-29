@@ -9,7 +9,10 @@ import type { BundledDevHMRClient } from '../../../../shared/bundledDevHmr'
 import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../../../shared/constants'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
-import { createServerModuleRunner } from '../serverModuleRunner'
+import {
+  type ServerModuleRunnerOptions,
+  createServerModuleRunner,
+} from '../serverModuleRunner'
 import { runnerTest } from './utils'
 
 type Push = BundledDevUpdatePayload
@@ -86,7 +89,7 @@ export interface BundledDevControl {
    */
   settle: (runner?: ModuleRunner) => Promise<void>
   /** Starts another runner, which connects now */
-  openRunner: () => ModuleRunner
+  openRunner: (options?: ServerModuleRunnerOptions) => ModuleRunner
 }
 
 interface Hold<T, Extra = object> {
@@ -323,8 +326,8 @@ export const bundledDevTest = runnerTest
           client['runtime'].refetching !== undefined
         )
       },
-      openRunner() {
-        const opened = createServerModuleRunner(environment)
+      openRunner(options) {
+        const opened = createServerModuleRunner(environment, options)
         openedRunners.push(opened)
         watchPushes(opened._bundledDevHmrClient!)
         return opened
