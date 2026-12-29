@@ -35,6 +35,7 @@ import { type NormalizedHotChannelClient, debugHmr, getShortName } from './hmr'
 import {
   HaveQueryStore,
   PayloadMapStore,
+  PayloadTransformStore,
 } from './middlewares/bundledDevPayload'
 import { prepareError } from './middlewares/error'
 import type { TransformResult } from './transformRequest'
@@ -142,6 +143,7 @@ export class BundledDev {
   memoryFiles: MemoryFiles = new MemoryFiles()
   patchMaps: PayloadMapStore = new PayloadMapStore('p')
   lazyMaps: PayloadMapStore = new PayloadMapStore('l')
+  payloadTransforms: PayloadTransformStore = new PayloadTransformStore()
   haveQueries: HaveQueryStore = new HaveQueryStore()
   /**
    * The HMR generation of the stored output. A page that loads this output
@@ -491,6 +493,7 @@ export class BundledDev {
   async close(): Promise<void> {
     this._closed = true
     this.memoryFiles.clear()
+    this.payloadTransforms.clear()
     try {
       await this._devEngine?.close()
     } finally {

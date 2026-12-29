@@ -1,10 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
 import type { FetchResult } from 'vite/module-runner'
 import { beforeEach, describe, expect, vi } from 'vitest'
 import type { ModuleRunner } from '../../../../module-runner'
+import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../../../shared/constants'
 import type { ViteFetchResult } from '../../../../shared/invokeMethods'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
@@ -1152,6 +1154,100 @@ describe('requests and transforms of chunks', () => {
         ).toStrictEqual([2, 8])
       }
       expect(takeTransformed()).toStrictEqual(['main'])
+    })
+
+    it('each `startOffset` gets its own map of a payload', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      await (await runner.import('/main.js')).load()
+      const [{ url }] = bundled.payloads()
+      for (const startOffset of [undefined, 2, 5, 2]) {
+        const result = await environment.fetchModule(url, undefined, {
+          startOffset,
+        })
+        expect(
+          originalPosition(result, 'new Error', startOffset),
+        ).toStrictEqual([3, 8])
+      }
+    })
+  })
+
+  describe('payloads', () => {
+    const lazy = (value: string) =>
+      `export const value = '${value}'\nimport.meta.hot?.accept()\n`
+    it.override('files', {
+      'main.js': `export const load = () => import('./lazy.js')\n`,
+      'lazy.js': lazy('lazy 1'),
+    })
+    const payloadName = path.posix.basename(
+      BUNDLED_DEV_HMR_PATCH_FILENAME,
+      '.js',
+    )
+
+    it('the same payload is rendered for each request but transformed once', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      await (await runner.import('/main.js')).load()
+      const [{ url }] = bundled.payloads()
+
+      const [first, second] = await Promise.all([
+        environment.fetchModule(url),
+        environment.fetchModule(url),
+      ])
+      expect(await environment.fetchModule(url)).toStrictEqual(first)
+      expect(second).toStrictEqual(first)
+      expect(takeTransformed()).toStrictEqual([payloadName, 'main'])
+      expect(bundled.pulls()).toHaveLength(4)
+    })
+
+    it('a new runner gets the new code of a lazy module after an edit', async ({
+      runner,
+      bundled,
+    }) => {
+      expect((await (await runner.import('/main.js')).load()).value).toBe(
+        'lazy 1',
+      )
+      await bundled.edit('lazy.js', lazy('lazy 22'))
+      await bundled.settle()
+
+      const late = bundled.openRunner()
+      const { load } = await late.import('/main.js')
+      expect((await load()).value).toBe('lazy 22')
+    })
+
+    it('runners in separate workers share the transform of a payload', async ({
+      environment,
+      bundled,
+    }) => {
+      const runInWorker = async () => {
+        const worker = new Worker(
+          new URL('./fixtures/worker.bundled.mjs', import.meta.url),
+        )
+        try {
+          return await new Promise((resolve, reject) => {
+            worker.on('error', reject)
+            worker.on('message', async (message) => {
+              if ('result' in message) return resolve(message.result)
+              worker.postMessage({
+                id: message.id,
+                response: await environment.hot.handleInvoke(message.payload),
+              })
+            })
+          })
+        } finally {
+          await worker.terminate()
+        }
+      }
+      expect(await runInWorker()).toBe('lazy 1')
+      expect(await runInWorker()).toBe('lazy 1')
+
+      const [first, second] = bundled.payloads()
+      expect(second.url).toBe(first.url)
+      expect(takeTransformed()).toStrictEqual([payloadName, 'main'])
     })
   })
 })

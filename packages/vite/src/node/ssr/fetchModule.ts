@@ -160,6 +160,7 @@ async function fetchBundledModule(
       path.resolve(outDir, BUNDLED_DEV_HMR_PATCH_FILENAME),
     )
     return transformBundledPayload(
+      bundledDev,
       payload,
       url,
       // unique per request; a stack trace names the payload by this id, so its
@@ -268,16 +269,20 @@ async function fetchBundledModule(
 }
 
 async function transformBundledPayload(
+  bundledDev: BundledDev,
   payload: BundledDevPayload,
   url: string,
   id: string,
   file: string,
   options: FetchModuleOptions,
 ): Promise<ViteFetchResult> {
-  const ssrResult = await transformBundledCode(payload.code, payload.map, file)
+  const ssrResult = await bundledDev.payloadTransforms.getOrAdd(payload, () =>
+    transformBundledCode(payload.code, payload.map, file),
+  )
   let resultCode = ssrResult.code
   if (options.inlineSourceMap !== false) {
-    resultCode = inlineSourceMap(id, ssrResult, options.startOffset).code
+    // the result is cached, and `inlineSourceMap` mutates its argument
+    resultCode = inlineSourceMap(id, { ...ssrResult }, options.startOffset).code
   }
   return { code: resultCode, url, id, file, invalidate: false }
 }

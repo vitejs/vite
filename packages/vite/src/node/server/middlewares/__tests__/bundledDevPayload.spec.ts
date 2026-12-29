@@ -8,9 +8,11 @@ import type { ViteDevServer } from '../..'
 import { BUNDLED_DEV_HMR_HAVE_CONTENT_TYPE } from '../../../../shared/constants'
 import { BundledDev } from '../../bundledDev'
 import type { DevEnvironment } from '../../environment'
+import type { TransformResult } from '../../transformRequest'
 import {
   HaveQueryStore,
   PayloadMapStore,
+  PayloadTransformStore,
   bundledDevHaveMiddleware,
   bundledDevPatchMiddleware,
   bundledDevPayloadMapMiddleware,
@@ -138,6 +140,95 @@ describe('PayloadMapStore', () => {
     // 4 queries for each stored map
     expect(store.getByQuery('n=1')).toBeUndefined()
     for (let n = 2; n <= 5; n++) expect(store.getByQuery(`n=${n}`)).toBe('a')
+  })
+})
+
+describe('PayloadTransformStore', () => {
+  const transformer = () =>
+    vi.fn(async (): Promise<TransformResult> => ({ code: '', map: null }))
+
+  test('transforms the same content once, also while the transform runs', async () => {
+    const store = new PayloadTransformStore()
+    const transform = transformer()
+    const first = store.getOrAdd({ code: 'a', map: 'm' }, transform)
+    expect(store.getOrAdd({ code: 'a', map: 'm' }, transform)).toBe(first)
+    await first
+    expect(store.getOrAdd({ code: 'a', map: 'm' }, transform)).toBe(first)
+    expect(transform).toHaveBeenCalledOnce()
+  })
+
+  test('the same code with another map is another payload', () => {
+    const store = new PayloadTransformStore()
+    const transform = transformer()
+    store.getOrAdd({ code: 'a', map: 'm' }, transform)
+    store.getOrAdd({ code: 'a', map: 'n' }, transform)
+    store.getOrAdd({ code: 'a', map: undefined }, transform)
+    store.getOrAdd({ code: 'am', map: undefined }, transform)
+    expect(transform).toHaveBeenCalledTimes(4)
+    expect(store.size).toBe(4)
+  })
+
+  for (const [limit, store] of [
+    ['count', new PayloadTransformStore(2, Infinity)],
+    ['total length', new PayloadTransformStore(Infinity, 4)],
+  ] as const) {
+    test(`drops the least recently used transforms past its ${limit}`, () => {
+      const isStored = (code: string) => {
+        const transform = transformer()
+        store.getOrAdd({ code, map: undefined }, transform)
+        return transform.mock.calls.length === 0
+      }
+      isStored('aa')
+      isStored('bb')
+      expect(isStored('aa')).toBe(true)
+      isStored('cc')
+      expect(store.size).toBe(2)
+      expect(isStored('aa')).toBe(true)
+      expect(isStored('cc')).toBe(true)
+      expect(isStored('bb')).toBe(false)
+    })
+  }
+
+  test('does not keep a payload over its total length, and drops nothing for it', () => {
+    const store = new PayloadTransformStore(Infinity, 4)
+    const kept = transformer()
+    store.getOrAdd({ code: 'aa', map: undefined }, kept)
+    const large = transformer()
+    store.getOrAdd({ code: 'xxx', map: 'mm' }, large)
+    store.getOrAdd({ code: 'xxx', map: 'mm' }, large)
+    expect(large).toHaveBeenCalledTimes(2)
+    store.getOrAdd({ code: 'aa', map: undefined }, kept)
+    expect(kept).toHaveBeenCalledOnce()
+    expect(store.size).toBe(1)
+  })
+
+  test('does not keep a transform that failed', async () => {
+    const store = new PayloadTransformStore(Infinity, 4)
+    const payload = { code: 'aaaa', map: undefined }
+    const error = new Error('failed')
+    await expect(
+      store.getOrAdd(payload, () => Promise.reject(error)),
+    ).rejects.toBe(error)
+    expect(store.size).toBe(0)
+
+    // its length no longer counts, so both of these fit
+    const transform = transformer()
+    store.getOrAdd({ code: 'bb', map: undefined }, transform)
+    store.getOrAdd({ code: 'cc', map: undefined }, transform)
+    expect(store.size).toBe(2)
+  })
+
+  test('a transform that fails after `clear()` leaves the new entries alone', async () => {
+    const store = new PayloadTransformStore()
+    const payload = { code: 'a', map: undefined }
+    const old = store.getOrAdd(payload, () => Promise.reject(new Error('old')))
+    store.clear()
+    const transform = transformer()
+    store.getOrAdd(payload, transform)
+    await expect(old).rejects.toThrow('old')
+    store.getOrAdd(payload, transform)
+    expect(transform).toHaveBeenCalledOnce()
+    expect(store.size).toBe(1)
   })
 })
 
