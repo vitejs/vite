@@ -9,7 +9,7 @@ import type {
 import { exactRegex, prefixRegex } from 'rolldown/filter'
 import { stripLiteral } from 'strip-literal'
 import { cleanUrl, isWindows } from '../../shared/utils'
-import { JS_TYPES_RE, KNOWN_ASSET_TYPES } from '../constants'
+import { JS_TYPES_RE, KNOWN_ASSET_TYPES, SPECIAL_QUERY_RE } from '../constants'
 import type { Environment } from '../environment'
 import { createBackCompatIdResolver } from '../idResolver'
 import type { PackageCache } from '../packages'
@@ -179,10 +179,10 @@ export function rolldownDepPlugin(
   return [
     {
       name: 'vite:dep-pre-bundle-assets',
-      // externalize assets and commonly known non-js file types
+      // Leave assets and imports with special queries for Vite to transform.
       // See #8459 for more details about this require-import conversion
       resolveId: {
-        filter: { id: allExternalTypesReg },
+        filter: { id: [allExternalTypesReg, SPECIAL_QUERY_RE] },
         async handler(id, importer, { attributes, kind }) {
           // if the prefix exist, it is already converted to `import`, so set `external: true`
           if (id.startsWith(convertedExternalPrefix)) {
