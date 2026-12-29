@@ -53,33 +53,48 @@ export function sendFile(
   const etag = `W/"${size}-${mtime.getTime()}"`
   if (sendNotModified(req, res, etag)) return
 
-  const body = selectBody(req, res, {
+  const content: Content = {
     size,
     etag,
     lastModified: mtime.toUTCString(),
     type: mrmime.lookup(file),
-  })
+  }
+  // a timeout can answer the request, or the client can leave, during the read
+  // (`res.destroyed` does not exist in HTTP/2)
+  const isOver = () => res.headersSent || res.destroyed || req.aborted
+
+  if (size <= CHUNK_SIZE && req.method !== 'HEAD') {
+    fs.readFile(file, (err, data) => {
+      if (isOver()) return
+      if (err) return next(err)
+      sendContent(req, res, data, content)
+    })
+    return
+  }
+
+  const body = selectBody(req, res, content)
   if (!body) return
   const { start, end, writeHeaders } = body
-
-  if (size <= CHUNK_SIZE) {
-    fs.readFile(file, (err, data) => {
-      if (err) return next(err)
-      writeHeaders()
-      res.end(data.subarray(start, end + 1))
-    })
-  } else {
-    const stream = fs.createReadStream(file, { start, end })
-    let opened = false
-    stream.once('open', () => {
-      opened = true
-      writeHeaders()
-      stream.pipe(res)
-    })
-    // once the file is open the response has begun, and can only be cut short
-    stream.once('error', (err) => (opened ? res.destroy() : next(err)))
-    res.once('close', () => stream.destroy())
-  }
+  const stream = fs.createReadStream(file, { start, end })
+  let started = false
+  stream.once('open', () => {
+    if (isOver()) return stream.destroy()
+    started = true
+    writeHeaders()
+    stream.pipe(res)
+  })
+  // once the response has begun it can only be cut short
+  stream.once('error', (err) => {
+    if (started) res.destroy()
+    else if (!isOver()) next(err)
+  })
+  // the file shrank, so the bytes that `Content-Length` promised do not exist
+  stream.once('end', () => {
+    if (stream.bytesRead <= end - start) res.destroy()
+  })
+  // `compression` redirects `res.on` and `res.once` to its own stream, which
+  // does not close with the response
+  res.prependOnceListener('close', () => stream.destroy())
 }
 
 /**
@@ -97,12 +112,16 @@ export function sendBytes(
   if (sendNotModified(req, res, etag)) return
 
   const bytes = typeof source === 'string' ? Buffer.from(source) : source
-  const body = selectBody(req, res, {
-    size: bytes.byteLength,
-    etag,
-    lastModified: undefined,
-    type,
-  })
+  sendContent(req, res, bytes, { etag, lastModified: undefined, type })
+}
+
+function sendContent(
+  req: IncomingMessage,
+  res: ServerResponse,
+  bytes: Uint8Array,
+  content: Omit<Content, 'size'>,
+): void {
+  const body = selectBody(req, res, { ...content, size: bytes.byteLength })
   if (!body) return
 
   body.writeHeaders()
@@ -205,7 +224,7 @@ function selectBody(
       )
     }
     if (lastModified) setDefaultHeader(res, 'Last-Modified', lastModified)
-    res.setHeader('Accept-Ranges', 'bytes')
+    setDefaultHeader(res, 'Accept-Ranges', 'bytes')
     res.setHeader('Content-Length', end - start + 1)
     if (range) {
       res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`)

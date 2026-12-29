@@ -15,6 +15,7 @@ export default defineConfig({
         replacement: `${path.resolve(import.meta.dirname, 'dir')}/$1`,
       },
       { find: '/@', replacement: path.resolve(import.meta.dirname, 'dir') },
+      { find: '/parent', replacement: '../dir' },
       // aliasing a pattern that conflicts with url schemes
       { find: /^\/\//, replacement: path.join(import.meta.dirname, 'dir/') },
       // aliasing an optimized dep

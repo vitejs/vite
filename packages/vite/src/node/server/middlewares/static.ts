@@ -153,7 +153,9 @@ export function serveStaticMiddleware(
       // `new URL()` replaced `\` with `/` in `pathname`, which makes it name
       // a different file than the request does
       findFile(
-        redirectedPathname ?? decodeURIIfPossible(cleanedUrl) ?? cleanedUrl,
+        redirectedPathname
+          ? path.posix.join('/', redirectedPathname)
+          : (decodeURIIfPossible(cleanedUrl) ?? cleanedUrl),
       ),
     )
   }

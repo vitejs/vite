@@ -72,3 +72,9 @@ test.runIf(isServe && !isBundledDev && !isWindows)('static file', async () => {
   const res = await fetch(new URL('/@/static.txt', viteTestUrl))
   expect(await res.text()).toBe('aliased static file\n')
 })
+
+// like in any URL, `..` cannot leave the root
+test.runIf(isServe && !isBundledDev)('static file in a parent', async () => {
+  const res = await fetch(new URL('/parent/static.txt', viteTestUrl))
+  expect(await res.text()).toBe('aliased static file\n')
+})

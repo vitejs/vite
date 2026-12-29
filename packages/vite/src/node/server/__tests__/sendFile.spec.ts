@@ -1,9 +1,20 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import http2 from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import compression from '@polka/compression'
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest'
 import { createFileFinder, sendBytes, sendFile } from '../sendFile'
 
 const large = Buffer.from(Array.from({ length: 100 * 1024 }, (_, i) => i % 251))
@@ -24,6 +35,9 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(dir, 'large.bin'), large)
   fs.writeFileSync(path.join(dir, 'gone.txt'), 'gone')
   fs.writeFileSync(path.join(dir, 'gone.bin'), large)
+  fs.writeFileSync(path.join(dir, 'shrinks.txt'), '0123456789')
+  fs.writeFileSync(path.join(dir, 'shrinks.bin'), large)
+  fs.writeFileSync(path.join(dir, 'huge.txt'), randomBytes(16 * 1024 * 1024))
   fs.writeFileSync(`${dir}-sibling.txt`, 'outside')
 
   const findFile = createFileFinder(dir)
@@ -77,6 +91,17 @@ afterAll(async () => {
 
 function get(pathname: string, headers?: Record<string, string>) {
   return fetch(origin + pathname, { headers })
+}
+
+async function respond(handler: http.RequestListener, init?: RequestInit) {
+  const server = http.createServer({ keepAliveTimeout: 60_000 }, handler)
+  onTestFinished(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return fetch(`http://127.0.0.1:${port}`, init)
 }
 
 describe('createFileFinder', () => {
@@ -252,6 +277,104 @@ describe('sendFile', () => {
       expect(errors).toBe(errorsBefore)
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  for (const pathname of ['/file.txt', '/large.bin']) {
+    test(`leaves a response that was answered during the read of ${pathname}`, async () => {
+      const file = createFileFinder(dir)(pathname)!
+      const next = vi.fn()
+      const res = await respond((req, res) => {
+        sendFile(req, res, next, file, undefined)
+        res.statusCode = 503
+        res.end('timeout')
+      })
+      expect(res.status).toBe(503)
+      expect(await res.text()).toBe('timeout')
+      expect(next).not.toHaveBeenCalled()
+    })
+  }
+
+  test('sends the bytes that were read when a file shrinks', async () => {
+    const file = createFileFinder(dir)('/shrinks.txt')!
+    fs.writeFileSync(file.path, 'abc')
+    const res = await respond((req, res) =>
+      sendFile(req, res, vi.fn(), file, undefined),
+    )
+    expect(res.headers.get('content-length')).toBe('3')
+    expect(await res.text()).toBe('abc')
+  })
+
+  test('cuts the response short when a large file shrinks', async () => {
+    const file = createFileFinder(dir)('/shrinks.bin')!
+    fs.truncateSync(file.path, 70 * 1024)
+    const res = await respond((req, res) =>
+      sendFile(req, res, vi.fn(), file, undefined),
+    )
+    await expect(res.arrayBuffer()).rejects.toThrow('terminated')
+  })
+
+  for (const when of ['before', 'during', 'during compressed']) {
+    test(`closes the file when the client leaves ${when} the response`, async () => {
+      const file = createFileFinder(dir)('/huge.txt')!
+      const compress = compression()
+      const open = vi.spyOn(fs, 'createReadStream')
+      const abort = new AbortController()
+      try {
+        const response = respond(
+          async (req, res) => {
+            if (when === 'before') {
+              const closed = new Promise((resolve) =>
+                res.once('close', resolve),
+              )
+              abort.abort()
+              await closed
+            }
+            const send = () => sendFile(req, res, vi.fn(), file, undefined)
+            if (when === 'during compressed') compress(req, res, send)
+            else send()
+          },
+          { signal: abort.signal, headers: { 'Accept-Encoding': 'gzip' } },
+        )
+        if (when === 'before') {
+          await expect(response).rejects.toThrow('aborted')
+        } else {
+          expect((await response).headers.get('content-encoding')).toBe(
+            when === 'during' ? null : 'gzip',
+          )
+          abort.abort()
+        }
+        await vi.waitFor(() =>
+          expect(open.mock.results[0]?.value.closed).toBe(true),
+        )
+      } finally {
+        open.mockRestore()
+      }
+    })
+  }
+
+  test('closes the file when an HTTP/2 client left before the response', async () => {
+    const file = createFileFinder(dir)('/huge.txt')!
+    const open = vi.spyOn(fs, 'createReadStream')
+    const server = http2.createServer((req, res) => {
+      res.once('close', () =>
+        // Vite's own server passes these to the same middlewares
+        sendFile(req as any, res as any, vi.fn(), file, undefined),
+      )
+      request.close(http2.constants.NGHTTP2_CANCEL)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const client = http2.connect(`http://127.0.0.1:${port}`)
+    const request = client.request({ ':path': '/' })
+    try {
+      await vi.waitFor(() =>
+        expect(open.mock.results[0]?.value.closed).toBe(true),
+      )
+    } finally {
+      open.mockRestore()
+      client.destroy()
+      server.close()
     }
   })
 })
