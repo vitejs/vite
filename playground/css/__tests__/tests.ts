@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
-  bundledDevTodo,
   editFile,
   findAssetFile,
   getBg,
@@ -18,11 +17,6 @@ import {
 import { sassModuleTests, sassOtherTests, sassTest } from './sass-tests'
 
 export function tests() {
-  const droppedEditTodo = bundledDevTodo(
-    'An edit that lands while the page is loading or before the HMR client connects is dropped, so the update never reaches the page',
-    { rolldown: [10039] },
-  )
-
   // note: tests should retrieve the element at the beginning of test and reuse it
   // in later assertions to ensure CSS HMR doesn't reload the page
   test('imported css', async () => {
@@ -42,7 +36,7 @@ export function tests() {
     expect(await getColor(atImport)).toBe('red')
   })
 
-  test.runIf(isServe)('linked css HMR', droppedEditTodo, async () => {
+  test.runIf(isServe)('linked css HMR', async () => {
     const linked = await page.$('.linked')
     const atImport = await page.$('.linked-at-import')
 
@@ -63,7 +57,7 @@ export function tests() {
     expect(await getColor(atImport)).toBe('purple')
   })
 
-  test.runIf(isServe)('css import from js HMR', droppedEditTodo, async () => {
+  test.runIf(isServe)('css import from js HMR', async () => {
     const imported = await page.$('.imported')
     const atImport = await page.$('.imported-at-import')
 
@@ -89,7 +83,7 @@ export function tests() {
     expect(await getColor(imported)).toBe('pink')
   })
 
-  test.runIf(isServe)('postcss config HMR', droppedEditTodo, async () => {
+  test.runIf(isServe)('postcss config HMR', async () => {
     const imported = await page.$('.postcss .nesting')
 
     editFile('imported.css', (code) =>
@@ -208,6 +202,10 @@ export function tests() {
       code.replace('color: turquoise', 'color: red'),
     )
     await expect.poll(() => getColor(imported)).toBe('red')
+  })
+
+  test('css modules with JS keyword class name', async () => {
+    expect(await getColor('.modules-keyword')).toBe('tomato')
   })
 
   test('css modules composes/from path resolving', async () => {
@@ -469,21 +467,14 @@ export function tests() {
     )
   })
 
-  test.runIf(isServe)(
-    '?raw HMR',
-    bundledDevTodo(
-      'This edit reloads the page. An edit that lands while the page is loading is dropped, so the later HMR edits in this file become flaky',
-      { rolldown: [10039] },
-    ),
-    async () => {
-      editFile('raw-imported.css', (code) =>
-        code.replace('color: yellow', 'color: blue'),
-      )
-      await expect
-        .poll(() => page.textContent('.raw-imported-css'))
-        .toMatch('color: blue')
-    },
-  )
+  test.runIf(isServe)('?raw HMR', async () => {
+    editFile('raw-imported.css', (code) =>
+      code.replace('color: yellow', 'color: blue'),
+    )
+    await expect
+      .poll(() => page.textContent('.raw-imported-css'))
+      .toMatch('color: blue')
+  })
 
   test('import css in less', async () => {
     expect(await getColor('.css-in-less')).toBe('yellow')

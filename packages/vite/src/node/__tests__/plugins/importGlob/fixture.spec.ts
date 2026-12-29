@@ -18,6 +18,15 @@ describe('fixture', async () => {
     ).toMatchSnapshot()
   })
 
+  it('transforms import attributes', async () => {
+    const id = resolve(root, './fixture-a/import-attributes.js')
+    const code = await fs.readFile(id, 'utf-8')
+
+    expect(
+      (await transformGlobImport(code, id, root, resolveId))?.s.toString(),
+    ).toMatchSnapshot()
+  })
+
   it('preserve line count', async () => {
     const getTransformedLineCount = async (code: string) =>
       (await transformGlobImport(code, 'virtual:module', root, resolveId))?.s

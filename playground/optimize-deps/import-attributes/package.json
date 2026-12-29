@@ -1,0 +1,10 @@
+{
+  "name": "@vitejs/test-dep-import-attributes",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./dep.js",
+    "./style": "./style.css"
+  }
+}

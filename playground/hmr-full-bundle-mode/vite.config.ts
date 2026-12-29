@@ -8,8 +8,28 @@ export default defineConfig({
     // emit assets as files instead of inlining, for the new-asset HMR test
     assetsInlineLimit: 0,
   },
-  plugins: [waitBundleCompleteUntilAccess(), delayTransformComment()],
+  plugins: [
+    waitBundleCompleteUntilAccess(),
+    delayTransformComment(),
+    failRequest(),
+  ],
 })
+
+/** `/__fail-request` gets Vite's error page */
+function failRequest(): Plugin {
+  return {
+    name: 'fail-request',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === '/__fail-request') {
+          next(new Error('failed request'))
+        } else {
+          next()
+        }
+      })
+    },
+  }
+}
 
 function waitBundleCompleteUntilAccess(): Plugin {
   let resolvers: PromiseWithResolvers<void>

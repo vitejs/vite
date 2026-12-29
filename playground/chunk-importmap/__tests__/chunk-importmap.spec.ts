@@ -29,6 +29,35 @@ test('dynamic js', async () => {
     .toBe('dynamic-js: ok')
 })
 
+test.runIf(isBuild)(
+  'preloads mapped chunks with callback URL suffixes',
+  async () => {
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const mappedUrls = Array.from(
+            document.querySelectorAll('script[type=importmap]'),
+          ).flatMap((map) =>
+            Object.values(JSON.parse(map.textContent!).imports),
+          )
+          return Array.from(
+            document.querySelectorAll<HTMLLinkElement>(
+              'link[rel=modulepreload]',
+            ),
+          ).some((link) => {
+            const url = new URL(link.href)
+            return (
+              url.search === '?preload=1' &&
+              url.hash === '#js' &&
+              mappedUrls.includes(url.pathname)
+            )
+          })
+        }),
+      )
+      .toBe(true)
+  },
+)
+
 test('static css', async () => {
   await expect.poll(() => getColor('.static')).toBe('red')
 })

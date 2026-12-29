@@ -5,6 +5,7 @@ export type HotPayload =
   | PingPayload
   | UpdatePayload
   | BundledDevUpdatePayload
+  | BundledDevStatePayload
   | FullReloadPayload
   | CustomPayload
   | ErrorPayload
@@ -24,16 +25,28 @@ export interface UpdatePayload {
 }
 
 /**
- * Full-bundle-mode update notification. The client computes the HMR boundaries
- * itself from `changedIds`.
+ * Full-bundle-mode update notification, the same for every client. The client
+ * computes the HMR boundaries itself from `changedIds` and requests the code it
+ * needs.
  */
 export interface BundledDevUpdatePayload {
   type: 'bundled-dev-update'
   changedIds: string[]
-  /** URL of the per-client HMR patch chunk */
-  url: string
-  /** Per-client sequence number */
-  seq: number
+  /** Every module whose code changed in this update. The client drops its old factories. */
+  staleIds: string[]
+  /** The bundler generation of this update */
+  gen: number
+}
+
+/** Full-bundle-mode server state. A client that missed a push or an error catches up from it. */
+export interface BundledDevStatePayload {
+  type: 'bundled-dev-state'
+  /** The newest bundler generation: of the last push or the last output */
+  gen: number
+  /** The bundler generation of the stored output */
+  outputGen?: number
+  /** The error of the last build or HMR update, while it is not fixed */
+  err?: ErrorPayload['err']
 }
 
 export interface Update {

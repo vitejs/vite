@@ -308,23 +308,19 @@ if (!isBuild) {
     }
   })
 
-  test(
-    'invalidate virtual module propagates to importers',
-    invalidateTodo,
-    async () => {
-      const el = await page.$('.virtual-invalidation-parent')
-      await expect.poll(() => el.textContent()).toBe('initial')
+  test('invalidate virtual module propagates to importers', async () => {
+    const el = await page.$('.virtual-invalidation-parent')
+    await expect.poll(() => el.textContent()).toBe('initial')
 
-      // Edit the real dep file — Vite detects the change and sends
-      // js-update to the virtual module.  The virtual module accepts
-      // then invalidates, which should propagate to parent.js.
-      editFile('virtual-invalidation/dep.js', (code) =>
-        code.replace('initial', 'updated2'),
-      )
+    // Edit the real dep file — Vite detects the change and sends
+    // js-update to the virtual module.  The virtual module accepts
+    // then invalidates, which should propagate to parent.js.
+    editFile('virtual-invalidation/dep.js', (code) =>
+      code.replace('initial', 'updated2'),
+    )
 
-      await expect.poll(() => el.textContent()).toBe('updated2')
-    },
-  )
+    await expect.poll(() => el.textContent()).toBe('updated2')
+  })
 
   test('invalidate on root triggers page reload', async () => {
     editFile('invalidation/root.js', (code) => code.replace('Init', 'Updated'))
@@ -1085,15 +1081,25 @@ if (!isBuild) {
       .toBe('count is 2')
 
     // update import, hmr works
-    editFile('intermediate-file-delete/index.js', (code) =>
-      code.replace("from './re-export.js'", "from './display.js'"),
+    await untilBrowserLogAfter(
+      () =>
+        editFile('intermediate-file-delete/index.js', (code) =>
+          code.replace("from './re-export.js'", "from './display.js'"),
+        ),
+      hotUpdatedLog('intermediate-file-delete/index.js'),
     )
     editFile('intermediate-file-delete/display.js', (code) =>
       code.replace('count is ${count}', 'count is ${count}!'),
     )
+    // Even though re-export.js is no longer imported, unbundled dev reloads the page
+    // https://github.com/vitejs/vite/issues/17806
     await expect
       .poll(() => page.textContent('.intermediate-file-delete-display'))
-      .toBe('count is 2!')
+      .toBe(isBundledDev ? 'count is 2!' : 'count is 1!')
+
+    if (!isBundledDev) {
+      await page.click('.intermediate-file-delete-increment')
+    }
 
     // remove unused file. Plain dev reloads the page, because the file is now
     // an entry point in its module graph. Bundled dev keeps the page as is: the
@@ -1427,14 +1433,10 @@ if (!isBuild) {
       .toBe('mod-a -> mod-b (edited) -> mod-c -> mod-a (expected error)')
   })
 
-  const assetWatchTodo = bundledDevTodo(
-    'Editing an imported asset file (for example an `.svg`) pushes no update, because nothing watches the file. When a plugin `load` hook returns the content, the plugin must register the file. `vite:asset` does not call `this.addWatchFile` for an inlined asset. For an emitted asset it sets `originalFileName`, which Rolldown documents as watching the file, but Rolldown does not watch it',
-    { rolldown: [10962] },
-  )
-
-  test('not inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('not inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo-no-inline')
+    const getHeight = () => el.evaluate((it) => it.clientHeight)
     await untilBrowserLogAfter(
       () =>
         editFile('logo-no-inline.svg', (code) =>
@@ -1442,13 +1444,14 @@ if (!isBuild) {
         ),
       /Logo-no-inline updated/,
     )
-    await expect
-      .poll(() => el.evaluate((it) => `${it.clientHeight}`))
-      .toMatch('40')
+    await expect.poll(getHeight).toBe(40)
+
+    await page.reload()
+    await expect.poll(getHeight).toBe(40)
   })
 
-  test('inlined assets HMR', assetWatchTodo, async () => {
-    await page.goto(viteTestUrl)
+  test('inlined assets HMR', async () => {
+    await gotoLatestBuild(viteTestUrl)
     const el = page.locator('#logo')
     await untilBrowserLogAfter(
       () =>

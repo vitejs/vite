@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import MagicString from 'magic-string'
+import { stringifyModuleId } from 'rolldown/utils'
 import { describe, expect, it, vi } from 'vitest'
 import { promiseWithResolvers } from '../../../shared/utils'
 import type { UserConfig } from '../../config'
@@ -9,6 +10,7 @@ import { createLogger } from '../../logger'
 import type { Plugin } from '../../plugin'
 import { normalizePath } from '../../utils'
 import { DevEnvironment } from '../environment'
+import { withModuleUrlAttributes } from '../moduleUrl'
 
 describe('plugin container', () => {
   describe('getModuleInfo', () => {
@@ -259,6 +261,41 @@ describe('plugin container', () => {
       })
     }
 
+    it('forwards the module type from this.load() to the transform hook', async () => {
+      const entryId = '/x.js'
+      const dataId = '\0virtual.data'
+      const transformJson = vi.fn()
+      await using environment = await getDevEnvironment({
+        plugins: [
+          {
+            name: 'load-data',
+            resolveId(id) {
+              if (id === dataId) return id
+            },
+            async load(id) {
+              if (id === entryId) await this.load({ id: dataId })
+              if (id === dataId) return { code: '"hello"', moduleType: 'json' }
+            },
+          },
+          {
+            name: 'transform-json',
+            transform: {
+              filter: { moduleType: ['json'] },
+              handler: transformJson,
+            },
+          },
+        ],
+      })
+
+      await environment.pluginContainer.load(entryId)
+
+      expect(transformJson).toHaveBeenCalledExactlyOnceWith(
+        '"hello"',
+        dataId,
+        expect.objectContaining({ moduleType: 'json' }),
+      )
+    })
+
     it('can resolve a secondary module', async () => {
       const entryUrl = '/x.js'
 
@@ -452,15 +489,18 @@ describe('plugin container', () => {
                 expect(await resolve('virtual:string')).toStrictEqual({
                   id: '\0virtual:string',
                   external: false,
+                  attributes: {},
                 })
                 expect(await resolve('virtual:object')).toStrictEqual({
                   id: '\0virtual:object',
                   external: false,
+                  attributes: {},
                   meta: { source: 'plugin' },
                 })
                 expect(await resolve('virtual:external')).toStrictEqual({
                   id: 'external-module',
                   external: true,
+                  attributes: {},
                 })
                 expect(await resolve('virtual:unresolved')).toBeNull()
               }
@@ -483,6 +523,162 @@ describe('plugin container', () => {
 
       await environment.pluginContainer.resolveId('probe')
       expect.assertions(4)
+    })
+
+    for (const importAttributes of [true, false]) {
+      it(`returns effective attributes with importAttributes set to ${importAttributes}`, async () => {
+        const attributes = { type: 'json' }
+        const environment = await getDevEnvironment({
+          experimental: { importAttributes },
+          plugins: [
+            {
+              name: 'resolve-attributes',
+              resolveId(id) {
+                if (id === 'internal') return '\0internal'
+                if (id === 'external') {
+                  return { id, external: true, attributes: {} }
+                }
+              },
+            },
+          ],
+        })
+        try {
+          const resolve = (id: string) =>
+            environment.pluginContainer.resolveId(id, undefined, { attributes })
+          expect((await resolve('internal'))?.attributes).toStrictEqual(
+            importAttributes ? attributes : undefined,
+          )
+          expect((await resolve('external'))?.attributes).toStrictEqual(
+            importAttributes ? {} : attributes,
+          )
+        } finally {
+          await environment.close()
+        }
+      })
+    }
+
+    it('loads the variant returned by nested resolution', async () => {
+      const rawId = '\0data.js?custom'
+      const importerRawId = '\0entry.js?custom'
+      const requestAttributes = { kind: 'custom' }
+      const importerAttributes = { kind: 'entry' }
+      const importerId = stringifyModuleId(importerRawId, importerAttributes)
+      const variantId = stringifyModuleId(rawId, requestAttributes)
+      const resolveLoadedModule = vi.fn()
+
+      const environment = await getDevEnvironment({
+        experimental: { importAttributes: true },
+        plugins: [
+          {
+            name: 'forward-resolve',
+            resolveId(source, importer, options) {
+              if (source.startsWith('forward:')) {
+                expect(importer).toBe(importerId)
+                return this.resolve(
+                  source.slice('forward:'.length),
+                  importer,
+                  options,
+                )
+              }
+            },
+            async transform(_, id) {
+              if (id !== importerId) return
+              const inherited = await this.resolve(
+                'forward:inherit',
+                { rawId: importerRawId, attributes: importerAttributes },
+                { attributes: requestAttributes, skipSelf: false },
+              )
+              const cleared = await this.resolve('forward:clear', id, {
+                attributes: requestAttributes,
+                skipSelf: false,
+              })
+              expect(inherited).toMatchObject({
+                id: rawId,
+                attributes: requestAttributes,
+              })
+              expect(cleared).toMatchObject({ id: rawId, attributes: {} })
+
+              const variant = await this.load({
+                ...inherited!,
+                id: { rawId: inherited!.id, attributes: inherited!.attributes },
+              })
+              expect(variant.id).toBe(variantId)
+              expect(variant.meta).toStrictEqual({
+                loaded: 'custom',
+                transformed: 'custom',
+              })
+              expect(await this.load({ id: variantId })).toBe(variant)
+
+              const plain = await this.load(cleared!)
+              expect(plain.id).toBe(rawId)
+              expect(plain.meta).toStrictEqual({
+                loaded: 'plain',
+                transformed: 'plain',
+              })
+              expect(this.getModuleInfo(variantId)?.meta.loaded).toBe('custom')
+            },
+          },
+          {
+            name: 'attribute-resolver',
+            resolveId(source, importer, options) {
+              if (source === rawId) {
+                resolveLoadedModule(options.attributes)
+                return rawId
+              }
+              if (source !== 'inherit' && source !== 'clear') return
+              expect(importer).toBe(importerId)
+              expect(options).toMatchObject({
+                attributes: requestAttributes,
+                importerRawId,
+                importerAttributes,
+              })
+              return source === 'inherit'
+                ? rawId
+                : { id: rawId, attributes: {} }
+            },
+            load(id, options) {
+              if (options.rawId !== rawId) return
+              expect(id).toBe(stringifyModuleId(rawId, options.attributes))
+              return {
+                code: 'export {}',
+                meta: { loaded: options.attributes.kind ?? 'plain' },
+              }
+            },
+            transform(_, id, options) {
+              if (options.rawId !== rawId) return
+              expect(id).toBe(stringifyModuleId(rawId, options.attributes))
+              return {
+                meta: { transformed: options.attributes.kind ?? 'plain' },
+              }
+            },
+          },
+        ],
+      })
+      try {
+        await environment.moduleGraph._ensureEntryFromUrl(
+          withModuleUrlAttributes(importerRawId, importerAttributes),
+          true,
+          {
+            id: importerRawId,
+            attributes: importerAttributes,
+          },
+        )
+        await environment.pluginContainer.transform('export {}', importerId)
+        expect(resolveLoadedModule).toHaveBeenNthCalledWith(
+          1,
+          requestAttributes,
+        )
+        expect(resolveLoadedModule).toHaveBeenNthCalledWith(2, {})
+        const variant = environment.moduleGraph.getModuleById(variantId)
+        expect(variant?.rawId).toBe(rawId)
+        expect(
+          environment.moduleGraph.urlToModuleMap.get(
+            withModuleUrlAttributes(rawId, requestAttributes),
+          ),
+        ).toBe(variant)
+      } finally {
+        await environment.close()
+      }
     })
 
     describe('skipSelf', () => {

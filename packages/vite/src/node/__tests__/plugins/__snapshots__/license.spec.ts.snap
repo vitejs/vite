@@ -9,6 +9,11 @@ exports[`json 1`] = `
     "text": "CC0 1.0 Universal\\n\\n..."
   },
   {
+    "name": "@vitejs/test-dep-license-directory",
+    "version": "0.0.0",
+    "identifier": "MIT"
+  },
+  {
     "name": "@vitejs/test-dep-license-mit",
     "version": "0.0.0",
     "identifier": "MIT",
@@ -39,6 +44,8 @@ The app bundles dependencies which contain the following licenses:
 CC0 1.0 Universal
 
 ...
+
+## @vitejs/test-dep-license-directory - 0.0.0 (MIT)
 
 ## @vitejs/test-dep-license-mit - 0.0.0 (MIT)
 
