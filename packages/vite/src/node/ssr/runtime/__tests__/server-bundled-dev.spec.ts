@@ -8,6 +8,7 @@ import type { ModuleRunner } from '../../../../module-runner'
 import type { ViteFetchResult } from '../../../../shared/invokeMethods'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
+import type { DevEnvironment } from '../../../server/environment'
 import { numberToPos } from '../../../utils'
 import { ssrTransform } from '../../ssrTransform'
 import {
@@ -879,6 +880,14 @@ describe('requests and transforms of chunks', () => {
     return names.sort()
   }
 
+  /** The names of the modules the runners requested since the last call */
+  const takeRequested = (environment: DevEnvironment) => {
+    const fetchModule = vi.mocked(environment.fetchModule)
+    const names = fetchModule.mock.calls.map(([url]) => chunkName(url))
+    fetchModule.mockClear()
+    return names.sort()
+  }
+
   const rebuild = async (
     bundledDev: BundledDev,
     bundled: BundledDevControl,
@@ -931,6 +940,19 @@ describe('requests and transforms of chunks', () => {
     }
     const names = ['a', 'b', 'base', 'c', 'shared']
 
+    it('a runner requests each chunk once', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      expect(await importAll(runner)).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+
+      // a second runner has nothing loaded
+      expect(await importAll(bundled.openRunner())).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+    })
+
     it('a second runner gets the same code without a new transform', async ({
       runner,
       environment,
@@ -979,6 +1001,85 @@ describe('requests and transforms of chunks', () => {
       const { rolldownGeneration: _, ...reverted } =
         (await environment.fetchModule('/a.js')) as ViteFetchResult
       expect(original).toMatchObject(reverted)
+    })
+
+    it('a runner requests its chunks again after a full reload', async ({
+      runner,
+      environment,
+      bundled: _,
+    }) => {
+      await importAll(runner)
+      takeRequested(environment)
+
+      await runner._resetBundledDevRuntime()
+
+      expect(await importAll(runner)).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+    })
+  })
+
+  describe('chunks in two output directories', () => {
+    it.override('files', {
+      'one/index.js': `export { value } from './dep.js'\n`,
+      'one/dep.js': `export const value = 'one'\n`,
+      'two/index.js': `export { value } from './dep.js'\n`,
+      'two/dep.js': `export const value = 'two'\n`,
+    })
+    it.override('config', ({ root }) => ({
+      root,
+      server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+      build: {
+        rolldownOptions: {
+          input: Object.fromEntries(
+            ['one/index', 'one/dep', 'two/index', 'two/dep'].map((name) => [
+              name,
+              `./${name}.js`,
+            ]),
+          ),
+        },
+      },
+    }))
+
+    it('the same specifier loads the chunk next to its importer', async ({
+      runner,
+      environment,
+      bundled: _,
+    }) => {
+      const [one, two] = await Promise.all([
+        runner.import('/one/index.js'),
+        runner.import('/two/index.js'),
+      ])
+      expect([one.value, two.value]).toStrictEqual(['one', 'two'])
+      const urls = vi
+        .mocked(environment.fetchModule)
+        .mock.calls.map(([url]) => url)
+      expect(urls.filter((url) => url === './dep.js')).toHaveLength(2)
+    })
+  })
+
+  describe('a relative import that is not a chunk', () => {
+    it.override('files', {
+      'main.js': `import './missing.js'\n`,
+    })
+    it.override('config', ({ root }) => ({
+      root,
+      server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+      plugins: [
+        {
+          name: 'external-missing',
+          resolveId: (id) =>
+            id === './missing.js' ? { id, external: true } : undefined,
+        },
+      ],
+    }))
+
+    it('the error names the specifier and the importer', async ({
+      runner,
+      bundled: _,
+    }) => {
+      await expect(runner.import('/main.js')).rejects.toThrow(
+        /'\.\.?\/missing\.js' .*imported from '.*main\.js'/,
+      )
     })
   })
 
