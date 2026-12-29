@@ -176,7 +176,7 @@ const FRAMEWORKS: Framework[] = [
       },
       {
         name: 'custom-react-router',
-        display: 'React Router v8 ↗',
+        display: 'React Router ↗',
         link: 'https://reactrouter.com',
         color: cyan,
         customCommand: 'npm create react-router@latest TARGET_DIR',
