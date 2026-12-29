@@ -108,6 +108,7 @@ import {
   assetUrlRE,
   cssEntriesMap,
   fileToUrl,
+  getAssetImportMapUrlExpression,
   getAssetUrlPostfix,
   publicAssetUrlCache,
   publicAssetUrlRE,
@@ -989,18 +990,36 @@ export function cssPostPlugin(config: ResolvedConfig): Plugin {
 
                 const filename = this.getFileName(referenceId)
                 chunk.viteMetadata!.importedAssets.add(cleanUrl(filename))
-                const replacement = renderAssetOutputUrlInJS(
+                const importMapExpression = getAssetImportMapUrlExpression(
                   this,
-                  filename,
+                  referenceId,
+                  normalizePath(
+                    path.relative(
+                      this.environment.config.root,
+                      originalFileName,
+                    ),
+                  ),
                   '',
-                  'asset',
                   chunk.fileName,
                   opts.format,
                 )
-                const replacementString =
-                  typeof replacement === 'string'
-                    ? JSON.stringify(replacement).slice(1, -1)
-                    : `"+${replacement.runtime}+"`
+                let replacementString: string
+                if (importMapExpression) {
+                  replacementString = `"+${importMapExpression}+"`
+                } else {
+                  const replacement = renderAssetOutputUrlInJS(
+                    this,
+                    filename,
+                    '',
+                    'asset',
+                    chunk.fileName,
+                    opts.format,
+                  )
+                  replacementString =
+                    typeof replacement === 'string'
+                      ? JSON.stringify(replacement).slice(1, -1)
+                      : `"+${replacement.runtime}+"`
+                }
                 s.update(start, end, replacementString)
               }
             }

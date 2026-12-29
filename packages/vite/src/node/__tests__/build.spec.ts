@@ -2761,6 +2761,54 @@ test('chunkImportMap handles unhashed output', async () => {
   expect(result.output[0].code).toContain(css.fileName)
 })
 
+test('chunkImportMap keeps asset URLs literal for unhashed output', async () => {
+  const root = await fsp.realpath(
+    await fsp.mkdtemp(join(tmpdir(), 'vite-chunk-import-map-unhashed-')),
+  )
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+  await Promise.all([
+    fsp.writeFile(
+      join(root, 'entry.js'),
+      `import logo from './logo.svg'\nconsole.log(logo)`,
+    ),
+    fsp.writeFile(
+      join(root, 'logo.svg'),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>`,
+    ),
+  ])
+
+  const result = (await build({
+    root,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: false,
+      chunkImportMap: true,
+      assetsInlineLimit: 0,
+      rolldownOptions: {
+        input: 'entry.js',
+        output: {
+          entryFileNames: '[name].js',
+          chunkFileNames: '[name].js',
+        },
+      },
+    },
+  })) as RolldownOutput
+
+  expect(
+    result.output.some(
+      (output) =>
+        output.type === 'asset' && output.fileName === 'importmap.json',
+    ),
+  ).toBe(false)
+  const entry = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isEntry,
+  )!
+  expect(entry.code).not.toContain('import.meta.resolve')
+  expect(entry.code).toMatch(/\/assets\/logo-[\w-]+\.svg/)
+})
+
 test('chunkImportMap handles pure CSS with unhashed output', async () => {
   const modules: Record<string, string> = {
     'entry.js': `import('style.css')`,
@@ -2865,6 +2913,269 @@ test('chunkImportMap removes pure CSS dynamic chunks for SSR', async () => {
   assert(entry)
   expect(entry.code).not.toContain('import(')
   expect(entry.code).toContain('Promise.resolve')
+})
+
+test('chunkImportMap resolves JS-referenced assets through the import map', async () => {
+  const root = await fsp.realpath(
+    await fsp.mkdtemp(join(tmpdir(), 'vite-chunk-import-map-assets-')),
+  )
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+
+  const svg = (color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="${color}"/></svg>`
+  await Promise.all([
+    fsp.writeFile(
+      join(root, 'index.html'),
+      `<script type="module" src="./entry.js"></script>`,
+    ),
+    fsp.writeFile(
+      join(root, 'entry.js'),
+      `import logo from './logo.svg'
+import icon from './icon.svg?url'
+import cssUrl from './url.css?url'
+import './style.css'
+const bg = new URL('./bg.svg', import.meta.url).href
+console.log(logo, icon, cssUrl, bg)
+globalThis.load = () => import('./lazy.js')`,
+    ),
+    fsp.writeFile(
+      join(root, 'lazy.js'),
+      `import logo from './logo.svg'\nimport lazyLogo from './lazy-logo.svg'\nexport default [logo, lazyLogo]`,
+    ),
+    fsp.writeFile(join(root, 'lazy-logo.svg'), svg('purple')),
+    fsp.writeFile(
+      join(root, 'style.css'),
+      `.style { background: url('./css-bg.svg') }`,
+    ),
+    fsp.writeFile(join(root, 'url.css'), `.url { color: green }`),
+    fsp.writeFile(join(root, 'logo.svg'), svg('red')),
+    fsp.writeFile(join(root, 'icon.svg'), svg('blue')),
+    fsp.writeFile(join(root, 'bg.svg'), svg('green')),
+    fsp.writeFile(join(root, 'css-bg.svg'), svg('yellow')),
+  ])
+
+  const buildProject = async (logoColor: string) => {
+    await fsp.writeFile(join(root, 'logo.svg'), svg(logoColor))
+    return (await build({
+      root,
+      logLevel: 'silent',
+      build: {
+        write: false,
+        minify: false,
+        chunkImportMap: true,
+        assetsInlineLimit: 0,
+      },
+    })) as RolldownOutput
+  }
+  const readImportMap = (result: RolldownOutput) => {
+    const importMap = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' && output.fileName === 'importmap.json',
+    )
+    assert(importMap)
+    return {
+      source: String(importMap.source),
+      imports: JSON.parse(String(importMap.source)).imports as Record<
+        string,
+        string
+      >,
+    }
+  }
+  const findAsset = (result: RolldownOutput, name: string) => {
+    const asset = result.output.find(
+      (output): output is OutputAsset =>
+        output.type === 'asset' &&
+        new RegExp(`/${name}-[\\w-]+\\.svg$`).test(output.fileName),
+    )
+    assert(asset)
+    return asset.fileName
+  }
+  const specifierFor = (imports: Record<string, string>, url: string) => {
+    const specifier = Object.keys(imports).find((key) => imports[key] === url)
+    assert(specifier, `missing import map entry for ${url}`)
+    return specifier
+  }
+
+  const result = await buildProject('red')
+  const { imports, source: importMapSource } = readImportMap(result)
+  const entry = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isEntry,
+  )!
+  const lazy = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isDynamicEntry,
+  )!
+
+  const logoFile = findAsset(result, 'logo')
+  const lazyLogoFile = findAsset(result, 'lazy-logo')
+  const iconFile = findAsset(result, 'icon')
+  const bgFile = findAsset(result, 'bg')
+  const cssBgFile = findAsset(result, 'css-bg')
+  const urlCss = result.output.find(
+    (output): output is OutputAsset =>
+      output.type === 'asset' && /\/url-[\w-]+\.css$/.test(output.fileName),
+  )!
+
+  const logoSpecifier = specifierFor(imports, `/${logoFile}`)
+  const lazyLogoSpecifier = specifierFor(imports, `/${lazyLogoFile}`)
+  const iconSpecifier = specifierFor(imports, `/${iconFile}`)
+  const bgSpecifier = specifierFor(imports, `/${bgFile}`)
+  const cssUrlSpecifier = specifierFor(imports, `/${urlCss.fileName}`)
+  expect(logoSpecifier).toMatch(/^__vite_asset__\//)
+  const code = result.output
+    .filter((output): output is OutputChunk => output.type === 'chunk')
+    .map((output) => output.code)
+    .join('\n')
+  expect(code).toContain(
+    `import.meta.resolve(${JSON.stringify(logoSpecifier)})`,
+  )
+  expect(code).not.toContain(`/${logoFile}`)
+  expect(entry.code).toContain(
+    `import.meta.resolve(${JSON.stringify(iconSpecifier)})`,
+  )
+  expect(entry.code).toContain(
+    `import.meta.resolve(${JSON.stringify(bgSpecifier)})`,
+  )
+  expect(entry.code).toContain(
+    `import.meta.resolve(${JSON.stringify(cssUrlSpecifier)})`,
+  )
+  expect(lazy.code).toContain(
+    `import.meta.resolve(${JSON.stringify(lazyLogoSpecifier)})`,
+  )
+  expect(lazy.code).not.toContain(`/${lazyLogoFile}`)
+
+  // CSS `url()` cannot use an import map, so its assets stay literal
+  const css = result.output.find(
+    (output): output is OutputAsset =>
+      output.type === 'asset' &&
+      output.fileName.endsWith('.css') &&
+      String(output.source).includes(cssBgFile),
+  )
+  assert(css)
+  expect(String(css.source)).toContain(`/${cssBgFile}`)
+  expect(Object.values(imports)).not.toContain(`/${cssBgFile}`)
+
+  const html = result.output.find(
+    (output): output is OutputAsset =>
+      output.type === 'asset' && output.fileName === 'index.html',
+  )
+  assert(html)
+  expect(String(html.source)).toContain(
+    `<script type="importmap">${importMapSource}</script>`,
+  )
+
+  // Changing an asset changes its hashed URL but not the specifiers in chunks
+  const result2 = await buildProject('orange')
+  const { imports: imports2 } = readImportMap(result2)
+  const code2 = result2.output
+    .filter((output): output is OutputChunk => output.type === 'chunk')
+    .map((output) => output.code)
+    .join('\n')
+  expect(imports2[logoSpecifier]).not.toBe(imports[logoSpecifier])
+  expect(code2).toContain(
+    `import.meta.resolve(${JSON.stringify(logoSpecifier)})`,
+  )
+  expect(code2).not.toContain(`/${logoFile}`)
+})
+
+test('chunkImportMap resolves assets in inlined CSS strings through the import map', async () => {
+  const root = await fsp.realpath(
+    await fsp.mkdtemp(join(tmpdir(), 'vite-chunk-import-map-inline-css-')),
+  )
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+  await Promise.all([
+    fsp.writeFile(
+      join(root, 'index.html'),
+      `<script type="module" src="./entry.js"></script>`,
+    ),
+    fsp.writeFile(
+      join(root, 'entry.js'),
+      `import css from './style.css?inline'\nconsole.log(css)`,
+    ),
+    fsp.writeFile(
+      join(root, 'style.css'),
+      `.style { background: url('./bg.svg') }`,
+    ),
+    fsp.writeFile(
+      join(root, 'bg.svg'),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>`,
+    ),
+  ])
+
+  const result = (await build({
+    root,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: false,
+      chunkImportMap: true,
+      assetsInlineLimit: 0,
+    },
+  })) as RolldownOutput
+
+  const entry = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isEntry,
+  )!
+  const importMap = result.output.find(
+    (output): output is OutputAsset =>
+      output.type === 'asset' && output.fileName === 'importmap.json',
+  )!
+  const imports = JSON.parse(String(importMap.source)).imports as Record<
+    string,
+    string
+  >
+  const bg = result.output.find(
+    (output): output is OutputAsset =>
+      output.type === 'asset' && output.fileName.endsWith('.svg'),
+  )!
+  const specifier = '__vite_asset__/bg.svg'
+  expect(imports[specifier]).toBe(`/${bg.fileName}`)
+  expect(entry.code).toContain(
+    `import.meta.resolve(${JSON.stringify(specifier)})`,
+  )
+  expect(entry.code).not.toContain(`/${bg.fileName}`)
+})
+
+test('chunkImportMap keeps asset URLs literal for SSR', async () => {
+  const root = await fsp.realpath(
+    await fsp.mkdtemp(join(tmpdir(), 'vite-chunk-import-map-assets-ssr-')),
+  )
+  onTestFinished(() => fsp.rm(root, { recursive: true, force: true }))
+  await Promise.all([
+    fsp.writeFile(
+      join(root, 'entry.js'),
+      `import logo from './logo.svg'\nexport const logoUrl = logo`,
+    ),
+    fsp.writeFile(
+      join(root, 'logo.svg'),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>`,
+    ),
+  ])
+
+  const result = (await build({
+    root,
+    logLevel: 'silent',
+    build: {
+      ssr: true,
+      emitAssets: true,
+      chunkImportMap: true,
+      write: false,
+      minify: false,
+      assetsInlineLimit: 0,
+      rolldownOptions: {
+        input: 'entry.js',
+      },
+    },
+  })) as RolldownOutput
+
+  const entry = result.output.find(
+    (output): output is OutputChunk =>
+      output.type === 'chunk' && output.isEntry,
+  )!
+  expect(entry.code).not.toContain('import.meta.resolve')
+  expect(entry.code).toMatch(/\/assets\/logo-[\w-]+\.svg/)
 })
 
 test('importmap named asset is not emitted when chunkImportMap is false', async () => {

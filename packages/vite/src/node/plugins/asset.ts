@@ -26,6 +26,7 @@ import {
   renderAssetOutputUrlInJS,
   toOutputFilePathInJS,
 } from '../build'
+import { encodeBuiltUrlPath, getRenderBuiltUrlPlugins } from '../builtUrl'
 import type { ResolvedConfig } from '../config'
 import { DEFAULT_ASSETS_INLINE_LIMIT, DEFAULT_ASSETS_RE } from '../constants'
 import type { Environment } from '../environment'
@@ -43,11 +44,114 @@ import {
   urlRE,
 } from '../utils'
 import { isDirectRequest } from './css'
-import { getImportMapFilename } from './html'
+import { getImportMap, getImportMapFilename } from './html'
 
 // referenceId is a 22-character base64url string but replaces - with $
 export const assetUrlRE: RegExp =
   /__VITE_ASSET__([\w$]{22})(?:_([a-f\d]{24}))?__/g
+
+const ASSET_IMPORT_MAP_KEY_PREFIX = '__vite_asset__/'
+const assetHashPlaceholderRE = /!~\{[\w$]{1,17}\}~/
+
+interface AssetImportMapEntry {
+  referenceId: string
+  key: string
+  postfix: string
+  used: boolean
+}
+
+// Emitted files with the same content share a reference id, so entries are
+// keyed by the reference id and the postfix.
+const assetImportMapEntries = new WeakMap<
+  Environment,
+  Map<string, AssetImportMapEntry>
+>()
+
+function canUseAssetImportMap(environment: Environment): boolean {
+  const config = environment.config
+  return !(
+    config.command !== 'build' ||
+    !config.build.chunkImportMap ||
+    config.consumer !== 'client' ||
+    config.isWorker ||
+    !config.build.emitAssets ||
+    config.experimental.renderBuiltUrl ||
+    getRenderBuiltUrlPlugins(environment, 'asset').length > 0
+  )
+}
+
+function canUseAssetImportMapInChunk(
+  environment: Environment,
+  format: string,
+  chunkFileName: string,
+): boolean {
+  if (
+    format !== 'es' ||
+    !canUseAssetImportMap(environment) ||
+    // Unhashed chunks have no import map. Legacy chunks run as SystemJS.
+    !assetHashPlaceholderRE.test(chunkFileName) ||
+    chunkFileName.includes('-legacy')
+  ) {
+    return false
+  }
+  return true
+}
+
+function getAssetImportMapEntry(
+  environment: Environment,
+  referenceId: string,
+  postfix: string,
+): AssetImportMapEntry | undefined {
+  return assetImportMapEntries
+    .get(environment)
+    ?.get(`${referenceId}\0${postfix}`)
+}
+
+function setAssetImportMapEntry(
+  environment: Environment,
+  referenceId: string,
+  originalFileName: string,
+  postfix: string,
+  used: boolean,
+): AssetImportMapEntry {
+  let entries = assetImportMapEntries.get(environment)
+  if (!entries) {
+    entries = new Map()
+    assetImportMapEntries.set(environment, entries)
+  }
+  const entry: AssetImportMapEntry = {
+    referenceId,
+    key: `${ASSET_IMPORT_MAP_KEY_PREFIX}${originalFileName}${postfix}`,
+    postfix,
+    used,
+  }
+  entries.set(`${referenceId}\0${postfix}`, entry)
+  return entry
+}
+
+/**
+ * Return the `import.meta.resolve()` expression for an emitted asset referenced
+ * from JavaScript, or `undefined` when the asset URL should stay literal.
+ */
+export function getAssetImportMapUrlExpression(
+  context: PluginContext,
+  referenceId: string,
+  originalFileName: string,
+  postfix: string,
+  chunkFileName: string,
+  format: string,
+): string | undefined {
+  const environment = context.environment
+  if (!canUseAssetImportMapInChunk(environment, format, chunkFileName)) return
+  const entry = setAssetImportMapEntry(
+    environment,
+    referenceId,
+    originalFileName,
+    postfix,
+    true,
+  )
+  return `import.meta.resolve(${JSON.stringify(entry.key)})`
+}
 
 const encodedHashPlaceholderRE = /!~%7[bB](?:[\w$]|%24){1,17}%7[dD]~/g
 export function unescapeHashPlaceholders(
@@ -157,10 +261,27 @@ export function renderAssetUrlInJS(
     const [full, referenceId, urlId] = match
     const file = pluginContext.getFileName(referenceId)
     chunk.viteMetadata!.importedAssets.add(cleanUrl(file))
+    const postfix = getAssetUrlPostfix(environment, urlId)
+    const importMapEntry = canUseAssetImportMapInChunk(
+      environment,
+      opts.format,
+      chunk.fileName,
+    )
+      ? getAssetImportMapEntry(environment, referenceId, postfix)
+      : undefined
+    if (importMapEntry) {
+      importMapEntry.used = true
+      s.update(
+        match.index,
+        match.index + full.length,
+        `"+import.meta.resolve(${JSON.stringify(importMapEntry.key)})+"`,
+      )
+      continue
+    }
     const replacement = renderAssetOutputUrlInJS(
       pluginContext,
       file,
-      getAssetUrlPostfix(environment, urlId),
+      postfix,
       'asset',
       chunk.fileName,
       opts.format,
@@ -215,6 +336,7 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
     buildStart() {
       assetCache.set(this.environment, new Map())
       cssEntriesMap.set(this.environment, new Map())
+      assetImportMapEntries.delete(this.environment)
     },
 
     resolveId: {
@@ -326,8 +448,23 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
 
     ...(config.command === 'build'
       ? {
-          resolveFileUrl({ fileName, chunkId, format, urlId }) {
+          resolveFileUrl({ fileName, chunkId, format, urlId, referenceId }) {
             const { environment } = this
+
+            const metadata = urlId
+              ? fileUrlMetadata.get(environment)?.get(urlId)
+              : undefined
+            if (canUseAssetImportMapInChunk(environment, format, chunkId)) {
+              const importMapEntry = getAssetImportMapEntry(
+                environment,
+                referenceId,
+                metadata?.postfix ?? '',
+              )
+              if (importMapEntry) {
+                importMapEntry.used = true
+                return `import.meta.resolve(${JSON.stringify(importMapEntry.key)})`
+              }
+            }
 
             let importedByChunk = importedAssetsFromFileUrl.get(environment)
             if (!importedByChunk) {
@@ -341,9 +478,6 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
             }
             files.add(cleanUrl(fileName))
 
-            const metadata = urlId
-              ? fileUrlMetadata.get(environment)?.get(urlId)
-              : undefined
             if (metadata?.asFileUrl) {
               return createToImportMetaURLBasedRelativeRuntime(
                 format,
@@ -447,6 +581,36 @@ export function assetPlugin(config: ResolvedConfig): Plugin {
           ) {
             delete bundle[file]
           }
+        }
+      }
+
+      const usedEntries = [
+        ...(assetImportMapEntries.get(this.environment) ?? []),
+      ].filter(([, entry]) => entry.used)
+      if (usedEntries.length) {
+        const importMap = getImportMap(bundle, this.environment.config)
+        const { base } = this.environment.config
+        const assetImports = usedEntries.map(([, entry]) => [
+          entry.key,
+          base +
+            encodeBuiltUrlPath(this.getFileName(entry.referenceId)) +
+            entry.postfix,
+        ])
+        if (importMap) {
+          for (const [key, value] of assetImports) {
+            importMap.addAlias(key, value)
+          }
+          importMap.asset.source = JSON.stringify(importMap.content)
+        } else {
+          // Rolldown emits no import map for some outputs (e.g. when
+          // `chunkImportMap.include` matches no chunk). Emit one for the assets.
+          this.emitFile({
+            type: 'asset',
+            fileName: getImportMapFilename(this.environment.config),
+            source: JSON.stringify({
+              imports: Object.fromEntries(assetImports),
+            }),
+          })
         }
       }
     },
@@ -793,6 +957,16 @@ async function resolveUncachedBuiltAsset(
 
     if (noInlineRE.test(postfix)) {
       postfix = postfix.replace(noInlineRE, '').replace(/^&/, '?')
+    }
+
+    if (canUseAssetImportMap(environment)) {
+      setAssetImportMapEntry(
+        environment,
+        referenceId,
+        originalFileName,
+        postfix,
+        false,
+      )
     }
 
     if (
