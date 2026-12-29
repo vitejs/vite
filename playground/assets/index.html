@@ -412,6 +412,16 @@
   <code class="dynamic-import-meta-url-all"></code>
 </p>
 
+<h2>new URL(`@/${dynamic}`, import.meta.url)</h2>
+<p>
+  <code class="dynamic-import-meta-url-alias"></code>
+</p>
+
+<h2>new URL(`#nested/${dynamic}`, import.meta.url)</h2>
+<p>
+  <code class="dynamic-import-meta-url-subpath-imports"></code>
+</p>
+
 <h2>Multiline new URL(..., import.meta.url)</h2>
 <code class="import-meta-url-multiline"></code>
 
@@ -769,6 +779,14 @@
     const name = './nested/icon'
     const metaUrl = new URL(`${name}.png`, import.meta.url)
     text(`.dynamic-import-meta-url-all`, metaUrl)
+  }
+
+  {
+    const name = 'asset'
+    const aliasUrl = new URL(`@/${name}.png`, import.meta.url)
+    text('.dynamic-import-meta-url-alias', aliasUrl)
+    const subpathImportsUrl = new URL(`#nested/${name}.png`, import.meta.url)
+    text('.dynamic-import-meta-url-subpath-imports', subpathImportsUrl)
   }
 
   text('.import-meta-url-multiline', multilineUrl)

@@ -757,6 +757,18 @@ test('new URL(`${dynamic}`, import.meta.url)', async () => {
   )
 })
 
+test('new URL(`@/${dynamic}`, import.meta.url)', async () => {
+  expect(await page.textContent('.dynamic-import-meta-url-alias')).toMatch(
+    assetMatch,
+  )
+})
+
+test('new URL(`#nested/${dynamic}`, import.meta.url)', async () => {
+  expect(
+    await page.textContent('.dynamic-import-meta-url-subpath-imports'),
+  ).toMatch(assetMatch)
+})
+
 test('new URL(`./${dynamic}?abc`, import.meta.url)', async () => {
   expect(await page.textContent('.dynamic-import-meta-url-1-query')).toMatch(
     isBundled ? 'data:image/png;base64' : '/foo/bar/nested/icon.png?abc',

@@ -1,8 +1,10 @@
 import path from 'node:path'
 import MagicString from 'magic-string'
+import type { PluginContext } from 'rolldown'
 import { exactRegex } from 'rolldown/filter'
 import { stripLiteral } from 'strip-literal'
-import { cleanUrl, slash } from '../../shared/utils'
+import { escapePath } from 'tinyglobby'
+import { cleanUrl, slash, withTrailingSlash } from '../../shared/utils'
 import type { ResolvedConfig } from '../config'
 import { CLIENT_ENTRY } from '../constants'
 import { createBackCompatIdResolver } from '../idResolver'
@@ -12,6 +14,7 @@ import {
   injectQuery,
   isDataUrl,
   isParentDirectory,
+  normalizePath,
   transformStableResult,
   tryStatSync,
 } from '../utils'
@@ -89,11 +92,26 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
             const ast = this.parse(pureUrl)
             const templateLiteral = (ast as any).body[0].expression
             if (templateLiteral.expressions.length) {
-              const pattern = buildGlobPattern(templateLiteral)
+              let pattern = buildGlobPattern(templateLiteral)
               if (pattern[0] === '*') {
                 // don't transform for patterns like this
                 // because users won't intend to do that in most cases
                 continue
+              }
+
+              // The keys of the `import.meta.glob` result are file paths, so an
+              // alias or a subpath import has to be replaced in the lookup key too
+              let lookupKey = pureUrl
+              if (pattern[0] !== '.' && pattern[0] !== '/') {
+                const aliasReplaced = await replaceAliasWithRelativePath(
+                  this,
+                  pattern,
+                  pureUrl,
+                  id,
+                )
+                if (aliasReplaced) {
+                  ;({ pattern, lookupKey } = aliasReplaced)
+                }
               }
 
               const globOptions = {
@@ -109,7 +127,7 @@ export function assetImportMetaUrlPlugin(config: ResolvedConfig): Plugin {
                   pattern,
                 )}, ${JSON.stringify(
                   globOptions,
-                )}))[${pureUrl}], import.meta.url)`,
+                )}))[${lookupKey}], import.meta.url)`,
               )
               continue
             }
@@ -196,6 +214,64 @@ function buildGlobPattern(ast: any) {
     }
   }
   return pattern
+}
+
+/**
+ * Replaces the alias or the subpath import at the start of a glob pattern and its
+ * lookup key with the file path relative to the importer.
+ *
+ * e.g. in `/root/src/main.js`, with `#images/*` pointing to `/root/images/*`
+ * - pattern: `#images/*.png` -> `../images/*.png`
+ * - lookup key: `#images/${name}.png` -> `../images/${name}.png`
+ *
+ * Returns `undefined` if the pattern does not point to a file path.
+ */
+async function replaceAliasWithRelativePath(
+  ctx: PluginContext,
+  pattern: string,
+  lookupKey: string,
+  importer: string,
+): Promise<{ pattern: string; lookupKey: string } | undefined> {
+  const target = await ctx.resolve(pattern, importer, {
+    custom: {
+      'vite:import-glob': { isSubImportsPattern: pattern[0] === '#' },
+    },
+  })
+  if (!target) return
+
+  const targetPath = normalizePath(target.id)
+  const importerPath = normalizePath(cleanUrl(importer))
+  if (!path.isAbsolute(targetPath) || !path.isAbsolute(importerPath)) return
+
+  const staticPrefixLength = pattern.indexOf('*')
+  const dynamicPart = pattern.slice(staticPrefixLength)
+  const dynamicPartIndex = targetPath.lastIndexOf(dynamicPart)
+  if (dynamicPartIndex === -1) return
+
+  const dirEnd = targetPath.lastIndexOf('/', dynamicPartIndex)
+  const dir = path.posix.relative(
+    path.posix.dirname(importerPath),
+    targetPath.slice(0, dirEnd) || '/',
+  )
+  const relativeDir = /^\.\.(?:\/|$)/.test(dir) ? dir : `./${dir}`
+  const prefix =
+    withTrailingSlash(relativeDir) +
+    targetPath.slice(dirEnd + 1, dynamicPartIndex)
+  const suffix = targetPath.slice(dynamicPartIndex + dynamicPart.length)
+
+  return {
+    pattern: escapePath(prefix) + dynamicPart + escapePath(suffix),
+    lookupKey:
+      '`' +
+      escapeTemplateLiteral(prefix) +
+      lookupKey.slice(1 + staticPrefixLength, -1) +
+      escapeTemplateLiteral(suffix) +
+      '`',
+  }
+}
+
+function escapeTemplateLiteral(str: string): string {
+  return str.replace(/[`\\]|\$\{/g, '\\$&')
 }
 
 function getQueryDelimiterIndex(rawUrl: string): number {
