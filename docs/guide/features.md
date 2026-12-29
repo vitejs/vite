@@ -955,9 +955,24 @@ If `C` is updated, the only chunk that inherently needs to be invalidated is `C`
 
 By utilizing the import maps feature, this issue can be avoided. When this optimization is enabled, Vite will create an import map that maps each chunk's ID to its URL and uses the chunk ID in the import statements instead of the URL. This way, when a chunk is updated, only the updated chunk needs to be invalidated, while the chunks that reference it will not be invalidated.
 
-Note that this optimization currently does not apply to CSS and assets. If you update an asset, the chunks that reference it will be invalidated. That said, the invalidation would not cascade and the chunk importing the invalidated chunk would not be invalidated.
+CSS files extracted from chunks are also added to the import map. Assets referenced from JavaScript, including asset imports and `new URL('./asset.png', import.meta.url)`, are added to the import map as well and resolved with `import.meta.resolve()`. Updating one of those assets changes its URL in the import map and leaves the chunks that reference it unchanged.
+
+Assets referenced from CSS `url()` cannot use an import map. Their URLs stay in the CSS file. Files in `public` and worker entry URLs are not added to the import map either.
 
 To enable this feature, set [`build.chunkImportMap`](/config/build-options.md#build-chunkimportmap) to `true`.
+
+#### Skew Protection
+
+The import map also lets a server pin a page to the deployment that served it. After a deploy, a tab that loaded the previous build keeps requesting its own chunks, CSS files and JavaScript-referenced assets.
+
+With `build.chunkImportMap` enabled, chunk contents do not change when only a chunk dependency or an asset changes. A host can add a deployment id to the URLs in the HTML at serve time:
+
+- append the query to every value in the inlined `<script type="importmap">`
+- append the query to the entry `<script>` and `<link>` tags
+
+Chunks resolve their imports and CSS through the import map, and JavaScript-referenced assets resolve through `import.meta.resolve()`, so those requests carry the deployment id without rewriting the chunks.
+
+This does not cover assets referenced from CSS `url()`, because a relative URL resolves against the CSS file URL and drops its query. To pin those assets, rewrite the CSS at serve time or serve it from the pinned deployment. Public files in `public` are not content-hashed and keep their URLs.
 
 <script setup>
 import { useRouter } from 'vitepress'

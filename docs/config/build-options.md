@@ -160,6 +160,8 @@ Generate production source maps. If `true`, a separate sourcemap file will be cr
 
 Whether to use import maps feature to optimize chunk caching efficiency.
 
+When enabled, chunks and extracted CSS files are referenced through the import map, and assets referenced from JavaScript are resolved with `import.meta.resolve()`. Assets referenced from CSS `url()` are not included. The import map can also be used to pin a page to its deployment at serve time, see [Skew Protection](/guide/features#skew-protection).
+
 Note that this option requires [`import.meta.resolve` support](https://caniuse.com/mdn-javascript_operators_import_meta_resolve). If you need to support older browsers, check out [`@vitejs/plugin-legacy`](https://github.com/vitejs/vite/tree/main/packages/plugin-legacy).
 
 ## build.rolldownOptions
