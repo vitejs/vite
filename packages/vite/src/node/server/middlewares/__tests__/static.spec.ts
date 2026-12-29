@@ -96,6 +96,19 @@ describe('static file aliases', () => {
       '/root/first/file.txt',
     )
   })
+
+  test('resets stateful regular expression aliases between requests', () => {
+    const find = /^\/assets\//g
+    find.lastIndex = 1
+    const aliases = normalizeAlias([{ find, replacement: '/root/assets/' }])
+
+    expect(applyStaticAlias('/assets/file.txt', aliases)).toBe(
+      '/root/assets/file.txt',
+    )
+    expect(applyStaticAlias('/assets/file.txt', aliases)).toBe(
+      '/root/assets/file.txt',
+    )
+  })
 })
 
 describe('isFileInTargetPath', () => {
