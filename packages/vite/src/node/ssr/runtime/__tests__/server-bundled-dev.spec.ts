@@ -4,7 +4,14 @@ import { Worker } from 'node:worker_threads'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
 import type { FetchResult } from 'vite/module-runner'
-import { beforeEach, describe, expect, vi } from 'vitest'
+import {
+  type MockInstance,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  vi,
+} from 'vitest'
 import type { ModuleRunner } from '../../../../module-runner'
 import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../../../shared/constants'
 import type { ViteFetchResult } from '../../../../shared/invokeMethods'
@@ -12,13 +19,11 @@ import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
 import type { DevEnvironment } from '../../../server/environment'
 import { numberToPos } from '../../../utils'
-import { ssrTransform } from '../../ssrTransform'
+import * as ssrTransformModule from '../../ssrTransform'
 import {
   type BundledDevControl,
   bundledDevTest as it,
 } from './bundledDevHarness'
-
-vi.mock('../../ssrTransform', { spy: true })
 
 describe('a runner pulls updates', () => {
   it.override('files', {
@@ -866,8 +871,14 @@ describe('the generation of a pull', () => {
 })
 
 describe('requests and transforms of chunks', () => {
+  // Not `vi.mock`: spec files share their modules (`isolate: false`), so
+  // another one can load `fetchModule.ts` before the mock is registered.
+  let transformSpy: MockInstance<typeof ssrTransformModule.ssrTransform>
   beforeEach(() => {
-    vi.mocked(ssrTransform).mockClear()
+    transformSpy = vi.spyOn(ssrTransformModule, 'ssrTransform')
+  })
+  afterEach(() => {
+    transformSpy.mockRestore()
   })
 
   /** `./shared-DxZ1a2b3.js` and `/dist/assets/shared-DxZ1a2b3.js` are `shared` */
@@ -876,9 +887,8 @@ describe('requests and transforms of chunks', () => {
 
   /** The names of the files `ssrTransform` ran for since the last call */
   const takeTransformed = () => {
-    const { mock } = vi.mocked(ssrTransform)
-    const names = mock.calls.map(([, , file]) => chunkName(file))
-    vi.mocked(ssrTransform).mockClear()
+    const names = transformSpy.mock.calls.map(([, , file]) => chunkName(file))
+    transformSpy.mockClear()
     return names.sort()
   }
 
