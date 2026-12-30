@@ -659,6 +659,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 )
                 if (
                   !isInNodeModules(rawImporter) &&
+                  !depsOptimizer?.isOptimizedDepFile(rawImporter) &&
                   !attributes &&
                   !hasViteIgnore
                 ) {
@@ -828,7 +829,11 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
               environment.warmupRequest(url)
             }
           } else if (!rawImporter.startsWith(withTrailingSlash(clientDir))) {
-            if (!isInNodeModules(rawImporter) && !hasViteIgnore) {
+            if (
+              !isInNodeModules(rawImporter) &&
+              !depsOptimizer?.isOptimizedDepFile(rawImporter) &&
+              !hasViteIgnore
+            ) {
               this.warn(
                 `\n` +
                   colors.cyan(importerModule.file) +
