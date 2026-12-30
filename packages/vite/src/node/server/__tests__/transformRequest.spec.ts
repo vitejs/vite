@@ -202,7 +202,11 @@ describe('getModuleTypeFromId', () => {
 })
 
 test('does not serve the cached transform of a deleted file', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vite-deleted-file-'))
+  // realpath: the temp dir is behind a symlink on macOS and may use a short
+  // name on Windows, while the module graph keys modules by their real path
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'vite-deleted-file-')),
+  )
   onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
   const file = normalizePath(path.join(root, 'a.js'))
   await fs.writeFile(file, 'export const a = "old"\n')
