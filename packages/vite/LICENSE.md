@@ -88,13 +88,6 @@ Repository: https://github.com/lukeed/polka
 
 ---------------------------------------
 
-## @polka/url
-License: MIT
-By: Luke Edwards
-Repository: https://github.com/lukeed/polka
-
----------------------------------------
-
 ## @rollup/plugin-alias, @rollup/plugin-dynamic-import-vars, @rollup/pluginutils
 License: MIT
 By: Johannes Stein
@@ -1686,10 +1679,10 @@ Repository: https://github.com/paulmillr/readdirp
 
 ---------------------------------------
 
-## resolve.exports, totalist
+## resolve.exports
 License: MIT
 By: Luke Edwards
-Repositories: https://github.com/lukeed/resolve.exports, https://github.com/lukeed/totalist
+Repository: https://github.com/lukeed/resolve.exports
 
 > The MIT License (MIT)
 > 
@@ -1744,13 +1737,6 @@ Repository: http://github.com/ljharb/shell-quote
 > ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, 
 > TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE 
 > SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
----------------------------------------
-
-## sirv
-License: MIT
-By: Luke Edwards
-Repository: https://github.com/lukeed/sirv
 
 ---------------------------------------
 

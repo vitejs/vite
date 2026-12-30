@@ -167,7 +167,7 @@ export interface ConfigEnv {
 }
 
 /**
- * spa: include SPA fallback middleware and configure sirv with `single: true` in preview
+ * spa: include SPA fallback middleware
  *
  * mpa: only include non-SPA HTML middlewares
  *

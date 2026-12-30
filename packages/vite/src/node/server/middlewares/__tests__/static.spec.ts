@@ -1,4 +1,10 @@
-import { describe, expect, test } from 'vitest'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, onTestFinished, test } from 'vitest'
+import { createServer } from '../..'
 import type {
   ResolvedConfig,
   ResolvedEnvironmentOptions,
@@ -173,5 +179,45 @@ describe('isFileLoadingAllowed', () => {
     expect(isFileLoadingAllowed(environmentConfig, `${safeFilePath}?baz`)).toBe(
       false,
     )
+  })
+})
+
+describe('servePublicMiddleware', () => {
+  test('matches the case of a file when the public directory contains a symlink', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-public-'))
+    fs.mkdirSync(path.join(root, 'linked'))
+    fs.writeFileSync(path.join(root, 'linked/file.txt'), 'linked')
+    fs.mkdirSync(path.join(root, 'public'))
+    fs.writeFileSync(path.join(root, 'public/file.txt'), 'public')
+    // a junction needs no extra permission on Windows
+    fs.symlinkSync(
+      path.join(root, 'linked'),
+      path.join(root, 'public/link'),
+      'junction',
+    )
+
+    const vite = await createServer({
+      configFile: false,
+      root,
+      appType: 'custom',
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false, watch: null },
+    })
+    const server = http.createServer(vite.middlewares)
+    onTestFinished(async () => {
+      server.close()
+      server.closeAllConnections()
+      await vite.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const get = (pathname: string) =>
+      fetch(`http://127.0.0.1:${port}${pathname}`)
+
+    expect(await (await get('/file.txt')).text()).toBe('public')
+    expect(await (await get('/link/file.txt')).text()).toBe('linked')
+    expect((await get('/FILE.txt')).status).toBe(404)
+    expect((await get('/LINK/file.txt')).status).toBe(404)
   })
 })
