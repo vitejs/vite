@@ -25,11 +25,15 @@ for (const cacheDir of ['node_modules/.vite', 'custom-cache']) {
         main: 'index.js',
       }),
     )
-    const dynamicImport = 'export const load = (url) => import(url)'
+    const dynamicImport = `
+      export const load = (url) => import(url)
+      export const loadWithOptions = (opts) =>
+        import('https://example.test/module.js', opts)
+    `
     fs.writeFileSync(path.join(depDir, 'index.js'), dynamicImport)
     fs.writeFileSync(
       path.join(root, 'entry.js'),
-      'export { load } from "warn-dep"',
+      'export { load, loadWithOptions } from "warn-dep"',
     )
     fs.writeFileSync(path.join(root, 'own.js'), dynamicImport)
 
@@ -40,6 +44,7 @@ for (const cacheDir of ['node_modules/.vite', 'custom-cache']) {
       configFile: false,
       root,
       cacheDir,
+      experimental: { importAttributes: true },
       customLogger: logger,
       optimizeDeps: { noDiscovery: true, include: ['warn-dep'] },
       server: { port: 0, host: '127.0.0.1', ws: false },
@@ -61,9 +66,17 @@ for (const cacheDir of ['node_modules/.vite', 'custom-cache']) {
       warnings.filter((msg) =>
         msg.includes('The above dynamic import cannot be analyzed'),
       )
+    const optionsWarnings = () =>
+      warnings.filter((msg) =>
+        msg.includes(
+          'Vite cannot statically analyze these dynamic import options',
+        ),
+      )
     expect(importWarnings()).toHaveLength(0)
+    expect(optionsWarnings()).toHaveLength(0)
 
     await server.transformRequest('/own.js')
     expect(importWarnings()).toHaveLength(1)
+    expect(optionsWarnings()).toHaveLength(1)
   })
 }

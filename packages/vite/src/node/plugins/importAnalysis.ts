@@ -659,6 +659,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
                 )
                 if (
                   !isInNodeModules(rawImporter) &&
+                  !depsOptimizer?.isOptimizedDepFile(rawImporter) &&
                   !attributes &&
                   !hasViteIgnore
                 ) {
