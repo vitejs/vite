@@ -8,7 +8,14 @@ import {
   test,
   vi,
 } from 'vitest'
-import { browser, isServe, promiseWithResolvers } from '~utils'
+import {
+  browser,
+  editFile,
+  isServe,
+  promiseWithResolvers,
+  readFile,
+  testDir,
+} from '~utils'
 
 async function createTestServer(config: InlineConfig) {
   const server = await createServer(config)
@@ -163,9 +170,72 @@ describe.runIf(isServe)('full bundle mode fallback page', () => {
         .poll(() => latePage.getAttribute('html', 'data-test-build'))
         .toBe(expectedBuild)
       expect(latePageRequests).toBe(2)
+      // the build that fixed the error sent no update to the first page
+      await expect
+        .poll(() => firstPage.isVisible('vite-error-overlay'))
+        .toBe(false)
       expect(await firstPage.getAttribute('body', 'data-keep-alive')).toBe(
         'yes',
       )
     })
   }
+
+  test('reloads a fallback page that connects after an HMR update', async () => {
+    const buildGate = promiseWithResolvers<void>()
+    let buildCount = 0
+    const server = await createTestServer({
+      root: path.join(testDir, 'late-fallback'),
+      configFile: false,
+      logLevel: 'silent',
+      experimental: { bundledDev: true },
+      server: { port: 0, watch: { usePolling: true, interval: 100 } },
+      plugins: [
+        {
+          name: 'hold-first-build',
+          buildStart: {
+            order: 'pre',
+            async handler() {
+              if (++buildCount === 1) await buildGate.promise
+            },
+          },
+        },
+      ],
+    })
+    onTestFinished(() => buildGate.resolve())
+    await server.listen()
+    const url = server.resolvedUrls!.local[0]
+    const page = await browser.newPage()
+    await page.context().grantPermissions(['local-network-access'])
+    onTestFinished(() => page.close())
+
+    const fallbackResponse = await page.request.get(url)
+    expect(await fallbackResponse.text()).toContain('Bundling in progress')
+    buildGate.resolve()
+    const bundledDev = server.environments.client.bundledDev!
+    await expect.poll(() => bundledDev['initialBuildCompleted']).toBe(true)
+
+    // an HMR update leaves the output stale
+    const mainFile = 'late-fallback/main.js'
+    const original = readFile(mainFile)
+    editFile(mainFile, (code) => code.replace("'first'", "'second'"))
+    onTestFinished(() => editFile(mainFile, () => original))
+    await expect
+      .poll(
+        async () =>
+          (await bundledDev['devEngine'].getBundleState()).hasStaleOutput,
+      )
+      .toBe(true)
+
+    let navigations = 0
+    await page.route(url, async (route) => {
+      if (route.request().isNavigationRequest() && navigations++ === 0) {
+        await route.fulfill({ response: fallbackResponse })
+        return
+      }
+      await route.continue()
+    })
+    await page.goto(url)
+    await expect.poll(() => page.textContent('.app')).toBe('second')
+    expect(navigations).toBe(2)
+  })
 })

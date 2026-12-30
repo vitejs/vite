@@ -146,6 +146,31 @@ export const dotFolder = /* #__PURE__ */ Object.assign({"./.foo/test.ts": __vite
 "
 `;
 
+exports[`fixture > transforms import attributes 1`] = `
+"import * as __vite_glob_0_0 from "./modules/a.ts" with {"type":"text","custom-key":"a\\"b\\\\c\\n"};/* #__PURE__ */ Object.assign({"./modules/a.ts": __vite_glob_0_0
+
+
+})
+
+Object.values(
+  [() => import("./modules/a.ts?custom", { with: {"type":"text","custom-key":"a\\"b\\\\c\\n"} }).then(m => m["default"])
+
+
+
+],
+)
+
+Object.keys(
+  {"./modules/a.ts": 0
+
+
+},
+)
+
+/* #__PURE__ */ Object.assign({"./modules/a.ts": () => import("./modules/a.ts")})
+"
+`;
+
 exports[`fixture > virtual modules 1`] = `
 "/* #__PURE__ */ Object.assign({"/modules/a.ts": () => import("/modules/a.ts"),"/modules/b.ts": () => import("/modules/b.ts"),"/modules/index.ts": () => import("/modules/index.ts")})
 /* #__PURE__ */ Object.assign({"/../fixture-b/a.ts": () => import("/../fixture-b/a.ts"),"/../fixture-b/b.ts": () => import("/../fixture-b/b.ts"),"/../fixture-b/index.ts": () => import("/../fixture-b/index.ts")})

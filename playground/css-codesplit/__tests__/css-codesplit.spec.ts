@@ -39,8 +39,9 @@ test('style order should be consistent when style tag is inserted by JS', async 
 describe.runIf(isBuild)('build', () => {
   test('should remove empty chunk', async () => {
     expect(findAssetFile(/style-.*\.js$/)).toBeUndefined()
-    expect(findAssetFile('main.*.js$')).toMatch(`/* empty css`)
-    expect(findAssetFile('other.*.js$')).toMatch(`/* empty css`)
+    const styleChunkImport = /['"]\.\/style-[^'"]+\.js['"]/
+    expect(findAssetFile(/^main-.*\.js$/)).not.toMatch(styleChunkImport)
+    expect(findAssetFile(/^other-.*\.js$/)).not.toMatch(styleChunkImport)
     expect(findAssetFile(/async-[-\w]{8}\.js$/)).toBeUndefined()
 
     const assets = listAssets()
@@ -51,7 +52,6 @@ describe.runIf(isBuild)('build', () => {
 
   test('should remove empty chunk, HTML without JS', async () => {
     const sharedCSSWithJSChunk = findAssetFile('shared-css-with-js.*.js$')
-    expect(sharedCSSWithJSChunk).toMatch(`/* empty css`)
     // there are functions and modules in the src code that should be tree-shaken
     expect(sharedCSSWithJSChunk).not.toMatch('function')
     expect(sharedCSSWithJSChunk).not.toMatch(/import(?!\s*".\/modulepreload)/)

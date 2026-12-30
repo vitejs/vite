@@ -241,7 +241,7 @@ export function oxcResolvePlugin(
             ? options.noExternal
             : [options.noExternal]
 
-        const plugin = viteResolvePlugin({
+        const plugin: Plugin = viteResolvePlugin({
           tsconfig: partialEnv.config.tsconfig,
           resolveOptions: {
             isBuild: options.isBuild,
@@ -367,7 +367,7 @@ export function oxcResolvePlugin(
               }
             : {}),
         })
-        ;(plugin as Plugin).perEnvironmentWatchChangeDuringDev = true
+        plugin.perEnvironmentWatchChangeDuringDev = true
         return plugin
       },
     ),
@@ -399,7 +399,7 @@ function optimizerResolvePlugin(
           ],
         },
       },
-      async handler(id, importer, resolveOpts) {
+      async handler(id, _importer, resolveOpts) {
         // The resolve plugin is used for createIdResolver and the depsOptimizer should be
         // disabled in that case, so deps optimization is opt-in when creating the plugin.
         const depsOptimizer =
@@ -410,6 +410,7 @@ function optimizerResolvePlugin(
           return
         }
 
+        const importer = resolveOpts.importerRawId
         const options: InternalResolveOptions = {
           isRequire: resolveOpts.kind === 'require-call',
           ...this.environment.config.resolve,
@@ -458,6 +459,7 @@ function optimizerResolvePlugin(
             if (
               asSrc &&
               !options.scan &&
+              !Object.keys(resolveOpts.attributes).length &&
               (res = await tryOptimizedResolve(
                 depsOptimizer,
                 id,

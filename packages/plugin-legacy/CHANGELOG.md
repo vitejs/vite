@@ -1,3 +1,8 @@
+## <small>[8.2.7](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.6...plugin-legacy%408.2.7) (2026-12-22)</small>
+### Bug Fixes
+
+* **legacy:** avoid DOM clobbering ([#24561](https://github.com/vitejs/vite/issues/24561)) ([061db53](https://github.com/vitejs/vite/commit/061db53fb84fc41c89e07aa4d1b598ca78c22cee))
+
 ## <small>[8.2.6](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.5...plugin-legacy%408.2.6) (2026-12-21)</small>
 ### Bug Fixes
 

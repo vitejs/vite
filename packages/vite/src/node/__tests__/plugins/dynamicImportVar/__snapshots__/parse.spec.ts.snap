@@ -14,6 +14,10 @@ exports[`parse positives > basic 1`] = `"__variableDynamicImportRuntimeHelper((i
 
 exports[`parse positives > with ../ and itself 1`] = `"__variableDynamicImportRuntimeHelper((import.meta.glob("../dynamicImportVar/*.js")), \`./\${name}.js\`)"`;
 
+exports[`parse positives > with import attributes 1`] = `"__variableDynamicImportRuntimeHelper((import.meta.glob("./mods/*.js", {"with":{"type":"text"}})), \`./mods/\${base}.js\`)"`;
+
+exports[`parse positives > with import attributes and query 1`] = `"__variableDynamicImportRuntimeHelper((import.meta.glob("./mods/*.js", {"query":"?raw","import":"*","with":{"type":"text","custom-key":"a\\"b\\\\c\\n"}})), \`./mods/\${base}.js\`)"`;
+
 exports[`parse positives > with multi ../ and itself 1`] = `"__variableDynamicImportRuntimeHelper((import.meta.glob("../../plugins/dynamicImportVar/*.js")), \`./\${name}.js\`)"`;
 
 exports[`parse positives > with query 1`] = `"__variableDynamicImportRuntimeHelper((import.meta.glob("./mods/*.js", {"query":"?foo=bar"})), \`./mods/\${base}.js\`)"`;

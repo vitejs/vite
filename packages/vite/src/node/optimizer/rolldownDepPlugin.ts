@@ -1,6 +1,11 @@
 import path from 'node:path'
 import MagicString from 'magic-string'
-import type { ImportKind, Plugin, RolldownPlugin } from 'rolldown'
+import type {
+  ImportKind,
+  Plugin,
+  ResolveIdExtraOptions,
+  RolldownPlugin,
+} from 'rolldown'
 import { exactRegex, prefixRegex } from 'rolldown/filter'
 import { stripLiteral } from 'strip-literal'
 import { cleanUrl, isWindows } from '../../shared/utils'
@@ -119,7 +124,11 @@ export function rolldownDepPlugin(
     return resolver(environment, id, _importer)
   }
 
-  const resolveResult = (id: string, resolved: string, kind: ImportKind) => {
+  const resolveResult = (
+    id: string,
+    resolved: string,
+    { attributes, kind }: ResolveIdExtraOptions,
+  ) => {
     // An exact browser-external id is an explicit browser:false mapping.
     // Suffixed ids are unsupported Node builtins and still need the warning.
     if (resolved === browserExternalId) {
@@ -135,7 +144,7 @@ export function rolldownDepPlugin(
         id: optionalPeerDepNamespace + resolved,
       }
     }
-    if (allExternalTypesReg.test(resolved)) {
+    if (attributes.type === undefined && allExternalTypesReg.test(resolved)) {
       return resolveAssets(resolved, kind)
     }
     if (isBuiltin(environment.config.resolve.builtins, resolved)) {
@@ -174,8 +183,7 @@ export function rolldownDepPlugin(
       // See #8459 for more details about this require-import conversion
       resolveId: {
         filter: { id: allExternalTypesReg },
-        async handler(id, importer, options) {
-          const kind = options.kind
+        async handler(id, importer, { attributes, kind }) {
           // if the prefix exist, it is already converted to `import`, so set `external: true`
           if (id.startsWith(convertedExternalPrefix)) {
             return {
@@ -189,7 +197,7 @@ export function rolldownDepPlugin(
             // `resolved` can be javascript even when `id` matches `allExternalTypes`
             // due to cjs resolution (e.g. require("./test.pdf") for "./test.pdf.js")
             // or package name (e.g. import "some-package.pdf")
-            if (JS_TYPES_RE.test(resolved)) {
+            if (attributes.type !== undefined || JS_TYPES_RE.test(resolved)) {
               return {
                 // normalize to \\ on windows for esbuild/rolldown behavior difference: https://github.com/sapphi-red-repros/rolldown-esbuild-path-normalization
                 id: isWindows ? resolved.replaceAll('/', '\\') : resolved,
@@ -252,7 +260,7 @@ export function rolldownDepPlugin(
           // use vite's own resolver
           const resolved = await resolve(id, importer, kind)
           if (resolved) {
-            return resolveResult(id, resolved, kind)
+            return resolveResult(id, resolved, options)
           }
         },
       },
@@ -327,7 +335,8 @@ export function rolldownDepPlugin(
         filter: {
           code: assetImportMetaUrlRE,
         },
-        handler(code, id) {
+        handler(code, id, { attributes }) {
+          if (attributes.type !== undefined) return
           let s: MagicString | undefined
           const re = new RegExp(assetImportMetaUrlRE)
           const cleanString = stripLiteral(code)
@@ -420,14 +429,14 @@ export function rolldownCjsExternalPlugin(
     name: 'cjs-external',
     resolveId: {
       filter: { id: [prefixRegex(nonFacadePrefix), filter] },
-      async handler(id, importer, options) {
+      async handler(id, importer, { kind }) {
         if (id.startsWith(nonFacadePrefix)) {
           return {
             id: id.slice(nonFacadePrefix.length),
             external: 'absolute',
           }
         }
-        if (options.kind === 'require-call') {
+        if (kind === 'require-call') {
           // A missing optional peer must throw when require() runs, not when
           // an eager ESM facade is evaluated. Reuse the pre-bundler's CJS stub
           // so the dependency's try/catch can still select its fallback.

@@ -140,8 +140,11 @@ export class DevEnvironment extends BaseEnvironment {
 
     this._pendingRequests = new Map()
 
-    this.moduleGraph = new EnvironmentModuleGraph(name, (url: string) =>
-      this.pluginContainer!.resolveId(url, undefined),
+    this.moduleGraph = new EnvironmentModuleGraph(
+      name,
+      (url, attributes) =>
+        this.pluginContainer.resolveId(url, undefined, { attributes }),
+      config.experimental.importAttributes,
     )
 
     this._crawlEndFinder = setupOnCrawlEnd()
@@ -173,11 +176,11 @@ export class DevEnvironment extends BaseEnvironment {
             : { type: 'RegExp', source: builtin.source, flags: builtin.flags },
         )
       },
-      resetBundledDevClient: async (oldClientId, newClientId) => {
+      resetBundledDevClient: async () => {
         if (!this.bundledDev) {
           throw new Error('bundled dev is not enabled in this environment')
         }
-        await this.bundledDev.resetClient(oldClientId, newClientId)
+        await this.bundledDev.resetClient()
       },
     })
 
@@ -317,8 +320,10 @@ export class DevEnvironment extends BaseEnvironment {
     }
   }
 
-  transformRequest(url: string): Promise<TransformResult | null> {
-    return transformRequest(this, url, { skipFsCheck: this._skipFsCheck })
+  transformRequest(moduleUrl: string): Promise<TransformResult | null> {
+    return transformRequest(this, moduleUrl, {
+      skipFsCheck: this._skipFsCheck,
+    })
   }
 
   async warmupRequest(url: string): Promise<void> {
