@@ -21,6 +21,7 @@ import {
   isParentDirectory,
   isSameFilePath,
   normalizePath,
+  shouldServeFile,
   urlRE,
 } from '../../utils'
 import type { DevEnvironment } from '../environment'
@@ -74,7 +75,8 @@ export function servePublicMiddleware(
   server: ViteDevServer,
   publicFiles?: Set<string>,
 ): Connect.NextHandleFunction {
-  const findFile = createFileFinder(server.config.publicDir)
+  const publicDir = path.resolve(server.config.publicDir)
+  const findFile = createFileFinder(publicDir)
 
   const toFilePath = (url: string) => {
     let filePath = cleanUrl(url)
@@ -104,7 +106,11 @@ export function servePublicMiddleware(
       return next()
     }
     const file = findFile(filePath)
-    if (!file) return next()
+    // without `publicFiles` (a symlink in `publicDir`), the file system may have
+    // ignored the case
+    if (!file || (!publicFiles && !shouldServeFile(file.path, publicDir))) {
+      return next()
+    }
     sendStaticFile(server, req, res, next, file)
   }
 }
