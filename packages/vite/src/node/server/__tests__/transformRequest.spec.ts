@@ -200,3 +200,30 @@ describe('getModuleTypeFromId', () => {
     })
   }
 })
+
+test('does not serve the cached transform of a deleted file', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vite-deleted-file-'))
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+  const file = normalizePath(path.join(root, 'a.js'))
+  await fs.writeFile(file, 'export const a = "old"\n')
+
+  const server = await createTestServer({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null, ws: false },
+  })
+  const environment = server.environments.ssr
+
+  const before = await environment.transformRequest('/a.js')
+  expect(before?.code).toContain('"old"')
+
+  // what the watcher's `unlink` handler does for every environment
+  await fs.rm(file)
+  environment.moduleGraph.onFileDelete(file)
+
+  await expect(environment.transformRequest('/a.js')).rejects.toMatchObject({
+    code: 'ERR_LOAD_URL',
+  })
+})
