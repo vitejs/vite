@@ -1,16 +1,11 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import fsp from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import { createRequire, isBuiltin, Module } from 'node:module'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
-import { inspect, isDeepStrictEqual, promisify } from 'node:util'
-import {
-  getEnv,
-  ignoreInput,
-  ignoreOutput,
-} from '@voidzero-dev/vite-task-client'
+import { inspect, isDeepStrictEqual } from 'node:util'
+import { getEnv } from '@voidzero-dev/vite-task-client'
 import { freshImport } from 'fresh-import'
 import colors from 'picocolors'
 import picomatch from 'picomatch'
@@ -21,6 +16,7 @@ import {
   type PluginContextMeta,
   type RolldownOptions,
   type RolldownOutput,
+  type SourceMap,
   rolldown,
 } from 'rolldown'
 import type { Alias, AliasOptions } from '#dep-types/alias'
@@ -29,9 +25,18 @@ import type {
   ResolvedDevToolsConfig,
 } from '#types/internal/devtoolsOptions'
 import {
+  ssrDynamicImportKey,
+  ssrExportAllKey,
+  ssrExportNameKey,
+  ssrImportKey,
+  ssrImportMetaKey,
+} from '../module-runner/constants'
+import {
   createImportMetaResolver,
   importMetaResolveWithCustomHookString,
 } from '../module-runner/importMetaResolver'
+import type { DefineImportMetadata } from '../shared/ssrTransform'
+import { analyzeImportedModDifference } from '../shared/ssrTransform'
 import { withTrailingSlash } from '../shared/utils'
 import type { AnymatchFn } from '../types/anymatch'
 import type { HtmlAssetSource } from './assetSource'
@@ -77,7 +82,7 @@ import { nodeResolveWithVite } from './nodeResolve'
 import type { DepOptimizationOptions } from './optimizer'
 import { convertEsbuildPluginToRolldownPlugin } from './optimizer/pluginConverter'
 import type { PackageCache } from './packages'
-import { findNearestNodeModules, findNearestPackageData } from './packages'
+import { findNearestPackageData } from './packages'
 import { resolveEnvironmentPlugins } from './plugin'
 import type {
   FalsyPlugin,
@@ -118,10 +123,12 @@ import {
   basePluginContextMeta,
 } from './server/pluginContainer'
 import { SafeModulePaths } from './server/safeModulePaths'
+import { genSourceMapUrl } from './server/sourcemap'
 import type { WebSocketServer } from './server/ws'
 import type { ResolvedSSROptions, SSROptions } from './ssr'
 import { resolveSSROptions, ssrConfigDefaults } from './ssr'
 import { runnerImport } from './ssr/runnerImport'
+import { ssrTransform } from './ssr/ssrTransform'
 import type { RequiredExceptFor } from './typeUtils'
 import {
   arraify,
@@ -152,7 +159,6 @@ import {
 export type { ResolvedDevToolsConfig }
 
 const debug = createDebugger('vite:config', { depth: 10 })
-const promisifiedRealpath = promisify(fs.realpath)
 const SYMBOL_RESOLVED_CONFIG: unique symbol = Symbol('vite:resolved-config')
 
 export interface ConfigEnv {
@@ -2586,6 +2592,7 @@ async function bundleAndLoadConfigFile(
   const userConfig = await loadConfigFromBundledFile(
     resolvedPath,
     bundled.code,
+    bundled.map,
     isESM,
   )
 
@@ -2610,6 +2617,7 @@ export async function bundleConfigFile(
   isESM: boolean,
 ): Promise<{
   code: string
+  map: SourceMap | null
   dependencies: string[]
   nativeIncompatibilities: NativeConfigIncompatibility[]
 }> {
@@ -2778,6 +2786,7 @@ export async function bundleConfigFile(
 
   return {
     code: entryChunk.code,
+    map: entryChunk.map,
     // exclude `\x00rolldown/runtime.js`
     dependencies: [...allModules].filter((m) => !m.startsWith('\0')),
     nativeIncompatibilities,
@@ -2811,81 +2820,74 @@ interface NodeModuleWithCompile extends NodeModule {
   _compile(code: string, filename: string): any
 }
 
-const _require = createRequire(/** #__KEEP__ */ import.meta.url)
+/**
+ * Run the bundled config as a function instead of importing it. Node.js never evicts
+ * modules, so the plugins of every previous config, and the dev servers they hold on
+ * to, would stay in memory after a restart.
+ */
 async function loadConfigFromBundledFile(
   fileName: string,
   bundledCode: string,
+  bundledMap: SourceMap | null,
   isESM: boolean,
-): Promise<UserConfigExport> {
-  // for esm, before we can register loaders without requiring users to run node
-  // with --experimental-loader themselves, we have to do a hack here:
-  // write it to disk, load it with native Node ESM, then delete the file.
-  if (isESM) {
-    // Storing the bundled file in node_modules/ is avoided for Deno
-    // because Deno only supports Node.js style modules under node_modules/
-    // and configs with `npm:` import statements will fail when executed.
-    const nodeModulesDir =
-      typeof process.versions.deno === 'string'
-        ? undefined
-        : findNearestNodeModules(path.dirname(fileName))
-
-    let viteTempDir = nodeModulesDir
-      ? path.resolve(nodeModulesDir, '.vite-temp')
-      : undefined
-    if (viteTempDir) {
-      try {
-        await fsp.mkdir(viteTempDir, {
-          recursive: true,
-        })
-      } catch (e) {
-        if (e.code === 'EACCES') {
-          // If there is no access permission, a temporary configuration file is created by default.
-          viteTempDir = undefined
-        } else {
-          throw e
-        }
-      }
-    }
-    const hash = `timestamp-${Date.now()}-${Math.random().toString(16).slice(2)}`
-    const tempFileName = viteTempDir
-      ? path.resolve(viteTempDir, `${path.basename(fileName)}.${hash}.mjs`)
-      : `${fileName}.${hash}.mjs`
-
-    // Tell Vite Task to ignore node_modules/.vite-temp or the temp config file,
-    // so the read-write of this path doesn't affect the cache fingerprints.
-    const pathToIgnore = viteTempDir ?? tempFileName
-    ignoreInput(pathToIgnore)
-    ignoreOutput(pathToIgnore)
-    await fsp.writeFile(tempFileName, bundledCode)
-    try {
-      return (await import(pathToFileURL(tempFileName).href)).default
-    } finally {
-      fs.unlink(tempFileName, () => {}) // Ignore errors
-    }
-  }
-  // for cjs, we can register a custom loader via `_require.extensions`
-  else {
-    const extension = path.extname(fileName)
-    // We don't use fsp.realpath() here because it has the same behaviour as
-    // fs.realpath.native. On some Windows systems, it returns uppercase volume
-    // letters (e.g. "C:\") while the Node.js loader uses lowercase volume letters.
-    // See https://github.com/vitejs/vite/issues/12923
-    const realFileName = await promisifiedRealpath(fileName)
-    const loaderExt = extension in _require.extensions ? extension : '.js'
-    const defaultLoader = _require.extensions[loaderExt]!
-    _require.extensions[loaderExt] = (module: NodeModule, filename: string) => {
-      if (filename === realFileName) {
-        ;(module as NodeModuleWithCompile)._compile(bundledCode, filename)
-      } else {
-        defaultLoader(module, filename)
-      }
-    }
-    // clear cache in case of server restart
-    delete _require.cache[_require.resolve(fileName)]
-    const raw = _require(fileName)
-    _require.extensions[loaderExt] = defaultLoader
+): Promise<UserConfigExport | undefined> {
+  if (!isESM) {
+    // `require` resolves symlinks. Not using `fs.realpath.native` because it can change
+    // the case of the volume letter on Windows (#12923)
+    fileName = fs.realpathSync(fileName)
+    const module = new Module(fileName) as NodeModuleWithCompile
+    module.filename = fileName
+    module.paths = createRequire(fileName).resolve.paths('_') ?? []
+    module._compile(bundledCode, fileName)
+    const raw = module.exports
     return raw.__esModule ? raw.default : raw
   }
+
+  const importModule = (id: string, options?: ImportCallOptions) => {
+    // only imports that aren't statically analyzable are still unresolved here
+    if (id[0] === '.') {
+      id = new URL(id, pathToFileURL(fileName)).href
+    } else if (path.isAbsolute(id)) {
+      id = pathToFileURL(id).href
+    } else if (!isBuiltin(id) && !URL.canParse(id)) {
+      const resolved = nodeResolveWithVite(id, fileName, {
+        root: path.dirname(fileName),
+      })
+      if (resolved) id = pathToFileURL(resolved).href
+    }
+    return import(id, options)
+  }
+
+  const result = (await ssrTransform(
+    // a hashbang is only valid at the start of a file
+    bundledCode.replace(/^#!.*/, ''),
+    bundledMap,
+    fileName,
+    bundledCode,
+  ))!
+  // `new AsyncFunction` would add lines in front of the code, which breaks source maps
+  // oxlint-disable-next-line no-eval
+  const run = (0, eval)(
+    `(async (${ssrImportKey}, ${ssrDynamicImportKey}, ${ssrExportNameKey}, ${ssrExportAllKey}, ${ssrImportMetaKey}) => {"use strict";${result.code}\n})\n` +
+      `//# sourceMappingURL=${genSourceMapUrl(result.map as SourceMap)}\n` +
+      `//# sourceURL=${pathToFileURL(fileName).href}.bundled.mjs`,
+  )
+
+  let config: (() => UserConfigExport) | undefined
+  await run(
+    async (id: string, metadata?: DefineImportMetadata) => {
+      const module = await importModule(id)
+      analyzeImportedModDifference(module, id, 'module', metadata)
+      return module
+    },
+    importModule,
+    (name: string, getter: () => UserConfigExport) => {
+      if (name === 'default') config = getter
+    },
+    () => {},
+    import.meta,
+  )
+  return config?.()
 }
 
 async function runConfigHook(
