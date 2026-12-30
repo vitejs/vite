@@ -315,7 +315,37 @@ A user may choose to deploy in three different paths:
 - The generated hashed assets (JS, CSS, and other file types like images)
 - The copied [public files](assets.md#the-public-directory)
 
-A single static [base](#public-base-path) isn't enough in these scenarios. Vite provides experimental support for advanced base options during build, using `experimental.renderBuiltUrl`.
+A single static [base](#public-base-path) isn't enough in these scenarios. The experimental `renderBuiltUrl` plugin hook can change built URLs during the build.
+
+```ts twoslash
+import type { Plugin } from 'vite'
+
+const publicCdn: Plugin = {
+  name: 'public-cdn',
+  renderBuiltUrl: {
+    filter: { type: ['public'] },
+    handler(specifier) {
+      if (specifier.type === 'url') {
+        return {
+          type: 'url',
+          value: {
+            ...specifier.value,
+            protocol: 'https:',
+            hostname: 'cdn.example.com',
+          },
+        }
+      }
+      return specifier
+    },
+  },
+}
+```
+
+Each matching hook receives the result of the preceding hook. The hook context exposes the current build environment as `this.environment`. URL pathnames and fragments use their URL-encoded form. Use `searchParams` to read and update query parameters.
+
+Use `static-import` to filter for imports and re-exports between emitted chunks, and `dynamic-import` for literal dynamic imports between emitted chunks. Vite carries the rewritten specifiers through to module preloads and the generated chunk import map. In JavaScript, `hostId` is the output chunk's filename and may still contain hash placeholders.
+
+Vite also supports the `experimental.renderBuiltUrl` config option. When configured, it takes precedence over the plugin hook.
 
 ```ts twoslash
 import type { UserConfig } from 'vite'
@@ -361,3 +391,6 @@ experimental: {
 ```
 
 Note that the `filename` passed is a decoded URL, and if the function returns a URL string, it should also be decoded. Vite will handle the encoding automatically when rendering the URLs. If an object with `runtime` is returned, encoding should be handled yourself where needed as the runtime code will be rendered as is.
+
+For JavaScript preload dependencies, `filename` and `hostId` may contain hash placeholders from Rolldown such as `!~{001}~`. Preserve these placeholders when returning a URL or runtime expression that uses those paths.
+Vite accepts both literal placeholders and placeholders with percent-encoded braces, such as `!~%7B001%7D~` or `!~%7b001%7d~`, and resolves both forms to the final hashes.

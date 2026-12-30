@@ -1,3 +1,40 @@
+## <small>[8.2.7](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.6...plugin-legacy%408.2.7) (2026-12-22)</small>
+### Bug Fixes
+
+* **legacy:** avoid DOM clobbering ([#24561](https://github.com/vitejs/vite/issues/24561)) ([061db53](https://github.com/vitejs/vite/commit/061db53fb84fc41c89e07aa4d1b598ca78c22cee))
+
+## <small>[8.2.6](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.5...plugin-legacy%408.2.6) (2026-12-21)</small>
+### Bug Fixes
+
+* **build:** escape inline chunk import maps ([#24392](https://github.com/vitejs/vite/issues/24392)) ([b021d81](https://github.com/vitejs/vite/commit/b021d811b97b565993924d8711a1162926ad4d52))
+* **deps:** update all non-major dependencies ([#24431](https://github.com/vitejs/vite/issues/24431)) ([694a698](https://github.com/vitejs/vite/commit/694a698c9a8fb92dadbe17999474f5b4aa6a7339))
+* **deps:** update all non-major dependencies ([#24529](https://github.com/vitejs/vite/issues/24529)) ([034c7fc](https://github.com/vitejs/vite/commit/034c7fc2648c9d7a4fa3eb38fab4839cb53a2655))
+* **deps:** update rolldown-related dependencies ([#24432](https://github.com/vitejs/vite/issues/24432)) ([9a95c18](https://github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))
+
+### Miscellaneous Chores
+
+* **deps:** update rolldown-related dependencies ([#24528](https://github.com/vitejs/vite/issues/24528)) ([6b1b977](https://github.com/vitejs/vite/commit/6b1b9770f7c99de3742e80e382eae2f5958a376a))
+
+## <small>[8.2.5](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.4...plugin-legacy%408.2.5) (2026-12-10)</small>
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#24027](https://github.com/vitejs/vite/issues/24027)) ([a13aa04](https://github.com/vitejs/vite/commit/a13aa045d1cf2a28e9a5dd2bcb008236f4eaf19a))
+* **deps:** update all non-major dependencies ([#24103](https://github.com/vitejs/vite/issues/24103)) ([c11a671](https://github.com/vitejs/vite/commit/c11a671c2af3a0fa8db8345e684798a91fa105d7))
+* **deps:** update all non-major dependencies ([#24190](https://github.com/vitejs/vite/issues/24190)) ([87d8a5a](https://github.com/vitejs/vite/commit/87d8a5a96f048ae3bbcd2d19e0449d176e636107))
+* **deps:** update all non-major dependencies ([#24252](https://github.com/vitejs/vite/issues/24252)) ([781d558](https://github.com/vitejs/vite/commit/781d55843e9a51d324a844b66c6e485d14a9a22c))
+* **deps:** update all non-major dependencies ([#24335](https://github.com/vitejs/vite/issues/24335)) ([98c7103](https://github.com/vitejs/vite/commit/98c71031821fe664ba8de27f24c2277d0e689c4e))
+* **deps:** update rolldown-related dependencies ([#24028](https://github.com/vitejs/vite/issues/24028)) ([a1b813b](https://github.com/vitejs/vite/commit/a1b813be91d48b0a978aaacab875b274770d7bf4))
+* **deps:** update rolldown-related dependencies ([#24341](https://github.com/vitejs/vite/issues/24341)) ([4d017ed](https://github.com/vitejs/vite/commit/4d017ed3ff294b07718a0450f6c29e9ef3110ca8))
+* **legacy:** lower CSS to legacy target ([#24382](https://github.com/vitejs/vite/issues/24382)) ([ff9a3d6](https://github.com/vitejs/vite/commit/ff9a3d6c526fceb9026e4940d92a97c217ee07b5))
+
+### Performance Improvements
+
+* **legacy:** skip rewriting unchanged modern chunks ([#24277](https://github.com/vitejs/vite/issues/24277)) ([6c68fe9](https://github.com/vitejs/vite/commit/6c68fe964263fcab977813252d9b9d1b8ef9aada))
+
+### Miscellaneous Chores
+
+* enable vitest plugin in Oxlint ([#24052](https://github.com/vitejs/vite/issues/24052)) ([ce979e4](https://github.com/vitejs/vite/commit/ce979e4c4be5f48c5862445ef124d863853e39b1))
+
 ## <small>[8.2.4](https://github.com/vitejs/vite/compare/plugin-legacy%408.2.3...plugin-legacy%408.2.4) (2026-11-05)</small>
 ### Bug Fixes
 

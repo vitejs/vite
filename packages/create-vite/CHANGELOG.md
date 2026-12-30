@@ -1,3 +1,27 @@
+## <small>[9.4.2](https://github.com/vitejs/vite/compare/create-vite%409.4.1...create-vite%409.4.2) (2026-12-21)</small>
+### Features
+
+* **create-vite:** update to TypeScript 7.1 ([#24542](https://github.com/vitejs/vite/issues/24542)) ([3c8690f](https://github.com/vitejs/vite/commit/3c8690f784171d4627e567d5f4718788c54389f5))
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#24529](https://github.com/vitejs/vite/issues/24529)) ([034c7fc](https://github.com/vitejs/vite/commit/034c7fc2648c9d7a4fa3eb38fab4839cb53a2655))
+* **deps:** update rolldown-related dependencies ([#24432](https://github.com/vitejs/vite/issues/24432)) ([9a95c18](https://github.com/vitejs/vite/commit/9a95c1878fb46f888150c3e456dfade2e2c5cc83))
+
+### Miscellaneous Chores
+
+* **deps:** update rolldown-related dependencies ([#24528](https://github.com/vitejs/vite/issues/24528)) ([6b1b977](https://github.com/vitejs/vite/commit/6b1b9770f7c99de3742e80e382eae2f5958a376a))
+
+## <small>[9.4.1](https://github.com/vitejs/vite/compare/create-vite%409.4.0...create-vite%409.4.1) (2026-12-14)</small>
+### Bug Fixes
+
+* **create-vite:** type the Svelte JS mount target ([#24351](https://github.com/vitejs/vite/issues/24351)) ([2b68154](https://github.com/vitejs/vite/commit/2b68154375ca367c85166c3d4c7b6f36e10c2cc9))
+* **deps:** update all non-major dependencies ([#24252](https://github.com/vitejs/vite/issues/24252)) ([781d558](https://github.com/vitejs/vite/commit/781d55843e9a51d324a844b66c6e485d14a9a22c))
+* **deps:** update all non-major dependencies ([#24335](https://github.com/vitejs/vite/issues/24335)) ([98c7103](https://github.com/vitejs/vite/commit/98c71031821fe664ba8de27f24c2277d0e689c4e))
+* **deps:** update all non-major dependencies ([#24431](https://github.com/vitejs/vite/issues/24431)) ([694a698](https://github.com/vitejs/vite/commit/694a698c9a8fb92dadbe17999474f5b4aa6a7339))
+* **deps:** update rolldown-related dependencies ([#24341](https://github.com/vitejs/vite/issues/24341)) ([4d017ed](https://github.com/vitejs/vite/commit/4d017ed3ff294b07718a0450f6c29e9ef3110ca8))
+* fallback to non-wasm es-module-lexer if wasm simd is not available ([#24234](https://github.com/vitejs/vite/issues/24234)) ([fe22a73](https://github.com/vitejs/vite/commit/fe22a738265a85ca063572b4159a4d4b7c2c125b))
+
 ## [9.4.0](https://github.com/vitejs/vite/compare/create-vite%409.3.4...create-vite%409.4.0) (2026-11-26)
 ### Features
 

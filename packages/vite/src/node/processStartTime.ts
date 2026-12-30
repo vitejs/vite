@@ -30,7 +30,10 @@ export async function getProcessStartTime(
       try {
         const { getProcessStartTime } =
           await import('napi-windows-process-start-time')
-        return getProcessStartTime(pid) ?? undefined
+        const startTime = getProcessStartTime(pid)
+        if (startTime != null) return startTime
+        // null also covers processes inaccessible to OpenProcess (e.g.
+        // svchost.exe); the WMI query below can still read them.
       } catch (error) {
         // The optional native addon may be missing or unsupported.
         debug?.(
@@ -46,7 +49,7 @@ export async function getProcessStartTime(
             '-NoProfile',
             '-NonInteractive',
             '-Command',
-            `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+            `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CreationDate.ToUniversalTime().Ticks`,
           ]
         : ['-p', String(pid), '-o', 'lstart='],
       {

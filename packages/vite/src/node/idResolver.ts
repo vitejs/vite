@@ -70,8 +70,6 @@ export function createIdResolver(
               preferRelative: false,
               tryIndex: true,
               ...options,
-              // Ignore sideEffects and other computations as we only need the id
-              idOnly: true,
             },
             environment.config,
             true,

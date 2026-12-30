@@ -1,5 +1,7 @@
+import path from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import {
+  browserErrors,
   browserLogs,
   editFile,
   getColor,
@@ -8,6 +10,7 @@ import {
   isServe,
   page,
   readFile,
+  rootDir,
   serverLogs,
   untilBrowserLogAfter,
   viteServer,
@@ -281,6 +284,16 @@ describe.runIf(isServe)('SPA fallback', () => {
     expect(content).toContain('Transformed')
     expect(content).not.toContain('This is test.js')
   })
+
+  test('serves the SPA for a route that matches a filesystem root directory', async () => {
+    // #24240 reproduces with an HTML request without Sec-Fetch-Dest: document.
+    const [directory] = path
+      .relative(path.parse(rootDir).root, rootDir)
+      .split(path.sep)
+    const response = await fetchHtml(`/${encodeURIComponent(directory)}`)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('index.html (fallback)')
+  })
 })
 
 describe.runIf(!isBundled)('invalid', () => {
@@ -339,6 +352,100 @@ describe.runIf(!isBundled)('invalid', () => {
     const stack = await newErrorOverlay.$$eval('.stack', (m) => m[0].innerHTML)
     expect(stack).toMatch(/^Error: someError/)
   })
+
+  test('copy error button appears on hover and copies error', async () => {
+    await untilBrowserLogAfter(
+      () => page.goto(viteTestUrl + '/invalid.html'),
+      /connected/,
+    )
+
+    const initialOverlay = await page.waitForSelector('vite-error-overlay')
+    const hiddenPromise = initialOverlay.waitForElementState('hidden')
+    await page.keyboard.press('Escape')
+    await hiddenPromise
+
+    const frame = '1 | const a =\n  |          ^\n'
+    const stack = 'Error: some error\n    at someMethod (/some/file.ts:1:2)'
+    viteServer.environments.client.hot.send({
+      type: 'error',
+      err: {
+        plugin: 'test-plugin',
+        message: 'some error',
+        loc: { file: '/some/file.ts', line: 1, column: 2 },
+        frame,
+        stack,
+      },
+    })
+
+    const overlay = page.locator('vite-error-overlay')
+    await overlay.waitFor({ state: 'visible' })
+    const overlayWindow = overlay.locator('.window')
+    const copyBtn = overlay.locator('.copy-button')
+
+    await page.mouse.move(0, 0)
+    await expect
+      .poll(() => copyBtn.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe('0')
+
+    await overlayWindow.hover()
+    await expect
+      .poll(() => copyBtn.evaluate((el) => getComputedStyle(el).opacity))
+      .toBe('1')
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await copyBtn.click()
+
+    await expect
+      .poll(() => copyBtn.evaluate((el) => el.classList.contains('copied')))
+      .toBe(true)
+    expect(await overlay.isVisible()).toBe(true)
+
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.replaceAll('\r\n', '\n')).toBe(
+      [
+        '[plugin:test-plugin]',
+        'some error',
+        '/some/file.ts:1:2',
+        frame.trim(),
+        stack,
+      ].join('\n\n'),
+    )
+  })
+
+  for (const [outcome, fallbackResult] of [
+    ['shows Copied when the fallback succeeds', true],
+    ['keeps Copy error when the fallback returns false', false],
+    ['keeps Copy error when the fallback throws', 'throw'],
+  ] as const) {
+    test(outcome, async () => {
+      await page.goto(viteTestUrl + '/invalid.html')
+      const copyButton = page.locator('vite-error-overlay .copy-button')
+      await copyButton.waitFor()
+      browserErrors.length = 0
+      await page.evaluate((fallbackResult) => {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          value: () =>
+            Promise.reject(
+              new DOMException('Clipboard denied', 'NotAllowedError'),
+            ),
+        })
+        document.execCommand = () => {
+          if (fallbackResult === 'throw') {
+            throw new DOMException('Copy failed')
+          }
+          return fallbackResult
+        }
+      }, fallbackResult)
+
+      await copyButton.click()
+
+      expect(await copyButton.getAttribute('aria-label')).toBe(
+        fallbackResult === true ? 'Copied' : 'Copy error',
+      )
+      expect(await page.locator('textarea').count()).toBe(0)
+      expect(browserErrors).toStrictEqual([])
+    })
+  }
 
   test('should reload when fixed', async () => {
     await untilBrowserLogAfter(

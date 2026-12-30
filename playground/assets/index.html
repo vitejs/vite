@@ -324,6 +324,9 @@
 <h2>?url import with css</h2>
 <code class="url-css"></code>
 
+<h2>?url import HMR</h2>
+<code class="query-hmr-url"></code>
+
 <h2>new URL('...', import.meta.url)</h2>
 <img class="import-meta-url-img" />
 <code class="import-meta-url"></code>
@@ -639,6 +642,12 @@
 
   import cssUrl from './css/icons.css?url'
   text('.url-css', cssUrl)
+
+  import queryHmrUrl from './nested/query-hmr-url.png?url'
+  text('.query-hmr-url', queryHmrUrl)
+  import.meta.hot?.accept('./nested/query-hmr-url.png?url', (m) => {
+    text('.query-hmr-url', m.default)
+  })
 
   import cssUrlUrl from './css/css-url-url.css?url'
   const linkTag = document.createElement('link')
