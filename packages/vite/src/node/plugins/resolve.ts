@@ -241,8 +241,17 @@ export function oxcResolvePlugin(
             ? options.noExternal
             : [options.noExternal]
 
+        const rolldownTsconfig =
+          options.isBuild && !isJsPluginContainer
+            ? (partialEnv.config.tsconfig ??
+              partialEnv.config.build.rolldownOptions.resolve
+                ?.tsconfigFilename ??
+              partialEnv.config.build.rolldownOptions.tsconfig)
+            : partialEnv.config.tsconfig
+
         const plugin: Plugin = viteResolvePlugin({
-          tsconfig: partialEnv.config.tsconfig,
+          tsconfig:
+            typeof rolldownTsconfig === 'string' ? rolldownTsconfig : undefined,
           resolveOptions: {
             isBuild: options.isBuild,
             isBundled: partialEnv.config.isBundled,
@@ -262,7 +271,19 @@ export function oxcResolvePlugin(
             tryIndex: options.tryIndex ?? true,
             tryPrefix: options.tryPrefix,
             preserveSymlinks: options.preserveSymlinks,
-            tsconfigPaths: options.tsconfigPaths,
+            // During builds, resolve tsconfig `paths` here whenever Rolldown
+            // has tsconfig enabled instead of leaving them to Rolldown's
+            // resolver. Rolldown does not normalize the ids produced from
+            // tsconfig `paths`, so on Windows the same file resolves to a
+            // backslash id through the alias and a forward-slash id through a
+            // relative import, and gets bundled twice (#22506).
+            // Keep the configured behaviour for `createIdResolver` callers and
+            // when tsconfig is explicitly disabled (`false`).
+            tsconfigPaths:
+              options.tsconfigPaths ||
+              (options.isBuild &&
+                !isJsPluginContainer &&
+                rolldownTsconfig !== false),
           },
           environmentConsumer: partialEnv.config.consumer,
           environmentName: partialEnv.name,
