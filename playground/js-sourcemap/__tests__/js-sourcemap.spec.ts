@@ -155,7 +155,7 @@ if (!isBuild) {
           ],
           "version": 3,
         },
-        visualization: "https://evanw.github.io/source-map-visualization/#MjUAZXhwb3J0IGNvbnN0IGZvbyA9ICdmb28nCjE1MQB7Im1hcHBpbmdzIjoiQUFBQSxNQUFNLENBQUMsS0FBSyxDQUFDLEdBQUcsQ0FBQyxDQUFDLENBQUMsQ0FBQyxHQUFHOyIsInNvdXJjZXMiOlsiZm9vLmpzIl0sInNvdXJjZXNDb250ZW50IjpbImV4cG9ydCBjb25zdCBmb28gPSAnZm9vJ1xuIl0sInZlcnNpb24iOjN9"
+        visualization: "https://evanw.github.io/source-map-visualization/#Mzk1ACMhL3Vzci9iaW4vZW52IG5vZGUKY29uc3QgZT0odCxuPWUscj1uLmZ8fD1bYGFzc2V0cy9keW5hbWljLWZvby1DeTZseXNsZi5qc2AsYGFzc2V0cy9keW5hbWljLWZvby1Ec3FLUnJFeS5jc3NgXSk9PnQubWFwKGU9PnJbZV0pO2ltcG9ydHt0fWZyb20iLi9hZnRlci1wcmVsb2FkLWR5bmFtaWMtUlpoMktpZ0IuanMiO3QoKCk9PmltcG9ydChgLi9keW5hbWljLWZvby1DeTZseXNsZi5qc2ApLGUoWzAsMV0pKSxjb25zb2xlLmxvZyhgYWZ0ZXIgcHJlbG9hZCBkeW5hbWljIGhhc2hiYW5nYCk7Ci8vIyBkZWJ1Z0lkPTBhMTZiOTVhLWM3NjAtNDcwNS1hMDljLThjZjE5ZTQxZjhhNQovLyMgc291cmNlTWFwcGluZ1VSTD1hZnRlci1wcmVsb2FkLWR5bmFtaWMtaGFzaGJhbmctS0ZybGF4MkQuanMubWFwNDA4AHsiZGVidWdJZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCIsIm1hcHBpbmdzIjoiO0EsZ0tBRUFBLE1BQUEsT0FBTyw2QkFBQUMsRUFBQSxDQUFBLEVBQUEsQ0FBQSxDQUFBLENBQUEsRUFFUCxRQUFRLElBQUksZ0NBQWdDIiwibmFtZXMiOlsiX192aXRlUHJlbG9hZCIsIl9fdml0ZV9fbWFwRGVwcyJdLCJzb3VyY2VzIjpbIi4uLy4uL2FmdGVyLXByZWxvYWQtZHluYW1pYy5qcyJdLCJzb3VyY2VzQ29udGVudCI6WyIvLyBoYXNoYmFuZyBpcyBpbmplY3RlZCB2aWEgcm9sbGRvd25PcHRpb25zLm91dHB1dC5iYW5uZXJcblxuaW1wb3J0KCcuL2R5bmFtaWMvZHluYW1pYy1mb28nKVxuXG5jb25zb2xlLmxvZygnYWZ0ZXIgcHJlbG9hZCBkeW5hbWljIGhhc2hiYW5nJylcbiJdLCJ2ZXJzaW9uIjozfQ=="
       }
     `)
   })
@@ -362,7 +362,7 @@ describe.runIf(isBuild)('build tests', () => {
         SourceMap {
           content: {
             "debugId": "00000000-0000-0000-0000-000000000000",
-            "mappings": "A,uuDAAAA,MAAA,OAAO,6BAAAC,EAAA,CAAA,EAAA,CAAA,CAAA,CAAA,EAEP,QAAQ,IAAI,uBAAuB,E",
+            "mappings": ";A,gKAEAA,MAAA,OAAO,6BAAAC,EAAA,CAAA,EAAA,CAAA,CAAA,CAAA,EAEP,QAAQ,IAAI,gCAAgC",
             "names": [
               "__vitePreload",
               "__vite__mapDeps",
