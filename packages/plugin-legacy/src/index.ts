@@ -25,6 +25,7 @@ import {
   legacyEntryId,
   legacyPolyfillId,
   safari10NoModuleFix,
+  suppressModernBrowserDetectErrors,
   systemJSInlineCode,
 } from './snippets'
 import type { Options } from './types'
@@ -778,6 +779,16 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
       const tags: HtmlTagDescriptor[] = []
       const htmlFilename = chunk.facadeModuleId?.replace(/\?.*$/, '')
 
+      // suppress the intentional feature-detection errors before any module
+      // scripts execute so they do not reach error monitoring
+      if (genModern) {
+        tags.push({
+          tag: 'script',
+          children: suppressModernBrowserDetectErrors,
+          injectTo: 'head-prepend',
+        })
+      }
+
       // 1. inject modern polyfills
       if (genModern) {
         const modernPolyfillFilename = facadeToModernPolyfillMap.get(
@@ -1211,6 +1222,7 @@ export const cspHashes: string[] = [
   systemJSInlineCode,
   detectModernBrowserCode,
   dynamicFallbackInlineCode,
+  suppressModernBrowserDetectErrors,
 ].map((i) => crypto.hash('sha256', i, 'base64'))
 
 export type { Options }
