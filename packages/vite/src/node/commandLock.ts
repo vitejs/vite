@@ -91,10 +91,12 @@ function isZombieProcess(pid: number): boolean {
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
     // The state follows the parenthesized process name, which may contain spaces.
-    const state = stat.slice(stat.lastIndexOf(')') + 2)[0]
+    const nameEnd = stat.lastIndexOf(')')
+    if (nameEnd === -1) return false
+    const state = stat[nameEnd + 2]
     return state === 'Z' || state === 'X'
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }
 }
 
