@@ -767,7 +767,7 @@ function isFunction(node: ESTree.Node): node is FunctionNodes {
 }
 
 const blockNodeTypeRE =
-  /^BlockStatement$|^SwitchStatement$|^For(?:In|Of)?Statement$/
+  /^BlockStatement$|^SwitchStatement$|^StaticBlock$|^For(?:In|Of)?Statement$/
 function isBlock(node: ESTree.Node) {
   return blockNodeTypeRE.test(node.type)
 }
@@ -776,7 +776,11 @@ function findParentScope(
   parentStack: ESTree.Node[],
   isVar = false,
 ): ESTree.Node | undefined {
-  return parentStack.find(isVar ? isFunction : isBlock)
+  return parentStack.find(isVar ? isVarScope : isBlock)
+}
+
+function isVarScope(node: ESTree.Node) {
+  return isFunction(node) || node.type === 'StaticBlock'
 }
 
 function isInDestructuringAssignment(

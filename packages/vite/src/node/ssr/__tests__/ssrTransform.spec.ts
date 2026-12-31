@@ -1742,6 +1742,64 @@ function run(v) {
   `)
 })
 
+test('var in a class static block is scoped to the block', async () => {
+  expect(
+    await ssrTransformSimpleCode(
+      `import { x } from './m'
+function f() {
+  class A {
+    static {
+      var x = 'local'
+      console.log(x)
+    }
+  }
+  return x
+}`,
+    ),
+  ).toMatchInlineSnapshot(`
+    "const __vite_ssr_import_0__ = await __vite_ssr_import__("./m", {"importedNames":["x"]});
+
+    function f() {
+      class A {
+        static {
+          var x = 'local';
+          console.log(x)
+        }
+      }
+      return __vite_ssr_import_0__.x
+    }"
+  `)
+})
+
+test('lexical declarations in a class static block are scoped to the block', async () => {
+  expect(
+    await ssrTransformSimpleCode(
+      `import { x, f, C } from './m'
+class A {
+  static {
+    let x = 'local'
+    function f() {}
+    class C {}
+    console.log(x, f, C)
+  }
+}
+console.log(x, f, C)`,
+    ),
+  ).toMatchInlineSnapshot(`
+    "const __vite_ssr_import_0__ = await __vite_ssr_import__("./m", {"importedNames":["x","f","C"]});
+
+    class A {
+      static {
+        let x = 'local';
+        function f() {}
+        class C {}
+        console.log(x, f, C)
+      }
+    }
+    console.log((0,__vite_ssr_import_0__.x), (0,__vite_ssr_import_0__.f), (0,__vite_ssr_import_0__.C))"
+  `)
+})
+
 test('does not break minified code', async () => {
   // Based on https://unpkg.com/@headlessui/vue@1.7.23/dist/components/transitions/transition.js
   expect(
