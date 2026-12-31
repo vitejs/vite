@@ -136,7 +136,7 @@ export default {
 The legacy plugin offers a way to use widely-available features natively in the modern build, while falling back to the legacy build in browsers with native ESM but without those features supported (e.g. Legacy Edge). This feature works by injecting a runtime check and loading the legacy bundle with SystemJS runtime if needed. There are the following drawbacks:
 
 - Modern bundle is downloaded in all ESM browsers
-- Modern bundle throws an intentional `ViteLegacyFeatureDetectError` error in browsers without those features support, which the plugin suppresses before it reaches the console or other `window` error listeners
+- Modern bundle throws an intentional `ViteLegacyFeatureDetectError` error when `import.meta.resolve` is unavailable, which the plugin suppresses before it reaches the console or other `window` error listeners
 
 The following features are considered as widely-available:
 

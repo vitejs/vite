@@ -781,7 +781,7 @@ function viteLegacyPlugin(options: Options = {}): Plugin[] {
 
       // suppress the intentional feature-detection errors before any module
       // scripts execute so they do not reach error monitoring
-      if (genModern) {
+      if (genModern && genLegacy) {
         tags.push({
           tag: 'script',
           children: suppressModernBrowserDetectErrors,
