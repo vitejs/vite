@@ -3,18 +3,16 @@ import { expect, test } from 'vitest'
 import { isServe, page, serverLogs } from '~utils'
 
 function normalizeLogs(logs: string[]) {
-  return (
-    logs
-      .map((log) => stripVTControlCharacters(log))
-      .join('\n')
-      // normalize .pnpm path
-      .replaceAll(
-        /node_modules\/\.pnpm\/[^/\n]+\/node_modules\//g,
-        'node_modules/.pnpm/<normalized>/node_modules/',
-      )
-      // strip trailing spaces of code frame
-      .replaceAll(/ +\n/g, '\n')
-  )
+  return logs
+    .map((log) => stripVTControlCharacters(log))
+    .join('\n')
+    // normalize .pnpm path
+    .replaceAll(
+      /node_modules\/\.pnpm\/[^/\n]+\/node_modules\//g,
+      'node_modules/.pnpm/<normalized>/node_modules/',
+    )
+    // strip trailing spaces of code frame
+    .replaceAll(/ +\n/g, '\n')
 }
 
 test.runIf(isServe)('unhandled error', async () => {

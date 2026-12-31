@@ -125,8 +125,7 @@ function isValidViteVersion(version: string) {
       />, it is
       <strong :style="{ color: checkedResult.color }">{{
         checkedResult.text
-      }}</strong
-      >.
+      }}</strong>.
     </p>
   </div>
 </template>
