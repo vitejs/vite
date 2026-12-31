@@ -530,11 +530,11 @@ class DualWeakMap<K1 extends WeakKey, K2 extends WeakKey, V> {
   set(key1: K1 | undefined, key2: K2 | undefined, value: V): void {
     const k1 = key1 ?? this.undefinedKey
     const k2 = key2 ?? this.undefinedKey
-    if (!this.map.has(k1)) {
-      this.map.set(k1, new Map<K2, V>())
+    let m = this.map.get(k1)
+    if (!m) {
+      m = new WeakMap<K2 | object, V>()
+      this.map.set(k1, m)
     }
-
-    const m = this.map.get(k1)!
     m.set(k2, value)
   }
 }

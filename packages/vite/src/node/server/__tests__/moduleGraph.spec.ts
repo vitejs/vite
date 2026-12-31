@@ -204,5 +204,45 @@ describe('moduleGraph', () => {
         ssrModule1importersValues[1],
       )
     })
+
+    it('stores inner DualWeakMap entries in WeakMap instances so SSR and mixed ModuleNodes are not strongly retained', async () => {
+      const clientModuleGraph = new EnvironmentModuleGraph(
+        'client',
+        async (url) => ({ id: url }),
+      )
+      const ssrModuleGraph = new EnvironmentModuleGraph('ssr', async (url) => ({
+        id: url,
+      }))
+      const moduleGraph = new ModuleGraph({
+        client: () => clientModuleGraph,
+        ssr: () => ssrModuleGraph,
+      })
+
+      const clientOnly =
+        await clientModuleGraph.ensureEntryFromUrl('/client.js')
+      const ssrOnly = await ssrModuleGraph.ensureEntryFromUrl('/ssr.js')
+      const sharedClient =
+        await clientModuleGraph.ensureEntryFromUrl('/shared.js')
+      const sharedSsr = await ssrModuleGraph.ensureEntryFromUrl('/shared.js')
+
+      const clientNode = moduleGraph.getModuleById('/client.js')!
+      const ssrNode = moduleGraph.getModuleById('/ssr.js')!
+      const sharedNode = moduleGraph.getModuleById('/shared.js')!
+
+      expect(moduleGraph.getModuleById('/client.js')).toBe(clientNode)
+      expect(moduleGraph.getModuleById('/ssr.js')).toBe(ssrNode)
+      expect(moduleGraph.getModuleById('/shared.js')).toBe(sharedNode)
+
+      const cache = moduleGraph['moduleNodeCache']
+      const outerMap = cache['map']
+      const undefinedKey = cache['undefinedKey']
+
+      expect(outerMap).toBeInstanceOf(WeakMap)
+      expect(outerMap.get(clientOnly)).toBeInstanceOf(WeakMap)
+      expect(outerMap.get(sharedClient)).toBeInstanceOf(WeakMap)
+      expect(outerMap.get(undefinedKey)).toBeInstanceOf(WeakMap)
+      expect(outerMap.get(undefinedKey)?.get(ssrOnly)).toBe(ssrNode)
+      expect(outerMap.get(sharedClient)?.get(sharedSsr)).toBe(sharedNode)
+    })
   })
 })
