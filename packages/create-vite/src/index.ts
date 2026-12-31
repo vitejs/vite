@@ -923,9 +923,9 @@ function setupEslint(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=eslint-plugin-react-refresh
   const eslintPluginReactRefreshVersion = '0.5.8'
   // renovate: datasource=npm depName=globals
-  const globalsVersion = '17.15.0'
+  const globalsVersion = '17.15.1'
   // renovate: datasource=npm depName=typescript-eslint
-  const typescriptEslintVersion = '8.76.0'
+  const typescriptEslintVersion = '8.79.0'
 
   const eslintConfigForTS = /* js */ `import js from '@eslint/js'
 import globals from 'globals'
@@ -1110,11 +1110,11 @@ function updateReactCompilerReadme(root: string, newBody: string) {
 
 function setupDevTools(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=@vitejs/devtools
-  const devtoolsVersion = '0.9.2'
+  const devtoolsVersion = '0.9.3'
   // renovate: datasource=npm depName=@vitejs/devtools-vite
-  const devtoolsViteVersion = '0.9.2'
+  const devtoolsViteVersion = '0.9.3'
   // renovate: datasource=npm depName=@vitejs/devtools-rolldown
-  const devtoolsRolldownVersion = '0.9.2'
+  const devtoolsRolldownVersion = '0.9.3'
 
   const option = `{
     // Remove this \`apply\` property to enable devtools for build as well
