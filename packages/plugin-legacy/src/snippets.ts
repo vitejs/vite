@@ -17,7 +17,7 @@ const detectImportMetaResolveDataUrlPrefix = 'data:text/javascript,'
  * Silence the intentional errors thrown by the feature detection modules while
  * keeping unrelated application errors observable.
  */
-export const suppressModernBrowserDetectErrors: string = `!function(){var e=${JSON.stringify(detectImportMetaResolveErrorName)},n=${JSON.stringify(detectImportMetaResolveErrorMessage)},t=${JSON.stringify(detectImportMetaResolveDataUrlPrefix)};function r(r){var o=r&&r.error,i=(o&&o.name===e&&o.message===n)||typeof r.filename=="string"&&r.filename.indexOf(t)===0&&((o&&o.message)||r.message||"").indexOf(n)>-1;if(!i)return;r.preventDefault&&r.preventDefault(),r.stopImmediatePropagation&&r.stopImmediatePropagation()}window.addEventListener("error",r,!0)}();`
+export const suppressModernBrowserDetectErrors: string = `!function(){var e=${JSON.stringify(detectImportMetaResolveErrorName)},n=${JSON.stringify(detectImportMetaResolveErrorMessage)},t=${JSON.stringify(detectImportMetaResolveDataUrlPrefix)},a="if(!import.meta.resolve)";function r(r){var o=r&&r.error,i=(o&&o.name===e&&o.message===n)||!o&&typeof r.filename=="string"&&r.filename.indexOf(t)===0&&r.filename.indexOf(a)>-1&&(r.message||"").indexOf(n)>-1;if(!i)return;r.preventDefault&&r.preventDefault(),r.stopImmediatePropagation&&r.stopImmediatePropagation()}window.addEventListener("error",r,!0)}();`
 
 /**
  * Create an inline module to detect if the browser supports import.meta.resolve

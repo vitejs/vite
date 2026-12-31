@@ -214,6 +214,19 @@ describe('suppressModernBrowserDetectErrors', () => {
     expect(event.isStopped()).toBe(false)
   })
 
+  test('does not hide a real error from a data URL with the same message', () => {
+    const listener = installHandler()
+    const event = createEvent({
+      error: new Error('import.meta.resolve not supported'),
+      message: 'Uncaught Error: import.meta.resolve not supported',
+      filename:
+        'data:text/javascript,export const value = 1;throw Error("import.meta.resolve not supported")',
+    })
+    listener(event)
+    expect(event.isPrevented()).toBe(false)
+    expect(event.isStopped()).toBe(false)
+  })
+
   test('does not hide an unrelated application error', () => {
     const listener = installHandler()
     const event = createEvent({
