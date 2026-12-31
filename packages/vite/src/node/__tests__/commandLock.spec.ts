@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -158,6 +159,29 @@ describe('command lock', () => {
       )
     })
   }
+
+  test.runIf(process.platform === 'linux')(
+    'discards a stale lock held by a zombie process',
+    async ({ config }) => {
+      // `exec` replaces the shell with a process that never reaps its child.
+      const parent = spawn('sh', ['-c', 'sleep 0 & echo $!; exec sleep 30'])
+      onTestFinished(() => {
+        parent.kill()
+      })
+      const pid = await new Promise<number>((resolve) => {
+        parent.stdout.once('data', (data) => resolve(Number(data)))
+      })
+      await vi.waitFor(() => {
+        expect(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')).toContain(') Z ')
+      })
+      const lockPath = writeExistingLock(config, 'current-start', pid)
+
+      const lock = await createCommandLock(config, 'build')
+      onTestFinished(() => lock.release())
+
+      expect(fs.existsSync(lockPath)).toBe(false)
+    },
+  )
 
   test('checks a live PID without a recorded start time using liveness alone', async ({
     config,

@@ -76,11 +76,27 @@ function isSameCommand(
 function getProcessLiveness(pid: number): 'alive' | 'dead' | 'eperm' {
   try {
     process.kill(pid, 0)
-    return 'alive'
+    return isZombieProcess(pid) ? 'dead' : 'alive'
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ESRCH') return 'dead'
     return code === 'EPERM' ? 'eperm' : 'alive'
+  }
+}
+
+// `kill(pid, 0)` also succeeds for a zombie, a process that has exited but has
+// not been reaped by its parent yet.
+function isZombieProcess(pid: number): boolean {
+  if (process.platform !== 'linux') return false
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+    // The state follows the parenthesized process name, which may contain spaces.
+    const nameEnd = stat.lastIndexOf(')')
+    if (nameEnd === -1) return false
+    const state = stat[nameEnd + 2]
+    return state === 'Z' || state === 'X'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }
 }
 
