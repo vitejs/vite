@@ -42,7 +42,9 @@ export function baseMiddleware(
 
     // non-based page visit
     const redirectPath =
-      withTrailingSlash(url) !== base ? joinUrlSegments(base, url) : base
+      withTrailingSlash(pathname) !== base
+        ? joinUrlSegments(base, url)
+        : base + url.slice(pathname.length)
     if (req.headers.accept?.includes('text/html')) {
       res.writeHead(404, {
         'Content-Type': 'text/html',
