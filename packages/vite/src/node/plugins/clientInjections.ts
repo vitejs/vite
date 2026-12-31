@@ -159,17 +159,15 @@ export async function getHmrImplementation(
 ): Promise<string> {
   const content = fs.readFileSync(normalizedBundledDevClientEntry, 'utf-8')
   const replacer = await createClientConfigValueReplacer(config)
-  return (
-    replacer(content)
-      // `/@vite/env` is not served in bundled dev
-      .replace(/import\s*['"]@vite\/env['"]/, '')
-      // absolute under `base`: a relative specifier would resolve against a sub-page's URL
-      .replace(
-        new RegExp(`(from\\s*['"])${ROLLDOWN_DEV_RUNTIME_ENTRY}(['"])`),
-        (_, before, after) =>
-          `${before}${path.posix.join(config.base, BUNDLED_DEV_ROLLDOWN_RUNTIME_FILENAME)}${after}`,
-      )
-  )
+  return replacer(content)
+    // `/@vite/env` is not served in bundled dev
+    .replace(/import\s*['"]@vite\/env['"]/, '')
+    // absolute under `base`: a relative specifier would resolve against a sub-page's URL
+    .replace(
+      new RegExp(`(from\\s*['"])${ROLLDOWN_DEV_RUNTIME_ENTRY}(['"])`),
+      (_, before, after) =>
+        `${before}${path.posix.join(config.base, BUNDLED_DEV_ROLLDOWN_RUNTIME_FILENAME)}${after}`,
+    )
 }
 
 /**

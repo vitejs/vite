@@ -1,7 +1,7 @@
 <script>
+  import heroImg from './assets/hero.png'
   import svelteLogo from './assets/svelte.svg'
   import viteLogo from './assets/vite.svg'
-  import heroImg from './assets/hero.png'
   import Counter from './lib/Counter.svelte'
 </script>
 
@@ -50,7 +50,11 @@
     <p>Join the Vite community</p>
     <ul>
       <li>
-        <a href="https://github.com/vitejs/vite" target="_blank" rel="noreferrer">
+        <a
+          href="https://github.com/vitejs/vite"
+          target="_blank"
+          rel="noreferrer"
+        >
           <svg class="button-icon" role="presentation" aria-hidden="true">
             <use href="/icons.svg#github-icon"></use>
           </svg>
@@ -74,7 +78,11 @@
         </a>
       </li>
       <li>
-        <a href="https://bsky.app/profile/vite.dev" target="_blank" rel="noreferrer">
+        <a
+          href="https://bsky.app/profile/vite.dev"
+          target="_blank"
+          rel="noreferrer"
+        >
           <svg class="button-icon" role="presentation" aria-hidden="true">
             <use href="/icons.svg#bluesky-icon"></use>
           </svg>

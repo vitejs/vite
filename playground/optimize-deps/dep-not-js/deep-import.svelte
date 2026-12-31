@@ -1,5 +1,5 @@
 <script>
-import value from './relative.svelte'
+  import value from './relative.svelte'
 
-export default value
+  export default value
 </script>

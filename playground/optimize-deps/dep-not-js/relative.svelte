@@ -1,3 +1,3 @@
 <script>
-export default '[success]'
+  export default '[success]'
 </script>

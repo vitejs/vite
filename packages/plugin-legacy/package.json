@@ -40,10 +40,10 @@
     "@babel/preset-env": "^7.29.20",
     "babel-plugin-polyfill-corejs3": "^0.14.2",
     "babel-plugin-polyfill-regenerator": "^0.6.8",
-    "browserslist": "^4.29.6",
+    "browserslist": "^4.30.0",
     "browserslist-to-esbuild": "^2.1.1",
     "core-js": "^3.52.0",
-    "magic-string": "^1.5.1",
+    "magic-string": "^1.5.4",
     "regenerator-runtime": "^0.14.1",
     "systemjs": "^6.15.1"
   },

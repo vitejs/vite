@@ -34,7 +34,7 @@
   "homepage": "https://github.com/vitejs/vite/tree/main/packages/create-vite#readme",
   "funding": "https://github.com/vitejs/vite?sponsor=1",
   "devDependencies": {
-    "@clack/prompts": "^1.9.0",
+    "@clack/prompts": "^1.9.1",
     "mri": "^1.2.0",
     "std-env": "^4.3.0",
     "tinyexec": "^1.6.0",

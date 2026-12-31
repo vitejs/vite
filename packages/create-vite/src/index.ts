@@ -923,9 +923,9 @@ function setupEslint(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=eslint-plugin-react-refresh
   const eslintPluginReactRefreshVersion = '0.5.8'
   // renovate: datasource=npm depName=globals
-  const globalsVersion = '17.15.0'
+  const globalsVersion = '17.15.1'
   // renovate: datasource=npm depName=typescript-eslint
-  const typescriptEslintVersion = '8.76.0'
+  const typescriptEslintVersion = '8.79.0'
 
   const eslintConfigForTS = /* js */ `import js from '@eslint/js'
 import globals from 'globals'
@@ -1110,11 +1110,11 @@ function updateReactCompilerReadme(root: string, newBody: string) {
 
 function setupDevTools(root: string, isTs: boolean) {
   // renovate: datasource=npm depName=@vitejs/devtools
-  const devtoolsVersion = '0.9.2'
+  const devtoolsVersion = '0.9.3'
   // renovate: datasource=npm depName=@vitejs/devtools-vite
-  const devtoolsViteVersion = '0.9.2'
+  const devtoolsViteVersion = '0.9.3'
   // renovate: datasource=npm depName=@vitejs/devtools-rolldown
-  const devtoolsRolldownVersion = '0.9.2'
+  const devtoolsRolldownVersion = '0.9.3'
 
   const option = `{
     // Remove this \`apply\` property to enable devtools for build as well
@@ -1174,66 +1174,64 @@ function getFullCustomCommand(customCommand: string, pkgInfo?: PkgInfo) {
   const pkgManager = pkgInfo ? pkgInfo.name : 'npm'
   const isYarn1 = pkgManager === 'yarn' && pkgInfo?.version.startsWith('1.')
 
-  return (
-    customCommand
-      .replace(/^npm create (?:-- )?/, () => {
-        // `bun create` uses its own set of templates,
-        // the closest alternative is using `bun x` directly on the package
-        if (pkgManager === 'bun') {
-          return 'bun x create-'
-        }
-        // nub has no `create` verb; `nubx` runs the create- package directly
-        if (pkgManager === 'nub') {
-          return 'nubx create-'
-        }
-        // Deno uses `run -A npm:create-` instead of `create` or `init` to also provide needed perms
-        if (pkgManager === 'deno') {
-          return 'deno run -A npm:create-'
-        }
+  return customCommand
+    .replace(/^npm create (?:-- )?/, () => {
+      // `bun create` uses its own set of templates,
+      // the closest alternative is using `bun x` directly on the package
+      if (pkgManager === 'bun') {
+        return 'bun x create-'
+      }
+      // nub has no `create` verb; `nubx` runs the create- package directly
+      if (pkgManager === 'nub') {
+        return 'nubx create-'
+      }
+      // Deno uses `run -A npm:create-` instead of `create` or `init` to also provide needed perms
+      if (pkgManager === 'deno') {
+        return 'deno run -A npm:create-'
+      }
+      // pnpm doesn't support the -- syntax
+      if (pkgManager === 'pnpm') {
+        return 'pnpm create '
+      }
+      // Vite+ uses `vp dlx create-` directly on the package
+      if (pkgManager === 'vp') {
+        return 'vp dlx create-'
+      }
+      // For other package managers, preserve the original format
+      return customCommand.startsWith('npm create -- ')
+        ? `${pkgManager} create -- `
+        : `${pkgManager} create `
+    })
+    // Only Yarn 1.x doesn't support `@version` in the `create` command
+    .replace('@latest', () => (isYarn1 ? '' : '@latest'))
+    .replace(/^npm exec (?:-- )?/, () => {
+      // Prefer `pnpm dlx`, `yarn dlx`, or `bun x`
+      if (pkgManager === 'pnpm') {
         // pnpm doesn't support the -- syntax
-        if (pkgManager === 'pnpm') {
-          return 'pnpm create '
-        }
-        // Vite+ uses `vp dlx create-` directly on the package
-        if (pkgManager === 'vp') {
-          return 'vp dlx create-'
-        }
-        // For other package managers, preserve the original format
-        return customCommand.startsWith('npm create -- ')
-          ? `${pkgManager} create -- `
-          : `${pkgManager} create `
-      })
-      // Only Yarn 1.x doesn't support `@version` in the `create` command
-      .replace('@latest', () => (isYarn1 ? '' : '@latest'))
-      .replace(/^npm exec (?:-- )?/, () => {
-        // Prefer `pnpm dlx`, `yarn dlx`, or `bun x`
-        if (pkgManager === 'pnpm') {
-          // pnpm doesn't support the -- syntax
-          return 'pnpm dlx '
-        }
-        if (pkgManager === 'yarn' && !isYarn1) {
-          return 'yarn dlx '
-        }
-        if (pkgManager === 'bun') {
-          return 'bun x '
-        }
-        if (pkgManager === 'nub') {
-          return 'nubx '
-        }
-        if (pkgManager === 'deno') {
-          return 'deno run -A npm:'
-        }
-        // Vite+ uses `vp dlx` to execute package binaries
-        if (pkgManager === 'vp') {
-          return 'vp dlx '
-        }
-        // Use `npm exec` in all other cases,
-        // including Yarn 1.x and other custom npm clients.
-        return customCommand.startsWith('npm exec -- ')
-          ? 'npm exec -- '
-          : 'npm exec '
-      })
-  )
+        return 'pnpm dlx '
+      }
+      if (pkgManager === 'yarn' && !isYarn1) {
+        return 'yarn dlx '
+      }
+      if (pkgManager === 'bun') {
+        return 'bun x '
+      }
+      if (pkgManager === 'nub') {
+        return 'nubx '
+      }
+      if (pkgManager === 'deno') {
+        return 'deno run -A npm:'
+      }
+      // Vite+ uses `vp dlx` to execute package binaries
+      if (pkgManager === 'vp') {
+        return 'vp dlx '
+      }
+      // Use `npm exec` in all other cases,
+      // including Yarn 1.x and other custom npm clients.
+      return customCommand.startsWith('npm exec -- ')
+        ? 'npm exec -- '
+        : 'npm exec '
+    })
 }
 
 function getLabel(variant: FrameworkVariant) {
