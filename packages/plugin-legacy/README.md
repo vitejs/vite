@@ -183,7 +183,7 @@ The current values are:
 - `sha256-ysgIWujJSAmVE1S/N4MvuUaAtGJOkl+6NrwPiJwp14c=`
 - `sha256-fmNgSsyNKNtaceY6eiL6XY4uTuNUCx+QP9WwoWZwBz4=`
 - `sha256-M/3wybT29f2G1XYM8ok1VK5HWnTOQpc/0/pEuNNRnCA=`
-- `sha256-Uu88tNfyb0Kkl9Z0le0EfXNsf5GGRcCoLCMVo2+KOJY=`
+- `sha256-+im+bCfjBuYdbb0VzLE/E01AaMgvF03M81IM2RMe4Bo=`
 
 <!--
 Run `node --input-type=module -e "import {cspHashes} from '@vitejs/plugin-legacy'; console.log(cspHashes.map(h => 'sha256-'+h))"` to retrieve the value.

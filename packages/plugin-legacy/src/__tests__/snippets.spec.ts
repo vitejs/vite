@@ -165,9 +165,10 @@ describe('suppressModernBrowserDetectErrors', () => {
   test('silences the detector error even if its custom name is lost', () => {
     const listener = installHandler()
     const event = createEvent({
-      error: new Error('import.meta.resolve not supported'),
+      error: null,
       message: 'Uncaught Error: import.meta.resolve not supported',
-      filename: 'data:text/javascript,"assets/index-abc123.js";',
+      filename:
+        'data:text/javascript,"assets/index-abc123.js";if(!import.meta.resolve)throw Error("import.meta.resolve not supported")',
     })
     listener(event)
     expect(event.isPrevented()).toBe(true)
