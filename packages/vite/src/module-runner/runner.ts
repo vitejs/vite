@@ -192,6 +192,7 @@ export class ModuleRunner {
   public clearCache(): void {
     this.evaluatedModules.clear()
     this.payloadModuleIds.clear()
+    this.moduleHotContexts.clear()
     this.hmrClient?.clear()
   }
 
@@ -244,7 +245,6 @@ export class ModuleRunner {
   public async close(): Promise<void> {
     this.resetSourceMapSupport?.()
     this.clearCache()
-    this.moduleHotContexts.clear()
     this.rolldownDevRuntime = undefined
     this.rolldownDevRuntimeNeedsReset = false
     this.hmrClient = undefined
