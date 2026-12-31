@@ -110,9 +110,15 @@ export class EvaluatedModules {
     } else {
       this.retainedSourceMaps.delete(node.id)
     }
-    this.fileToModulesMap.delete(node.file)
+    const fileModules = this.fileToModulesMap.get(node.file)
+    if (fileModules) {
+      fileModules.delete(node)
+      if (fileModules.size === 0) this.fileToModulesMap.delete(node.file)
+    }
     this.idToModuleMap.delete(node.id)
-    this.urlToIdModuleMap.delete(node.url)
+    for (const [url, mod] of this.urlToIdModuleMap) {
+      if (mod === node) this.urlToIdModuleMap.delete(url)
+    }
   }
 
   /**
