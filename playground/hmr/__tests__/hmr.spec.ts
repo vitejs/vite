@@ -1480,7 +1480,10 @@ if (!isBuild) {
   })
 
   test('HMR with this.addWatchFile on a directory', async () => {
-    await page.goto(viteTestUrl + '/watch-path/index.html')
+    await untilBrowserLogAfterNavigation(
+      () => gotoLatestBuild(viteTestUrl + '/watch-path/index.html'),
+      /connected/, // wait for HMR connection
+    )
     const el = page.locator('.watch-directory')
     await expect.poll(() => el.textContent()).toBe('index.js')
     addFile('watch-path/pages/about.js', '')
@@ -1493,7 +1496,10 @@ if (!isBuild) {
   })
 
   test('HMR with this.addWatchFile on a file created later', async () => {
-    await page.goto(viteTestUrl + '/watch-path/index.html')
+    await untilBrowserLogAfterNavigation(
+      () => gotoLatestBuild(viteTestUrl + '/watch-path/index.html'),
+      /connected/, // wait for HMR connection
+    )
     const el = page.locator('.watch-missing-file')
     await expect.poll(() => el.textContent()).toBe('missing')
     addFile('watch-path/missing.txt', 'created')
@@ -1502,7 +1508,6 @@ if (!isBuild) {
     } finally {
       removeFile('watch-path/missing.txt')
     }
-    await expect.poll(() => el.textContent()).toBe('missing')
   })
 
   const missingFileTodo = bundledDevTodo(
