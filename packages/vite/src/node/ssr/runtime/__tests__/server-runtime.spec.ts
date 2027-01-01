@@ -724,6 +724,27 @@ describe('fallback-only full reload in bundled mode', () => {
   })
 })
 
+describe('dynamic import in a shared chunk in full bundle mode', () => {
+  const input = [
+    './fixtures/shared-chunk-dynamic-import/entry-a.js',
+    './fixtures/shared-chunk-dynamic-import/entry-b.js',
+  ]
+  it.override('fullBundle', input)
+
+  describe.for([true, false])('lazy: %s', (lazy) => {
+    it.override('config', {
+      build: {
+        rolldownOptions: { input, experimental: { devMode: { lazy } } },
+      },
+    })
+
+    it('resolves the import relative to the chunk', async ({ runner }) => {
+      const mod = await runner.import(input[0])
+      expect(await mod.loadPage()).toBe('page')
+    })
+  })
+})
+
 describe('invalid package', () => {
   it.override('config', {
     environments: {
