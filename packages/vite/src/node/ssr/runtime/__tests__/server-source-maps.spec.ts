@@ -134,6 +134,22 @@ describe('module runner initialization', () => {
     ])
   })
 
+  describe('bundled entries', () => {
+    it.override('fullBundle', ['./fixtures/has-error-deep.ts'])
+
+    it('maps chunk stack traces to the original source', async ({
+      runner,
+      server,
+    }) => {
+      const mod = await runner.import('/fixtures/has-error-deep.ts')
+      const error = await getError(() => mod.main())
+      expect(serializeStackDeep(server, error).slice(1, 3)).toStrictEqual([
+        expect.stringContaining('<root>/fixtures/has-error-deep.ts:2:9'),
+        expect.stringContaining('<root>/fixtures/has-error-deep.ts:6:3'),
+      ])
+    })
+  })
+
   describe('bundled lazy imports', () => {
     it.override('fullBundle', ['./fixtures/dynamic-import-source-map.js'])
 

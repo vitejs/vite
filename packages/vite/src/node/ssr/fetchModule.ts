@@ -160,6 +160,7 @@ async function fetchBundledModule(
       path.resolve(outDir, BUNDLED_DEV_HMR_PATCH_FILENAME),
     )
     return transformBundledPayload(
+      bundledDev,
       payload,
       url,
       // unique per request; a stack trace names the payload by this id, so its
@@ -204,26 +205,28 @@ async function fetchBundledModule(
   const memoryFile = bundledDev.memoryFiles.get(fileName)
   // read with the file: both change only when a new output is stored
   const generation = bundledDev.outputGeneration
-  const code = memoryFile?.source
-  if (code == null) {
+  if (memoryFile?.source == null) {
     throw new Error(
       `[vite] the module '${url}' (chunk '${fileName}') ${
         importer ? ` imported from '${importer}'` : ''
       } was not bundled. Is server established?`,
     )
   }
-  const map = memoryFile?.sourcemapPath
-    ? bundledDev.memoryFiles.get(memoryFile.sourcemapPath)?.source.toString()
+  const mapFile = memoryFile.sourcemapPath
+    ? bundledDev.memoryFiles.get(memoryFile.sourcemapPath)
     : undefined
+  // The potential position on the file system.
+  // We don't actually keep it there, it's virtual.
+  const file = normalizePath(path.resolve(outDir, fileName))
   const result: ViteFetchResult = {
-    code: code.toString(),
+    code: memoryFile.source.toString(),
     // To make sure dynamic imports resolve assets correctly.
     // (Dynamic import resolves relative urls with importer url)
     url: fileName,
-    id: fileName,
-    // The potential position on the file system.
-    // We don't actually keep it there, it's virtual.
-    file: normalizePath(path.resolve(outDir, fileName)),
+    // Source map sources are relative to the chunk, so the id has to be absolute
+    // for stack traces to resolve them correctly.
+    id: file,
+    file,
     // chunks cannot be invalidated manually
     invalidate: false,
     // TODO: seems like rolldown uses `process.cwd()` instead of `config.root`
@@ -234,23 +237,29 @@ async function fetchBundledModule(
       : undefined,
     rolldownGeneration: generation,
   }
-  // TODO: this should be done in rolldown, there is already a function for it
-  // output.format = 'module-runner'
-  // See https://github.com/rolldown/rolldown/issues/8376
-  const ssrResult = await ssrTransform(
-    result.code,
-    map ? JSON.parse(map) : null,
-    result.file!,
-    result.code,
-  )
-  if (!ssrResult) {
-    throw new Error(`[vite] cannot apply ssr transform to '${url}'.`)
+  let transform = memoryFile.ssrTransform
+  if (
+    !transform ||
+    transform.etag !== memoryFile.etag ||
+    transform.mapEtag !== mapFile?.etag
+  ) {
+    transform = memoryFile.ssrTransform = {
+      etag: memoryFile.etag,
+      mapEtag: mapFile?.etag,
+      result: transformBundledCode(
+        result.code,
+        mapFile?.source.toString(),
+        file,
+      ),
+    }
   }
+  const ssrResult = await transform.result
   result.code = ssrResult.code
   if (options.inlineSourceMap !== false) {
     result.code = inlineSourceMap(
       result.id,
-      ssrResult,
+      // the result is cached, and `inlineSourceMap` mutates its argument
+      { ...ssrResult },
       options.startOffset,
     ).code
   }
@@ -263,27 +272,42 @@ async function fetchBundledModule(
 }
 
 async function transformBundledPayload(
+  bundledDev: BundledDev,
   payload: BundledDevPayload,
   url: string,
   id: string,
   file: string,
   options: FetchModuleOptions,
 ): Promise<ViteFetchResult> {
-  // See https://github.com/rolldown/rolldown/issues/8376
-  const ssrResult = await ssrTransform(
-    payload.code,
-    payload.map ? JSON.parse(payload.map) : null,
-    file,
-    payload.code,
+  const ssrResult = await bundledDev.payloadTransforms.getOrAdd(payload, () =>
+    transformBundledCode(payload.code, payload.map, file),
   )
-  if (!ssrResult) {
-    throw new Error(`[vite] cannot apply ssr transform to '${url}'.`)
-  }
   let resultCode = ssrResult.code
   if (options.inlineSourceMap !== false) {
-    resultCode = inlineSourceMap(id, ssrResult, options.startOffset).code
+    // the result is cached, and `inlineSourceMap` mutates its argument
+    resultCode = inlineSourceMap(id, { ...ssrResult }, options.startOffset).code
   }
   return { code: resultCode, url, id, file, invalidate: false }
+}
+
+// TODO: this should be done in rolldown, there is already a function for it
+// output.format = 'module-runner'
+// See https://github.com/rolldown/rolldown/issues/8376
+async function transformBundledCode(
+  code: string,
+  map: string | undefined,
+  file: string,
+): Promise<TransformResult> {
+  const result = await ssrTransform(
+    code,
+    map ? JSON.parse(map) : null,
+    file,
+    code,
+  )
+  if (!result) {
+    throw new Error(`[vite] cannot apply ssr transform to '${file}'.`)
+  }
+  return result
 }
 
 const OTHER_SOURCE_MAP_REGEXP = new RegExp(

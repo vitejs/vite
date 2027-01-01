@@ -35,8 +35,10 @@ import { type NormalizedHotChannelClient, debugHmr, getShortName } from './hmr'
 import {
   HaveQueryStore,
   PayloadMapStore,
+  PayloadTransformStore,
 } from './middlewares/bundledDevPayload'
 import { prepareError } from './middlewares/error'
+import type { TransformResult } from './transformRequest'
 
 const debug = createDebugger('vite:full-bundle-mode')
 
@@ -55,6 +57,15 @@ type MemoryFile = {
   sourcemapPath?: string
   etag?: string
   contentType?: string
+  /**
+   * The SSR transform of `source`. It holds while `etag` and `mapEtag` match
+   * the file and its sourcemap file. The result is shared: do not mutate it.
+   */
+  ssrTransform?: {
+    etag?: string
+    mapEtag?: string
+    result: Promise<TransformResult>
+  }
 }
 
 export class MemoryFiles {
@@ -75,6 +86,12 @@ export class MemoryFiles {
       return content
     }
     return result
+  }
+
+  /** Returns the file only if it was already created: does not create a lazy one. */
+  peek(file: string): MemoryFile | undefined {
+    const result = this.files.get(file)
+    return typeof result === 'function' ? undefined : result
   }
 
   set(file: string, content: MemoryFile | (() => MemoryFile)): void {
@@ -126,6 +143,7 @@ export class BundledDev {
   memoryFiles: MemoryFiles = new MemoryFiles()
   patchMaps: PayloadMapStore = new PayloadMapStore('p')
   lazyMaps: PayloadMapStore = new PayloadMapStore('l')
+  payloadTransforms: PayloadTransformStore = new PayloadTransformStore()
   haveQueries: HaveQueryStore = new HaveQueryStore()
   /**
    * The HMR generation of the stored output. A page that loads this output
@@ -475,6 +493,7 @@ export class BundledDev {
   async close(): Promise<void> {
     this._closed = true
     this.memoryFiles.clear()
+    this.payloadTransforms.clear()
     try {
       await this._devEngine?.close()
     } finally {
@@ -519,7 +538,11 @@ export class BundledDev {
           normalizePath(outputFile.fileName),
         )
       }
-      this.memoryFiles.set(normalizePath(outputFile.fileName), () => {
+      const fileName = normalizePath(outputFile.fileName)
+      // A build also outputs the files that did not change. Take only this
+      // field: a reference to the old file would keep every old build alive.
+      const ssrTransform = this.memoryFiles.peek(fileName)?.ssrTransform
+      this.memoryFiles.set(fileName, () => {
         const source =
           outputFile.type === 'chunk' ? outputFile.code : outputFile.source
         return {
@@ -529,6 +552,7 @@ export class BundledDev {
               ? normalizePath(outputFile.sourcemapFileName)
               : undefined,
           etag: getEtag(Buffer.from(source), { weak: true }),
+          ssrTransform,
         }
       })
     }

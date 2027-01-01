@@ -1,9 +1,25 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import type { DevRuntime } from 'rolldown/experimental/runtime'
-import { describe, expect, vi } from 'vitest'
+import type { FetchResult } from 'vite/module-runner'
+import {
+  type MockInstance,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  vi,
+} from 'vitest'
+import type { ModuleRunner } from '../../../../module-runner'
+import { BUNDLED_DEV_HMR_PATCH_FILENAME } from '../../../../shared/constants'
+import type { ViteFetchResult } from '../../../../shared/invokeMethods'
 import { promiseWithResolvers } from '../../../../shared/utils'
 import type { BundledDev } from '../../../server/bundledDev'
+import type { DevEnvironment } from '../../../server/environment'
+import { numberToPos } from '../../../utils'
+import * as ssrTransformModule from '../../ssrTransform'
 import {
   type BundledDevControl,
   bundledDevTest as it,
@@ -850,6 +866,398 @@ describe('the generation of a pull', () => {
     }) => {
       await environment.bundledDev!.renderPatch('s=0&n=1')
       expect(bundled.enginePulls().map(String)).toStrictEqual(['s=0&n=1'])
+    })
+  })
+})
+
+describe('requests and transforms of chunks', () => {
+  // Not `vi.mock`: spec files share their modules (`isolate: false`), so
+  // another one can load `fetchModule.ts` before the mock is registered.
+  let transformSpy: MockInstance<typeof ssrTransformModule.ssrTransform>
+  beforeEach(() => {
+    transformSpy = vi.spyOn(ssrTransformModule, 'ssrTransform')
+  })
+  afterEach(() => {
+    transformSpy.mockRestore()
+  })
+
+  /** `./shared-DxZ1a2b3.js` and `/dist/assets/shared-DxZ1a2b3.js` are `shared` */
+  const chunkName = (file: string) =>
+    path.posix.basename(file, '.js').replace(/-[\w-]{8}$/, '')
+
+  /** The names of the files `ssrTransform` ran for since the last call */
+  const takeTransformed = () => {
+    const names = transformSpy.mock.calls.map(([, , file]) => chunkName(file))
+    transformSpy.mockClear()
+    return names.sort()
+  }
+
+  /** The names of the modules the runners requested since the last call */
+  const takeRequested = (environment: DevEnvironment) => {
+    const fetchModule = vi.mocked(environment.fetchModule)
+    const names = fetchModule.mock.calls.map(([url]) => chunkName(url))
+    fetchModule.mockClear()
+    return names.sort()
+  }
+
+  const rebuild = async (
+    bundledDev: BundledDev,
+    bundled: BundledDevControl,
+  ) => {
+    const output = bundled.nextOutput()
+    await bundledDev['devEngine'].ensureLatestBuildOutput()
+    expect(await output).toBeUndefined()
+  }
+
+  /** The original position of `token` in the code of a fetched module */
+  const originalPosition = (
+    result: FetchResult,
+    token: string,
+    startOffset = 0,
+  ) => {
+    if (!('code' in result)) throw new Error('the module has no code')
+    const { code } = result
+    const map = code.slice(code.lastIndexOf('base64,') + 'base64,'.length)
+    const { line, column } = numberToPos(code, code.indexOf(token))
+    const original = originalPositionFor(
+      new TraceMap(Buffer.from(map, 'base64').toString()),
+      { line: line + startOffset, column },
+    )
+    return [original.line, original.column]
+  }
+
+  describe('chunks that entries share', () => {
+    const a = (value: string) =>
+      `import { base } from './base.js'\nimport { shared } from './shared.js'\n` +
+      `export const a = \`${value} \${base} \${shared}\`\nimport.meta.hot.accept()\n`
+    it.override('entries', ['./a.js', './b.js', './c.js'])
+    it.override('files', {
+      'a.js': a('a 1'),
+      'b.js':
+        `import { base } from './base.js'\nimport { shared } from './shared.js'\n` +
+        `export const b = \`b \${base} \${shared}\`\n`,
+      'c.js': `import { base } from './base.js'\nexport const c = \`c \${base}\`\n`,
+      'shared.js': `import { base } from './base.js'\nexport const shared = \`shared(\${base})\`\n`,
+      'base.js': `export const base = 'base'\n`,
+    })
+    const importAll = async (runner: ModuleRunner) => ({
+      ...(await runner.import('/a.js')),
+      ...(await runner.import('/b.js')),
+      ...(await runner.import('/c.js')),
+    })
+    const values = {
+      a: 'a 1 base shared(base)',
+      b: 'b base shared(base)',
+      c: 'c base',
+    }
+    const names = ['a', 'b', 'base', 'c', 'shared']
+
+    it('a runner requests each chunk once', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      expect(await importAll(runner)).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+
+      // a second runner has nothing loaded
+      expect(await importAll(bundled.openRunner())).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+    })
+
+    it('a second runner gets the same code without a new transform', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      const fetchModule = vi.mocked(environment.fetchModule)
+      const takeCode = async () => {
+        const results = await Promise.all(
+          fetchModule.mock.results.map(({ value }) => value),
+        )
+        fetchModule.mockClear()
+        return new Map(results.map(({ url, code }) => [url, code]))
+      }
+      await importAll(runner)
+      expect(takeTransformed()).toStrictEqual(names)
+      const code = await takeCode()
+
+      await importAll(bundled.openRunner())
+      expect(takeTransformed()).toStrictEqual([])
+      expect(await takeCode()).toStrictEqual(code)
+    })
+
+    it('a rebuild transforms only the chunks that changed', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      const bundledDev = environment.bundledDev!
+      await importAll(runner)
+      const original = await environment.fetchModule('/a.js')
+
+      const editAndRebuild = async (value: string) => {
+        await bundled.edit('a.js', a(value))
+        await bundled.settle()
+        await rebuild(bundledDev, bundled)
+        takeTransformed()
+        expect(await importAll(bundled.openRunner())).toStrictEqual({
+          ...values,
+          a: `${value} base shared(base)`,
+        })
+        expect(takeTransformed()).toStrictEqual(['a'])
+      }
+      await editAndRebuild('a 22')
+      await editAndRebuild('a 1')
+
+      const { rolldownGeneration: _, ...reverted } =
+        (await environment.fetchModule('/a.js')) as ViteFetchResult
+      expect(original).toMatchObject(reverted)
+    })
+
+    it('a runner requests its chunks again after a full reload', async ({
+      runner,
+      environment,
+      bundled: _,
+    }) => {
+      await importAll(runner)
+      takeRequested(environment)
+
+      await runner._resetBundledDevRuntime()
+
+      expect(await importAll(runner)).toStrictEqual(values)
+      expect(takeRequested(environment)).toStrictEqual(names)
+    })
+  })
+
+  describe('chunks in two output directories', () => {
+    it.override('files', {
+      'one/index.js': `export { value } from './dep.js'\n`,
+      'one/dep.js': `export const value = 'one'\n`,
+      'two/index.js': `export { value } from './dep.js'\n`,
+      'two/dep.js': `export const value = 'two'\n`,
+    })
+    it.override('config', ({ root }) => ({
+      root,
+      server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+      build: {
+        rolldownOptions: {
+          input: Object.fromEntries(
+            ['one/index', 'one/dep', 'two/index', 'two/dep'].map((name) => [
+              name,
+              `./${name}.js`,
+            ]),
+          ),
+        },
+      },
+    }))
+
+    it('the same specifier loads the chunk next to its importer', async ({
+      runner,
+      environment,
+      bundled: _,
+    }) => {
+      const [one, two] = await Promise.all([
+        runner.import('/one/index.js'),
+        runner.import('/two/index.js'),
+      ])
+      expect([one.value, two.value]).toStrictEqual(['one', 'two'])
+      const urls = vi
+        .mocked(environment.fetchModule)
+        .mock.calls.map(([url]) => url)
+      expect(urls.filter((url) => url === './dep.js')).toHaveLength(2)
+    })
+  })
+
+  describe('a relative import that is not a chunk', () => {
+    it.override('files', {
+      'main.js': `import './missing.js'\n`,
+    })
+    it.override('config', ({ root }) => ({
+      root,
+      server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+      plugins: [
+        {
+          name: 'external-missing',
+          resolveId: (id) =>
+            id === './missing.js' ? { id, external: true } : undefined,
+        },
+      ],
+    }))
+
+    it('the error names the specifier and the importer', async ({
+      runner,
+      bundled: _,
+    }) => {
+      await expect(runner.import('/main.js')).rejects.toThrow(
+        /'\.\.?\/missing\.js' .*imported from '.*main\.js'/,
+      )
+    })
+  })
+
+  describe('sourcemaps', () => {
+    const crashes =
+      `export function main() {\n` + `  throw new Error('crash')\n` + `}\n`
+    const lazy =
+      `export function lazy() {\n` +
+      `  const message = 'lazy crash'\n` +
+      `  throw new Error(message)\n` +
+      `}\n`
+    it.override('entries', ['./main.js', './other.js'])
+    it.override('files', {
+      'main.js': `${crashes}export const load = () => import('./lazy.js')\n`,
+      'lazy.js': lazy,
+      'other.js': `export const other = 1\nimport.meta.hot.accept()\n`,
+    })
+
+    it('an edit that changes only the map moves the stack trace', async ({
+      root,
+      runner,
+      environment,
+      bundled,
+    }) => {
+      const { memoryFiles } = environment.bundledDev!
+      const crashFrame = async (of: ModuleRunner) => {
+        const { main } = await of.import('/main.js')
+        try {
+          main()
+        } catch (error) {
+          return (error as Error).stack!.split('\n')[1]
+        }
+      }
+      await runner.import('/other.js')
+      const interceptor = { sourcemapInterceptor: 'prepareStackTrace' } as const
+      const before = bundled.openRunner(interceptor)
+      expect(await crashFrame(before)).toContain('main.js:2:9')
+      // the maps of two runners would have the same ids
+      await before.close()
+      const { source } = memoryFiles.get('assets/main.js')!
+
+      // a comment sends no push, so another edit makes the output stale
+      const main = path.join(root, 'main.js')
+      fs.writeFileSync(
+        main,
+        `// a comment\n// and another\n${fs.readFileSync(main, 'utf-8')}`,
+      )
+      await bundled.edit(
+        'other.js',
+        `export const other = 22\nimport.meta.hot.accept()\n`,
+      )
+      await bundled.settle()
+      await rebuild(environment.bundledDev!, bundled)
+
+      const after = bundled.openRunner(interceptor)
+      expect(await crashFrame(after)).toContain('main.js:4:9')
+      expect(memoryFiles.get('assets/main.js')!.source).toBe(source)
+    })
+
+    it('each `startOffset` gets its own map of a chunk', async ({
+      environment,
+      bundled: _,
+    }) => {
+      for (const startOffset of [undefined, 2, 5, 2]) {
+        const result = await environment.fetchModule('/main.js', undefined, {
+          startOffset,
+        })
+        expect(
+          originalPosition(result, 'new Error', startOffset),
+        ).toStrictEqual([2, 8])
+      }
+      expect(takeTransformed()).toStrictEqual(['main'])
+    })
+
+    it('each `startOffset` gets its own map of a payload', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      await (await runner.import('/main.js')).load()
+      const [{ url }] = bundled.payloads()
+      for (const startOffset of [undefined, 2, 5, 2]) {
+        const result = await environment.fetchModule(url, undefined, {
+          startOffset,
+        })
+        expect(
+          originalPosition(result, 'new Error', startOffset),
+        ).toStrictEqual([3, 8])
+      }
+    })
+  })
+
+  describe('payloads', () => {
+    const lazy = (value: string) =>
+      `export const value = '${value}'\nimport.meta.hot?.accept()\n`
+    it.override('files', {
+      'main.js': `export const load = () => import('./lazy.js')\n`,
+      'lazy.js': lazy('lazy 1'),
+    })
+    const payloadName = path.posix.basename(
+      BUNDLED_DEV_HMR_PATCH_FILENAME,
+      '.js',
+    )
+
+    it('the same payload is rendered for each request but transformed once', async ({
+      runner,
+      environment,
+      bundled,
+    }) => {
+      await (await runner.import('/main.js')).load()
+      const [{ url }] = bundled.payloads()
+
+      const [first, second] = await Promise.all([
+        environment.fetchModule(url),
+        environment.fetchModule(url),
+      ])
+      expect(await environment.fetchModule(url)).toStrictEqual(first)
+      expect(second).toStrictEqual(first)
+      expect(takeTransformed()).toStrictEqual([payloadName, 'main'])
+      expect(bundled.pulls()).toHaveLength(4)
+    })
+
+    it('a new runner gets the new code of a lazy module after an edit', async ({
+      runner,
+      bundled,
+    }) => {
+      expect((await (await runner.import('/main.js')).load()).value).toBe(
+        'lazy 1',
+      )
+      await bundled.edit('lazy.js', lazy('lazy 22'))
+      await bundled.settle()
+
+      const late = bundled.openRunner()
+      const { load } = await late.import('/main.js')
+      expect((await load()).value).toBe('lazy 22')
+    })
+
+    it('runners in separate workers share the transform of a payload', async ({
+      environment,
+      bundled,
+    }) => {
+      const runInWorker = async () => {
+        const worker = new Worker(
+          new URL('./fixtures/worker.bundled.mjs', import.meta.url),
+        )
+        try {
+          return await new Promise((resolve, reject) => {
+            worker.on('error', reject)
+            worker.on('message', async (message) => {
+              if ('result' in message) return resolve(message.result)
+              worker.postMessage({
+                id: message.id,
+                response: await environment.hot.handleInvoke(message.payload),
+              })
+            })
+          })
+        } finally {
+          await worker.terminate()
+        }
+      }
+      expect(await runInWorker()).toBe('lazy 1')
+      expect(await runInWorker()).toBe('lazy 1')
+
+      const [first, second] = bundled.payloads()
+      expect(second.url).toBe(first.url)
+      expect(takeTransformed()).toStrictEqual([payloadName, 'main'])
     })
   })
 })

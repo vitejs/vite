@@ -10,6 +10,8 @@ import {
 } from '../../../shared/constants'
 import { cleanUrl } from '../../../shared/utils'
 import type { BundledDevPayload } from '../bundledDev'
+import { getEtag } from '../etag'
+import type { TransformResult } from '../transformRequest'
 
 const patchUrlPrefix = `/${BUNDLED_DEV_HMR_PATCH_FILENAME}?`
 const havePath = `/${BUNDLED_DEV_HMR_HAVE_PATH}`
@@ -173,6 +175,78 @@ export class PayloadMapStore {
       this.maps.set(id, map)
     }
     return map
+  }
+}
+
+/**
+ * The SSR transforms of the payloads that module runners requested lately. The
+ * URL of a payload is unique per request, so the key is the content: runners in
+ * the same state get the same payload, and it is transformed once. The least
+ * recently used transforms are dropped first when the store is full.
+ */
+export class PayloadTransformStore {
+  private transforms = new Map<
+    string,
+    { result: Promise<TransformResult>; length: number }
+  >()
+  private totalLength = 0
+
+  constructor(
+    private maxEntries: number = 256,
+    private maxTotalLength: number = 64 * 1024 * 1024,
+  ) {}
+
+  get size(): number {
+    return this.transforms.size
+  }
+
+  /**
+   * The stored transform of `payload`, or the one `transform` starts. The
+   * result is shared: do not mutate it.
+   */
+  getOrAdd(
+    { code, map = '' }: BundledDevPayload,
+    transform: () => Promise<TransformResult>,
+  ): Promise<TransformResult> {
+    // the transform is about as long as the payload
+    const length = code.length + map.length
+    if (length > this.maxTotalLength) return transform()
+
+    const key = getEtag(code) + getEtag(map)
+    const known = this.transforms.get(key)
+    if (known) {
+      // used last, so dropped last
+      this.transforms.delete(key)
+      this.transforms.set(key, known)
+      return known.result
+    }
+
+    const entry = { result: transform(), length }
+    this.transforms.set(key, entry)
+    this.totalLength += length
+    entry.result.catch(() => {
+      if (this.transforms.get(key) === entry) this.delete(key, length)
+    })
+    for (const [oldKey, old] of this.transforms) {
+      if (
+        this.transforms.size <= this.maxEntries &&
+        this.totalLength <= this.maxTotalLength
+      ) {
+        break
+      }
+      this.delete(oldKey, old.length)
+    }
+    return entry.result
+  }
+
+  clear(): void {
+    this.transforms.clear()
+    this.totalLength = 0
+  }
+
+  private delete(key: string, length: number) {
+    this.transforms.delete(key)
+    this.totalLength -= length
   }
 }
 

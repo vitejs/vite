@@ -357,18 +357,34 @@ export class ModuleRunner {
     }
   }
 
+  // `specifier` is what the server is asked for, when it differs from the `url`
+  // the module is known by. The server resolves a relative one itself, and
+  // names it in its error.
   private async cachedModule(
     url: string,
     importer?: string,
+    specifier: string = url,
   ): Promise<EvaluatedModuleNode> {
     let cached = this.concurrentModuleNodePromises.get(url)
     if (!cached) {
       const cachedModule = this.evaluatedModules.getModuleByUrl(url)
-      cached = this.getModuleInformation(url, importer, cachedModule).finally(
-        () => {
-          this.concurrentModuleNodePromises.delete(url)
-        },
-      )
+      // The server never invalidates a chunk, so a loaded one needs no request.
+      // An entry does: the answer has its `rolldownModuleId`.
+      if (
+        importer &&
+        this.rolldownDevRuntime &&
+        cachedModule?.meta &&
+        'rolldownGeneration' in cachedModule.meta
+      ) {
+        return cachedModule
+      }
+      cached = this.getModuleInformation(
+        specifier,
+        importer,
+        cachedModule,
+      ).finally(() => {
+        this.concurrentModuleNodePromises.delete(url)
+      })
       this.concurrentModuleNodePromises.set(url, cached)
     } else {
       this.debug?.('[module runner] using cached module info for', url)
@@ -499,18 +515,23 @@ export class ModuleRunner {
 
     const request = async (dep: string, metadata?: SSRImportMetadata) => {
       const importer = ('file' in fetchResult && fetchResult.file) || moduleId
-      const depMod = await this.cachedModule(dep, importer)
+      const depUrl = this.rolldownDevRuntime
+        ? resolveChunkUrl(dep, mod.url)
+        : dep
+      const depMod = await this.cachedModule(depUrl, importer, dep)
       depMod.importers.add(moduleId)
       mod.imports.add(depMod.id)
 
-      return this.cachedRequest(dep, depMod, callstack, metadata)
+      return this.cachedRequest(depUrl, depMod, callstack, metadata)
     }
 
     const dynamicRequest = async (dep: string) => {
       // it's possible to provide an object with toString() method inside import()
       dep = String(dep)
       if (dep[0] === '.') {
-        dep = posixJoin(posixDirname(url), dep)
+        dep = this.rolldownDevRuntime
+          ? resolveChunkUrl(dep, mod.url)
+          : posixJoin(posixDirname(url), dep)
       }
       return request(dep, { isDynamicImport: true })
     }
@@ -682,6 +703,14 @@ export class ModuleRunner {
     }
     return this.moduleHotContexts.get(url)
   }
+}
+
+// The url the server gives the chunk that `importerUrl` imports as `dep`:
+// `./b.js` in `assets/a.js` is `assets/b.js`. The url of a payload has a
+// leading slash and a query, the url of a chunk has neither.
+function resolveChunkUrl(dep: string, importerUrl: string): string {
+  if (dep[0] !== '.') return dep
+  return posixJoin(posixDirname(cleanUrl(importerUrl)), dep).replace(/^\//, '')
 }
 
 function exportAll(exports: any, sourceModule: any) {
