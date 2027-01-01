@@ -77,6 +77,27 @@ import 'vite/client'
 import shaderString from './shader.glsl?raw'
 ```
 
+### Importing Assets with Import Attributes
+
+To use import attributes for assets, enable `experimental.importAttributes` in your Vite config.
+
+```js [vite.config.js]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  experimental: {
+    importAttributes: true,
+  },
+})
+```
+
+`with { type: 'text' }` loads the file as a UTF-8 string. `with { type: 'bytes' }` loads its raw bytes as a `Uint8Array`. Both expose the contents as the default export.
+
+```js
+import text from './messages/en.txt' with { type: 'text' }
+import bytes from './payload.bin' with { type: 'bytes' }
+```
+
 ### Importing Script as a Worker
 
 Scripts can be imported as web workers with the `?worker` or `?sharedworker` suffix.

@@ -1,13 +1,17 @@
 import { URL } from 'node:url'
+import { normalizePath } from 'vite'
 import { describe, expect, test } from 'vitest'
 import {
   extractSourcemap,
+  findAssetFile,
   formatSourcemapForSnapshot,
+  isBuild,
   isBundled,
   isBundledDev,
   isServe,
   page,
   serverLogs,
+  testDir,
 } from '~utils'
 
 test.runIf(isBundled)('should not output sourcemap warning (#4939)', () => {
@@ -470,3 +474,17 @@ describe.runIf(isServe)('serve', () => {
     })
   })
 })
+
+test.runIf(isBuild)(
+  'css ?url import keeps the project path out of the JS sourcemap (#24401)',
+  () => {
+    const map = findAssetFile(/^index-[-\w]+\.js\.map$/)
+    const { sourcesContent } = JSON.parse(map)
+    expect(sourcesContent).toContainEqual(
+      expect.stringContaining('./url-imported.css?url'),
+    )
+    expect(sourcesContent).not.toContainEqual(
+      expect.stringContaining(normalizePath(testDir)),
+    )
+  },
+)

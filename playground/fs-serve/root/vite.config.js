@@ -12,6 +12,9 @@ export default defineConfig({
   build: {
     outDir: 'dist/main',
   },
+  experimental: {
+    importAttributes: true,
+  },
   server: {
     fs: {
       strict: true,

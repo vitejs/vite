@@ -8,7 +8,7 @@ import {
   createWebSocketModuleRunnerTransport,
   normalizeModuleRunnerTransport,
 } from '../shared/moduleRunnerTransport'
-import { moduleUrlToBrowserUrl } from '../shared/utils'
+import { moduleUrlToBrowserUrl, splitFileAndPostfix } from '../shared/utils'
 import { ErrorOverlay, cspNonce, overlayId } from './overlay'
 // @ts-expect-error internal virtual module
 import '@vite/env'
@@ -117,13 +117,21 @@ if (typeof window !== 'undefined') {
   })
 }
 
+const directQueryRE = /(^\?|&)(?:direct(?:=[^&]*)?(?:&|$))+/g
+const trailingSeparatorRE = /^\?$|&$/
+
+function removeDirectQuery(search: string): string {
+  // Keep bare query flags such as lang.scss intact.
+  return search.replace(directQueryRE, '$1').replace(trailingSeparatorRE, '')
+}
+
 function cleanUrl(pathname: string): string {
   const url = new URL(pathname, 'http://vite.dev')
-  url.searchParams.delete('direct')
-  return url.pathname + url.search
+  return url.pathname + removeDirectQuery(url.search)
 }
 
 let isFirstUpdate = true
+let buildErrorShown = false
 const outdatedLinkTags = new WeakSet<HTMLLinkElement>()
 
 const debounceReload = (time: number) => {
@@ -152,9 +160,9 @@ const hmrClient = new HMRClient(
     explicitImportRequired,
     isWithinCircularImport,
   }) {
-    const [acceptedPathWithoutQuery, query] = acceptedPath.split(`?`)
-    const moduleUrl = `${acceptedPathWithoutQuery}?${explicitImportRequired ? 'import&' : ''}t=${timestamp}${
-      query ? `&${query}` : ''
+    const { file, postfix } = splitFileAndPostfix(acceptedPath)
+    const moduleUrl = `${file}?${explicitImportRequired ? 'import&' : ''}t=${timestamp}${
+      postfix[0] === '?' ? `&${postfix.slice(1)}` : postfix
     }`
     const browserUrl = moduleUrlToBrowserUrl(moduleUrl, base)
     const importPromise = import(/* @vite-ignore */ browserUrl)
@@ -193,6 +201,7 @@ export function clearOverlayOrReloadOnFirstUpdate(): 'reload' | 'continue' {
     if (enableOverlay) {
       clearErrorOverlay()
     }
+    buildErrorShown = false
     isFirstUpdate = false
   }
   return 'continue'
@@ -206,6 +215,17 @@ async function handleMessage(payload: HotPayload) {
       break
     case 'bundled-dev-update':
       bundledDevClient!.handlePush(payload)
+      break
+    case 'bundled-dev-state':
+      bundledDevClient!.handleState(payload)
+      if (payload.err) {
+        await handleMessage({ type: 'error', err: payload.err })
+        buildErrorShown = true
+      } else if (buildErrorShown) {
+        // the build that fixed the error can send no update to this page
+        buildErrorShown = false
+        if (hasDocument && enableOverlay) clearErrorOverlay()
+      }
       break
     case 'update':
       await activeHmrClient.notifyListeners('vite:beforeUpdate', payload)
@@ -276,11 +296,10 @@ async function handleMessage(payload: HotPayload) {
       break
     }
     case 'full-reload':
-      // `ifFallback` reloads are addressed only to the bundling-fallback page,
-      // which marks itself with this global (see `generateFallbackHtml`)
       if (
         payload.ifFallback &&
-        !(globalThis as any).__vite_is_fallback_page__
+        bundledDevClient &&
+        !bundledDevClient.isFallbackPage()
       ) {
         break
       }
@@ -309,6 +328,7 @@ async function handleMessage(payload: HotPayload) {
       await activeHmrClient.prunePaths(payload.paths)
       break
     case 'error': {
+      bundledDevClient?.recordError()
       await activeHmrClient.notifyListeners('vite:error', payload)
       if (hasDocument) {
         const err = payload.err

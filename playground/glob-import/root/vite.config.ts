@@ -32,6 +32,9 @@ const transformVisibilityPlugin = {
 
 export default defineConfig({
   plugins: [transformVisibilityPlugin],
+  experimental: {
+    importAttributes: true,
+  },
   resolve: {
     alias: {
       ...escapeAliases,

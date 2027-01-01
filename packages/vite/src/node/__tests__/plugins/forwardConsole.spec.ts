@@ -1,5 +1,11 @@
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { escapeUnsupportedAnsiSequences } from '../../plugins/forwardConsole'
+import type { DevEnvironment } from '../..'
+import {
+  escapeUnsupportedAnsiSequences,
+  formatError,
+} from '../../plugins/forwardConsole'
+import { BundledDev } from '../../server/bundledDev'
 
 describe('escapeUnsupportedAnsiSequences', () => {
   test('escapes standalone BEL characters', () => {
@@ -63,5 +69,50 @@ describe('escapeUnsupportedAnsiSequences', () => {
       '\x1b[31mred\x1b[m \\x1b[31 \\x1b'
 
     expect(escapeUnsupportedAnsiSequences(message)).toBe(escaped)
+  })
+})
+
+describe('formatError under bundled dev', () => {
+  const payloadQuery = 's=7&g=1&u=bAg&n=3'
+  const bundledDev = new BundledDev({} as DevEnvironment)
+  // the map of another payload, so a lookup must match the query
+  bundledDev.patchMaps.add(
+    JSON.stringify({
+      version: 3,
+      sources: ['../src/a.js'],
+      names: [],
+      mappings: ';AACA',
+    }),
+    payloadQuery,
+  )
+  const environment = {
+    config: {
+      root: '/root',
+      decodedBase: '/',
+      dev: { sourcemapIgnoreList: () => false },
+    },
+    bundledDev,
+  } as unknown as DevEnvironment
+
+  const format = (stack: string) =>
+    stripVTControlCharacters(
+      formatError(
+        {
+          type: 'error',
+          data: { name: 'Error', message: 'boom', stack },
+        },
+        environment,
+        new Map(),
+        '/root/dist',
+      ),
+    )
+
+  test('prints a frame of a payload whose map is gone', () => {
+    const output = format(
+      'Error: boom\n    at foo (http://localhost:5173/__rolldown_hmr_patch.js?s=7&g=1&n=99:2:1)',
+    )
+    expect(output).toContain(
+      ' > foo dist/__rolldown_hmr_patch.js?s=7&g=1&n=99:2:1',
+    )
   })
 })
