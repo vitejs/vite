@@ -29,6 +29,7 @@ import {
   mergeWithDefaults,
   normalizePath,
   numberToPos,
+  parseSrcset,
   posToNumber,
   processSrcSetSync,
   removeTimestampQuery,
@@ -686,7 +687,22 @@ describe('isFileReadable', () => {
   }
 })
 
+describe('parseSrcset', () => {
+  test('separates single-character URLs from their descriptors', () => {
+    expect(parseSrcset('a 1x,b 2x')).toStrictEqual([
+      { url: 'a', descriptor: '1x' },
+      { url: 'b', descriptor: '2x' },
+    ])
+  })
+})
+
 describe('processSrcSetSync', () => {
+  test('rewrites single-character URLs without rewriting descriptors', () => {
+    expect(
+      processSrcSetSync('a, b 2x, c 300w, d', ({ url }) => `/base/${url}`),
+    ).toBe('/base/a, /base/b 2x, /base/c 300w, /base/d')
+  })
+
   test('prepend base URL to srcset', async () => {
     const devBase = '/base/'
     expect(
