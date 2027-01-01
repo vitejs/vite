@@ -489,6 +489,13 @@ export async function handleHMRUpdate(
         mods.add(mod)
       }
     }
+    if (type !== 'update') {
+      // modules that watch the parent directory
+      const dirMods = environment.moduleGraph.getModulesByFile(
+        path.dirname(file),
+      )
+      dirMods?.forEach((mod) => mods.add(mod))
+    }
     const options = {
       ...contextMeta,
       modules: [...mods],

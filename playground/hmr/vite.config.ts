@@ -64,6 +64,7 @@ export default defineConfig(({ command }) => ({
       './self-accept-within-circular/index.html',
     ),
     path.resolve(import.meta.dirname, './css-deps/index.html'),
+    path.resolve(import.meta.dirname, './watch-path/index.html'),
   ],
   experimental: {
     hmrPartialAccept: true,
@@ -100,6 +101,7 @@ export default defineConfig(({ command }) => ({
     transformCountPlugin(),
     watchCssDepsPlugin(),
     watchCssDepsLoadPlugin(),
+    watchPathPlugin(),
     TestCssLinkPlugin(),
     TestCssStylePlugin(),
     hotEventsPlugin(),
@@ -218,6 +220,31 @@ function watchCssDepsLoadPlugin(): Plugin {
         const dep = await fs.readFile(depPath, 'utf-8')
         const color = dep.match(/color = '(.+?)'/)[1]
         return code.replace('replaced', color)
+      }
+    },
+  }
+}
+
+function watchPathPlugin(): Plugin {
+  const directory = path.resolve(import.meta.dirname, './watch-path/pages')
+  const file = path.resolve(import.meta.dirname, './watch-path/missing.txt')
+  return {
+    name: 'watch-path',
+    resolveId(id) {
+      if (id.startsWith('virtual:watch-path/')) {
+        return '\0' + id
+      }
+    },
+    async load(id) {
+      if (id === '\0virtual:watch-path/directory') {
+        this.addWatchFile(directory)
+        const files = await fs.readdir(directory)
+        return `export default ${JSON.stringify(files.sort().join(', '))}`
+      }
+      if (id === '\0virtual:watch-path/missing-file') {
+        this.addWatchFile(file)
+        const content = await fs.readFile(file, 'utf-8').catch(() => 'missing')
+        return `export default ${JSON.stringify(content)}`
       }
     },
   }
