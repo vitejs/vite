@@ -1479,6 +1479,46 @@ if (!isBuild) {
     await expect.poll(() => getColor('.css-deps-load')).toBe('green')
   })
 
+  test('HMR with this.addWatchFile on a directory', async () => {
+    await untilBrowserLogAfterNavigation(
+      () => gotoLatestBuild(viteTestUrl + '/watch-path/index.html'),
+      /connected/, // wait for HMR connection
+    )
+    const el = page.locator('.watch-directory')
+    await expect.poll(() => el.textContent()).toBe('index.js')
+    addFile('watch-path/pages/about.js', '')
+    try {
+      await expect.poll(() => el.textContent()).toBe('about.js, index.js')
+    } finally {
+      removeFile('watch-path/pages/about.js')
+    }
+    await expect.poll(() => el.textContent()).toBe('index.js')
+  })
+
+  test('HMR with this.addWatchFile on a file created later', async () => {
+    await untilBrowserLogAfterNavigation(
+      () => gotoLatestBuild(viteTestUrl + '/watch-path/index.html'),
+      /connected/, // wait for HMR connection
+    )
+    const el = page.locator('.watch-missing-file')
+    await expect.poll(() => el.textContent()).toBe('missing')
+    addFile('watch-path/missing.txt', 'created')
+    try {
+      await expect.poll(() => el.textContent()).toBe('created')
+      await page.evaluate(() => {
+        ;(window as any).__notReloaded = true
+      })
+      editFile('watch-path/missing.txt', () => 'edited')
+      await expect.poll(() => el.textContent()).toBe('edited')
+      expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(
+        true,
+      )
+    } finally {
+      removeFile('watch-path/missing.txt')
+    }
+    await expect.poll(() => el.textContent()).toBe('missing')
+  })
+
   const missingFileTodo = bundledDevTodo(
     'This test should move to a standalone playground. Bundled dev builds all pages in one build, so a page whose import is missing when the server starts fails the build for every page. So `missing-file/index.html` is not a build input here, and under bundled dev the test opens the root page. Even in a standalone playground, creating the missing file does not recover the build, because the dev engine does not watch missing import paths',
   )

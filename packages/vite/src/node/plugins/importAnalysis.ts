@@ -72,6 +72,7 @@ import {
   stripBomTag,
   timeFrom,
   transformStableResult,
+  tryStatSync,
   urlRE,
 } from '../utils'
 import { isDirectCSSRequest } from './css'
@@ -336,6 +337,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         specifier: string,
         pos: number,
         attributes?: Record<string, string>,
+        allowUnresolved = false,
       ): Promise<PartialResolvedId | null> => {
         let importerFile = rawImporter
 
@@ -371,7 +373,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         // NOTE: resolved.meta is undefined in dev
         if (!resolved || resolved.meta?.['vite:alias']?.noResolved) {
           // in ssr, we should let node handle the missing modules
-          if (ssr) {
+          if (ssr || (allowUnresolved && !resolved)) {
             return null
           }
           // fix#9534, prevent the importerModuleNode being stopped from propagating updates
@@ -865,7 +867,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
       )
 
       const _orderedImportedUrls = orderedImportedUrls.filter(isDefined)
-      const importedUrls = new Set(_orderedImportedUrls)
+      const importedUrls = new Set<string | EnvironmentModuleNode>(
+        _orderedImportedUrls,
+      )
       // `importedUrls` will be mixed with watched files for the module graph,
       // `staticImportedUrls` will only contain the static top-level imports and
       // dynamic imports
@@ -953,10 +957,16 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
         if (pluginImports) {
+          const fileOnlyImports = new Set<string>()
           const modules = await Promise.all(
             [...pluginImports].map(async (specifier) => {
-              const resolved = await resolveId(specifier, 0)
-              if (resolved?.external) return
+              const file = path.resolve(specifier)
+              const resolved = await resolveId(specifier, 0, undefined, true)
+              // a directory can also resolve to its index file
+              if (!resolved || tryStatSync(file)?.isDirectory()) {
+                fileOnlyImports.add(file)
+              }
+              if (!resolved || resolved.external) return
               const { moduleUrl } = await getImportModule(
                 specifier,
                 resolved,
@@ -968,6 +978,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           )
           for (const mod of modules) {
             if (mod != null) importedUrls.add(mod)
+          }
+          for (const file of fileOnlyImports) {
+            importedUrls.add(moduleGraph.createFileOnlyEntry(file))
           }
         }
         // HMR transforms are no-ops in SSR, so an `accept` call will
