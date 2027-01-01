@@ -1505,9 +1505,18 @@ if (!isBuild) {
     addFile('watch-path/missing.txt', 'created')
     try {
       await expect.poll(() => el.textContent()).toBe('created')
+      await page.evaluate(() => {
+        ;(window as any).__notReloaded = true
+      })
+      editFile('watch-path/missing.txt', () => 'edited')
+      await expect.poll(() => el.textContent()).toBe('edited')
+      expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(
+        true,
+      )
     } finally {
       removeFile('watch-path/missing.txt')
     }
+    await expect.poll(() => el.textContent()).toBe('missing')
   })
 
   const missingFileTodo = bundledDevTodo(

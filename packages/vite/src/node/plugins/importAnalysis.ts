@@ -373,7 +373,7 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         // NOTE: resolved.meta is undefined in dev
         if (!resolved || resolved.meta?.['vite:alias']?.noResolved) {
           // in ssr, we should let node handle the missing modules
-          if (ssr || allowUnresolved) {
+          if (ssr || (allowUnresolved && !resolved)) {
             return null
           }
           // fix#9534, prevent the importerModuleNode being stopped from propagating updates
@@ -957,15 +957,16 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
         const pluginImports = (this as unknown as TransformPluginContext)
           ._addedImports
         if (pluginImports) {
+          const fileOnlyImports = new Set<string>()
           const modules = await Promise.all(
             [...pluginImports].map(async (specifier) => {
               const file = path.resolve(specifier)
-              // a directory would resolve to its index file
-              const resolved = tryStatSync(file)?.isDirectory()
-                ? null
-                : await resolveId(specifier, 0, undefined, true)
-              if (!resolved) return moduleGraph.createFileOnlyEntry(file)
-              if (resolved.external) return
+              const resolved = await resolveId(specifier, 0, undefined, true)
+              // a directory can also resolve to its index file
+              if (!resolved || tryStatSync(file)?.isDirectory()) {
+                fileOnlyImports.add(file)
+              }
+              if (!resolved || resolved.external) return
               const { moduleUrl } = await getImportModule(
                 specifier,
                 resolved,
@@ -977,6 +978,9 @@ export function importAnalysisPlugin(config: ResolvedConfig): Plugin {
           )
           for (const mod of modules) {
             if (mod != null) importedUrls.add(mod)
+          }
+          for (const file of fileOnlyImports) {
+            importedUrls.add(moduleGraph.createFileOnlyEntry(file))
           }
         }
         // HMR transforms are no-ops in SSR, so an `accept` call will

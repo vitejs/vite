@@ -494,7 +494,11 @@ export async function handleHMRUpdate(
       const dirMods = environment.moduleGraph.getModulesByFile(
         path.dirname(file),
       )
-      dirMods?.forEach((mod) => mods.add(mod))
+      if (dirMods) {
+        for (const mod of dirMods) {
+          mods.add(mod)
+        }
+      }
     }
     const options = {
       ...contextMeta,
@@ -982,8 +986,17 @@ function isNodeWithinCircularImports(
 
 export function handlePrunedModules(
   mods: Set<EnvironmentModuleNode>,
-  { hot }: DevEnvironment,
+  { hot, moduleGraph }: DevEnvironment,
 ): void {
+  for (const mod of mods) {
+    // an orphaned file-only entry would cause a full reload
+    if (mod.id == null && mod.file && !mod.importers.size) {
+      moduleGraph.fileToModulesMap.get(mod.file)?.delete(mod)
+      mods.delete(mod)
+    }
+  }
+  if (!mods.size) return
+
   // update the disposed modules' hmr timestamp
   // since if it's re-imported, it should re-apply side effects
   // and without the timestamp the browser will not re-import it!
