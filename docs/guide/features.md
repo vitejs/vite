@@ -959,6 +959,11 @@ Note that this optimization currently does not apply to CSS and assets. If you u
 
 To enable this feature, set [`build.chunkImportMap`](/config/build-options.md#build-chunkimportmap) to `true`.
 
+To include only selected chunks in the import map, configure
+[`experimental.chunkImportMap.include`](https://rolldown.rs/reference/InputOptions.experimental#chunkimportmap)
+through `build.rolldownOptions`. This requires `build.chunkImportMap` to be
+enabled. Chunks not included continue to use content-hashed filenames.
+
 <script setup>
 import { useRouter } from 'vitepress'
 import { watchPostEffect } from 'vue'
