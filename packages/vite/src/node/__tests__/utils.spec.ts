@@ -29,6 +29,7 @@ import {
   mergeWithDefaults,
   normalizePath,
   numberToPos,
+  parseSrcset,
   posToNumber,
   processSrcSetSync,
   removeTimestampQuery,
@@ -838,6 +839,28 @@ describe('processSrcSetSync', () => {
       return url
     })
     expect(result).toStrictEqual(expected)
+  })
+})
+
+describe('parseSrcset', () => {
+  test('should parse single-character URLs with and without descriptors', () => {
+    expect(parseSrcset('a 1x, b.png 2x')).toStrictEqual([
+      { url: 'a', descriptor: '1x' },
+      { url: 'b.png', descriptor: '2x' },
+    ])
+    expect(parseSrcset('/ 1x, /b.png 2x')).toStrictEqual([
+      { url: '/', descriptor: '1x' },
+      { url: '/b.png', descriptor: '2x' },
+    ])
+    expect(parseSrcset('x')).toStrictEqual([{ url: 'x', descriptor: '' }])
+    expect(parseSrcset('a, b')).toStrictEqual([
+      { url: 'a', descriptor: '' },
+      { url: 'b', descriptor: '' },
+    ])
+    expect(parseSrcset('a 1x,b 2x')).toStrictEqual([
+      { url: 'a', descriptor: '1x' },
+      { url: 'b', descriptor: '2x' },
+    ])
   })
 })
 
