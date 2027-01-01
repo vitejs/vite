@@ -853,3 +853,34 @@ describe('the generation of a pull', () => {
     })
   })
 })
+
+describe('dynamic imports with non-lazy bundled dev', () => {
+  it.override('files', {
+    'entry.js':
+      `export { loadPage } from './router.js'\n` +
+      `export const loadDirect = async () => (await import('./direct.js')).value\n`,
+    'admin.js': `export { loadPage } from './router.js'\n`,
+    'router.js': `export const loadPage = async () => (await import('./page.js')).value\n`,
+    'page.js': `export const value = 'page'\n`,
+    'direct.js': `export const value = 'direct'\n`,
+  })
+  it.override('entries', ['./entry.js', './admin.js'])
+  it.override('config', ({ root, entries }) => ({
+    root,
+    server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+    build: {
+      rolldownOptions: {
+        input: entries,
+        experimental: { devMode: { lazy: false } },
+      },
+    },
+  }))
+
+  it('resolves dynamic imports from entry and shared static chunks', async ({
+    runner,
+  }) => {
+    const entry = await runner.import('/entry.js')
+    expect(await entry.loadPage()).toBe('page')
+    expect(await entry.loadDirect()).toBe('direct')
+  })
+})
