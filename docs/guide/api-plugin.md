@@ -103,6 +103,8 @@ export default function myPlugin() {
 }
 ```
 
+Add `$` at the end of the filter regex. Without it, the plugin also changes the result of [`?raw`](./assets#importing-asset-as-string) and [`?url`](./assets#explicit-url-imports) imports.
+
 ### Importing a Virtual File
 
 Virtual modules allow you to pass build time information to the source files using normal ESM import syntax. See [Virtual Modules Convention](https://rolldown.rs/apis/plugin-api#virtual-modules) for the full convention.
