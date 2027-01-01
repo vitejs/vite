@@ -328,6 +328,37 @@ describe('the shared client on real updates', () => {
     })
   })
 
+  describe('dynamic imports in a shared chunk', () => {
+    it.override('files', {
+      'entry.js':
+        `import { loadPage } from './router.js'\n` +
+        `export const load = loadPage\n`,
+      'admin.js':
+        `import { loadPage } from './router.js'\n` +
+        `export const admin = loadPage\n`,
+      'router.js': `export const loadPage = async () => (await import('./page.js')).default\n`,
+      'page.js': `export default 'page'\n`,
+    })
+    it.override('entries', ['./entry.js', './admin.js'])
+    it.override('config', ({ root, entries }) => ({
+      root,
+      server: { hmr: true, watch: { usePolling: true, interval: 10 } },
+      build: {
+        rolldownOptions: {
+          input: entries,
+          experimental: { devMode: { lazy: false } },
+        },
+      },
+    }))
+
+    it('resolves a dynamic import from the chunk that contains it', async ({
+      runner,
+    }) => {
+      const entry = await runner.import('/entry.js')
+      await expect(entry.load()).resolves.toBe('page')
+    })
+  })
+
   describe('modules that did not run', () => {
     it.override('files', {
       'main.js':
