@@ -9,6 +9,15 @@ export const legacyEntryId: string = 'vite-legacy-entry'
 export const systemJSInlineCode: string = `!function(){var e=document.getElementById('${legacyEntryId}');if(!e||"SCRIPT"!=e.tagName)for(var t=document.getElementsByTagName("script"),n=t.length;n--;){if(t[n].id=='${legacyEntryId}'){e=t[n];break}}System.import(e.getAttribute('data-src'))}()`
 
 const detectModernBrowserVarName = '__vite_is_modern_browser'
+const detectImportMetaResolveErrorName = 'ViteLegacyFeatureDetectError'
+const detectImportMetaResolveErrorMessage = 'import.meta.resolve not supported'
+const detectImportMetaResolveDataUrlPrefix = 'data:text/javascript,'
+
+/**
+ * Silence the intentional errors thrown by the feature detection modules while
+ * keeping unrelated application errors observable.
+ */
+export const suppressModernBrowserDetectErrors: string = `!function(){var e=${JSON.stringify(detectImportMetaResolveErrorName)},n=${JSON.stringify(detectImportMetaResolveErrorMessage)},t=${JSON.stringify(detectImportMetaResolveDataUrlPrefix)},a="if(!import.meta.resolve)";function r(r){var o=r&&r.error,i=(o&&o.name===e&&o.message===n)||!o&&typeof r.filename=="string"&&r.filename.indexOf(t)===0&&r.filename.indexOf(a)>-1&&(r.message||"").indexOf(n)>-1;if(!i)return;r.preventDefault&&r.preventDefault(),r.stopImmediatePropagation&&r.stopImmediatePropagation()}window.addEventListener("error",r,!0)}();`
 
 /**
  * Create an inline module to detect if the browser supports import.meta.resolve
@@ -21,7 +30,7 @@ const detectModernBrowserVarName = '__vite_is_modern_browser'
  * https://github.com/vitejs/vite/issues/22008
  */
 const createDetectImportMetaResolveSupportModule = (chunkId: string | null) =>
-  `data:text/javascript,${chunkId != null ? `${JSON.stringify(chunkId)};` : ''}if(!import.meta.resolve)throw Error("import.meta.resolve not supported")`
+  `${detectImportMetaResolveDataUrlPrefix}${chunkId != null ? `${JSON.stringify(chunkId)};` : ''}if(!import.meta.resolve)throw Object.assign(Error(${JSON.stringify(detectImportMetaResolveErrorMessage)}),{name:${JSON.stringify(detectImportMetaResolveErrorName)}})`
 
 // detect support via syntax errors
 export const detectModernBrowserDetector: string = `import.meta.url;import("_").catch(()=>1);(async function*(){})().next()`

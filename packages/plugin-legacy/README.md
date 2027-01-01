@@ -136,7 +136,7 @@ export default {
 The legacy plugin offers a way to use widely-available features natively in the modern build, while falling back to the legacy build in browsers with native ESM but without those features supported (e.g. Legacy Edge). This feature works by injecting a runtime check and loading the legacy bundle with SystemJS runtime if needed. There are the following drawbacks:
 
 - Modern bundle is downloaded in all ESM browsers
-- Modern bundle throws an error in browsers without those features support
+- Modern bundle throws an intentional `ViteLegacyFeatureDetectError` error when `import.meta.resolve` is unavailable, which the plugin suppresses before it reaches the console or other `window` error listeners
 
 The following features are considered as widely-available:
 
@@ -181,8 +181,9 @@ The current values are:
 
 - `sha256-MS6/3FCg4WjP9gwgaBGwLpRCY6fZBgwmhVCdrPrNf3E=`
 - `sha256-ysgIWujJSAmVE1S/N4MvuUaAtGJOkl+6NrwPiJwp14c=`
-- `sha256-w36slEqa9euNKxfvkw+LLGsDIr++3rsZXpZxtmRh8Aw=`
+- `sha256-fmNgSsyNKNtaceY6eiL6XY4uTuNUCx+QP9WwoWZwBz4=`
 - `sha256-M/3wybT29f2G1XYM8ok1VK5HWnTOQpc/0/pEuNNRnCA=`
+- `sha256-+im+bCfjBuYdbb0VzLE/E01AaMgvF03M81IM2RMe4Bo=`
 
 <!--
 Run `node --input-type=module -e "import {cspHashes} from '@vitejs/plugin-legacy'; console.log(cspHashes.map(h => 'sha256-'+h))"` to retrieve the value.
