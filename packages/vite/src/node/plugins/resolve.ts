@@ -466,6 +466,7 @@ function optimizerResolvePlugin(
                 importer,
                 options.preserveSymlinks,
                 options.packageCache,
+                options.dedupe,
               ))
             ) {
               return res
@@ -807,6 +808,7 @@ export async function tryOptimizedResolve(
   importer?: string,
   preserveSymlinks?: boolean,
   packageCache?: PackageCache,
+  dedupe?: string[],
 ): Promise<string | undefined> {
   // TODO: we need to wait until scanning is done here as this function
   // is used in the preAliasPlugin to decide if an aliased dep is optimized,
@@ -816,15 +818,35 @@ export async function tryOptimizedResolve(
 
   const metadata = depsOptimizer.metadata
 
+  function getPackageDir(importer: string): string | undefined {
+    const pkgName = getNpmPackageName(id)
+    if (!pkgName || dedupe?.includes(pkgName)) return
+    const pkg = resolvePackageData(
+      pkgName,
+      withTrailingSlash(path.dirname(importer)),
+      preserveSymlinks,
+      packageCache,
+    )
+    return pkg ? withTrailingSlash(normalizePath(pkg.dir)) : undefined
+  }
+
   const depInfo = optimizedDepInfoFromId(metadata, id)
+  let idPkgDir: string | undefined
   if (depInfo) {
-    return depsOptimizer.getOptimizedDepId(depInfo)
+    // The scanner records one entry per bare id, even when workspaces
+    // resolve that id to different installations. Keep explicit aliases
+    // and deduped imports on their configured resolution.
+    if (dedupe && depInfo.src && importer && path.isAbsolute(importer)) {
+      idPkgDir = getPackageDir(importer)
+    }
+    if (!idPkgDir || depInfo.src?.startsWith(idPkgDir)) {
+      return depsOptimizer.getOptimizedDepId(depInfo)
+    }
   }
 
   if (!importer) return
 
   // further check if id is imported by nested dependency
-  let idPkgDir: string | undefined
   const nestedIdMatch = `> ${id}`
 
   for (const optimizedData of metadata.depInfoList) {
@@ -833,24 +855,11 @@ export async function tryOptimizedResolve(
     // check where "foo" is nested in "my-lib > foo"
     if (!optimizedData.id.endsWith(nestedIdMatch)) continue
 
-    // lazily initialize idPkgDir
-    if (idPkgDir == null) {
-      const pkgName = getNpmPackageName(id)
-      if (!pkgName) break
-      idPkgDir = resolvePackageData(
-        pkgName,
-        importer,
-        preserveSymlinks,
-        packageCache,
-      )?.dir
-      // if still null, it likely means that this id isn't a dep for importer.
-      // break to bail early
-      if (idPkgDir == null) break
-      idPkgDir = normalizePath(idPkgDir)
-    }
+    idPkgDir ??= getPackageDir(importer)
+    if (!idPkgDir) break
 
     // match by src to correctly identify if id belongs to nested dependency
-    if (optimizedData.src.startsWith(withTrailingSlash(idPkgDir))) {
+    if (optimizedData.src.startsWith(idPkgDir)) {
       return depsOptimizer.getOptimizedDepId(optimizedData)
     }
   }
