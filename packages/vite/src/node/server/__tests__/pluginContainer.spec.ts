@@ -70,6 +70,44 @@ describe('plugin container', () => {
       expect(metaArray).toStrictEqual([{ x: 1 }, { x: 2 }, { x: 3 }])
     })
 
+    it('load hook metadata is kept in the dev client pipeline', async () => {
+      const id = '/virtual-meta.js'
+      const loadMeta: unknown[] = []
+      const transformMeta: unknown[] = []
+
+      const plugin: Plugin = {
+        name: 'load-meta',
+        resolveId(source) {
+          if (source === id) {
+            return { id, meta: { fromResolve: true } }
+          }
+        },
+        load(moduleId) {
+          if (moduleId === id) {
+            loadMeta.push(this.getModuleInfo(moduleId)?.meta ?? null)
+            return { code: 'export default 1', meta: { fromLoad: true } }
+          }
+        },
+        transform(_code, moduleId) {
+          if (moduleId === id) {
+            transformMeta.push(this.getModuleInfo(moduleId)?.meta ?? null)
+          }
+        },
+      }
+
+      await using environment = await getDevEnvironment({
+        plugins: [plugin],
+        optimizeDeps: { noDiscovery: true },
+      })
+
+      await environment.transformRequest(id)
+
+      expect(loadMeta).toStrictEqual([{ fromResolve: true }])
+      expect(transformMeta).toStrictEqual([
+        { fromResolve: true, fromLoad: true },
+      ])
+    })
+
     it('resolveId metadata for imports with a query (#6766)', async () => {
       const root = path.resolve(import.meta.dirname, 'fixtures/resolve-id-meta')
       const depId = normalizePath(path.join(root, 'dep.js'))

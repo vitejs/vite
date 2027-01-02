@@ -423,6 +423,37 @@ export class EnvironmentModuleGraph {
     return mod
   }
 
+  /** @internal */
+  _removeModule(mod: EnvironmentModuleNode): void {
+    if (mod.id != null && this.idToModuleMap.get(mod.id) === mod) {
+      this.idToModuleMap.delete(mod.id)
+    }
+    if (this.urlToModuleMap.get(mod.url) === mod) {
+      this.urlToModuleMap.delete(mod.url)
+    }
+    if (mod.file != null) {
+      const fileMappedModules = this.fileToModulesMap.get(mod.file)
+      if (fileMappedModules) {
+        fileMappedModules.delete(mod)
+        if (fileMappedModules.size === 0) {
+          this.fileToModulesMap.delete(mod.file)
+        }
+      }
+    }
+    for (const [unresolvedUrl, variants] of this._unresolvedUrlToModuleMap) {
+      let changed = false
+      for (const key in variants) {
+        if (variants[key] === mod) {
+          delete variants[key]
+          changed = true
+        }
+      }
+      if (changed && Object.keys(variants).length === 0) {
+        this._unresolvedUrlToModuleMap.delete(unresolvedUrl)
+      }
+    }
+  }
+
   // some deps, like a css file referenced via @import, don't have its own
   // url because they are inlined into the main css import. But they still
   // need to be represented in the module graph so that they can trigger
