@@ -350,13 +350,22 @@ export class ModuleGraph {
     const result = new Set<ModuleNode>()
     if (clientModules) {
       for (const mod of clientModules) {
-        result.add(this.getBackwardCompatibleBrowserModuleNode(mod)!)
+        const ssrModule = mod.id ? this._ssr.getModuleById(mod.id) : undefined
+        result.add(
+          this.getBackwardCompatibleModuleNodeDual(
+            mod,
+            ssrModule && ssrModules?.has(ssrModule) ? ssrModule : undefined,
+          ),
+        )
       }
     }
     if (ssrModules) {
       for (const mod of ssrModules) {
-        if (mod.id == null || !this._client.getModuleById(mod.id)) {
-          result.add(this.getBackwardCompatibleServerModuleNode(mod)!)
+        const clientModule = mod.id
+          ? this._client.getModuleById(mod.id)
+          : undefined
+        if (!clientModule || !clientModules?.has(clientModule)) {
+          result.add(this.getBackwardCompatibleModuleNodeDual(undefined, mod))
         }
       }
     }
@@ -660,18 +669,20 @@ function createBackwardCompatibleFileToModulesMap(
       if (!modulesSet) {
         map.set(key, modules)
       } else {
+        const merged = new Set(modulesSet)
         for (const ssrModule of modules) {
           let hasModule = false
-          for (const clientModule of modulesSet) {
+          for (const clientModule of merged) {
             hasModule ||= clientModule.id === ssrModule.id
             if (hasModule) {
               break
             }
           }
           if (!hasModule) {
-            modulesSet.add(ssrModule)
+            merged.add(ssrModule)
           }
         }
+        map.set(key, merged)
       }
     }
     return map
@@ -695,7 +706,7 @@ function createBackwardCompatibleFileToModulesMap(
       if (!clientModules && !ssrModules) {
         return
       }
-      const modules = clientModules ?? new Set<EnvironmentModuleNode>()
+      const modules = new Set(clientModules)
       if (ssrModules) {
         for (const ssrModule of ssrModules) {
           if (ssrModule.id) {

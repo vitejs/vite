@@ -3,6 +3,7 @@ import type { ModuleInfo, PartialResolvedId } from 'rolldown'
 import { stringifyModuleId } from 'rolldown/utils'
 import { cleanUrl } from '../../shared/utils'
 import { FS_PREFIX } from '../constants'
+import { resolvePnpVirtualPath } from '../packages'
 import { isDirectCSSRequest } from '../plugins/css'
 import {
   monotonicDateNow,
@@ -111,8 +112,11 @@ export class EnvironmentModuleGraph {
   urlToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
   idToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
   etagToModuleMap: Map<string, EnvironmentModuleNode> = new Map()
-  // a single file may correspond to multiple modules with different queries or attributes.
+  // A file can correspond to multiple modules with queries, attributes, or
+  // virtual peer contexts. Keep virtual paths too for exact module lookups.
   fileToModulesMap: Map<string, Set<EnvironmentModuleNode>> = new Map()
+  private _hasFileAliases = false
+  private _prunedModules?: WeakSet<EnvironmentModuleNode>
 
   /**
    * Unresolved URLs grouped by serialized request attributes.
@@ -159,21 +163,100 @@ export class EnvironmentModuleGraph {
   }
 
   getModulesByFile(file: string): Set<EnvironmentModuleNode> | undefined {
-    return this.fileToModulesMap.get(file)
+    return this._getModulesByFile(file)
+  }
+
+  /** @internal */
+  _getModulesByFileForHmr(
+    file: string,
+    timestamp: number,
+  ): Set<EnvironmentModuleNode> | undefined {
+    return this._getModulesByFile(file, timestamp)
+  }
+
+  private _getModulesByFile(
+    file: string,
+    hmrTimestamp?: number,
+  ): Set<EnvironmentModuleNode> | undefined {
+    const modules = this.fileToModulesMap.get(file)
+    if (!modules || !this._prunedModules) return modules
+
+    let active: Set<EnvironmentModuleNode> | undefined
+    let invalidated: Set<EnvironmentModuleNode> | undefined
+    for (const mod of modules) {
+      if (mod.file === file || !this._hasOnlyPrunedImporters(mod)) continue
+      ;(active ??= new Set(modules)).delete(mod)
+      if (hmrTimestamp !== undefined) {
+        // A re-imported facade must request edited descendants with a fresh URL.
+        this.invalidateModule(
+          mod,
+          (invalidated ??= new Set()),
+          hmrTimestamp,
+          true,
+        )
+      }
+    }
+    return active ? (active.size ? active : undefined) : modules
+  }
+
+  private _hasOnlyPrunedImporters(mod: EnvironmentModuleNode): boolean {
+    const prunedModules = this._prunedModules!
+    // Follow only this alias's importers. A shared descendant can be reached
+    // through both pruned and active import branches.
+    const seen = new Set<EnvironmentModuleNode>()
+    const pending = [mod]
+    let foundPruned = false
+    while (pending.length) {
+      const importer = pending.pop()!
+      if (seen.has(importer)) continue
+      seen.add(importer)
+
+      if (importer.importers.size) {
+        for (const parent of importer.importers) pending.push(parent)
+      } else {
+        if (!prunedModules.has(importer)) return false
+        foundPruned = true
+      }
+    }
+    return foundPruned
+  }
+
+  /** @internal */
+  _getFileUpdatePropagationFilter(
+    file: string,
+  ): ((mod: EnvironmentModuleNode) => boolean) | undefined {
+    const prunedModules = this._prunedModules
+    if (!prunedModules) return
+    const modules = this.fileToModulesMap.get(file)
+    if (!modules) return
+    for (const mod of modules) {
+      if (mod.file !== file) {
+        return (mod) => mod.importers.size > 0 || !prunedModules.has(mod)
+      }
+    }
   }
 
   onFileChange(file: string): void {
-    const mods = this.getModulesByFile(file)
+    const mods = this.fileToModulesMap.get(file)
     if (mods) {
       const seen = new Set<EnvironmentModuleNode>()
-      mods.forEach((mod) => {
-        this.invalidateModule(mod, seen)
-      })
+      mods.forEach((mod) => this.invalidateModule(mod, seen))
+    }
+  }
+
+  /** @internal */
+  _invalidateFileAliases(file: string): void {
+    const mods = this.fileToModulesMap.get(file)
+    if (mods) {
+      const seen = new Set<EnvironmentModuleNode>()
+      for (const mod of mods) {
+        if (mod.file !== file) this.invalidateModule(mod, seen)
+      }
     }
   }
 
   onFileDelete(file: string): void {
-    const mods = this.getModulesByFile(file)
+    const mods = this.fileToModulesMap.get(file)
     if (mods) {
       mods.forEach((mod) => {
         mod.importedModules.forEach((importedMod) => {
@@ -279,6 +362,7 @@ export class EnvironmentModuleGraph {
     /** @internal */
     staticImportedUrls?: Set<string>,
   ): Promise<Set<EnvironmentModuleNode> | undefined> {
+    this._prunedModules?.delete(mod)
     mod.isSelfAccepting = isSelfAccepting
     const prevImports = mod.importedModules
     let noLongerImported: Set<EnvironmentModuleNode> | undefined
@@ -316,6 +400,9 @@ export class EnvironmentModuleGraph {
       if (!mod.importedModules.has(dep)) {
         dep.importers.delete(mod)
         if (!dep.importers.size) {
+          if (this._hasFileAliases) {
+            ;(this._prunedModules ??= new WeakSet()).add(dep)
+          }
           // dependency no longer imported
           ;(noLongerImported || (noLongerImported = new Set())).add(dep)
         }
@@ -411,12 +498,7 @@ export class EnvironmentModuleGraph {
       if (meta) mod.meta = meta
       this.idToModuleMap.set(id, mod)
       const file = (mod.file = cleanUrl(rawId))
-      let fileMappedModules = this.fileToModulesMap.get(file)
-      if (!fileMappedModules) {
-        fileMappedModules = new Set()
-        this.fileToModulesMap.set(file, fileMappedModules)
-      }
-      fileMappedModules.add(mod)
+      this._addFileModule(file, mod)
     }
     this.urlToModuleMap.set(moduleUrl, mod)
     this._setUnresolvedUrlToModule(rawModuleUrl, mod)
@@ -429,24 +511,39 @@ export class EnvironmentModuleGraph {
   // hmr in the importing css file.
   createFileOnlyEntry(file: string): EnvironmentModuleNode {
     file = normalizePath(file)
-    let fileMappedModules = this.fileToModulesMap.get(file)
-    if (!fileMappedModules) {
-      fileMappedModules = new Set()
-      this.fileToModulesMap.set(file, fileMappedModules)
-    }
-
     const url = `${FS_PREFIX}${file}`
-    for (const m of fileMappedModules) {
-      if ((m.url === url || m.rawId === file) && m.type === 'asset') {
-        return m
+    const fileMappedModules = this.fileToModulesMap.get(file)
+    if (fileMappedModules) {
+      for (const m of fileMappedModules) {
+        if ((m.url === url || m.rawId === file) && m.type === 'asset') {
+          return m
+        }
       }
     }
 
     const mod = new EnvironmentModuleNode(url, this.environment)
     mod.type = 'asset'
     mod.file = file
-    fileMappedModules.add(mod)
+    this._addFileModule(file, mod)
     return mod
+  }
+
+  private _addFileModule(file: string, mod: EnvironmentModuleNode): void {
+    this._indexFileModule(file, mod)
+    const physicalFile = resolvePnpVirtualPath(file)
+    if (physicalFile && physicalFile !== file) {
+      this._hasFileAliases = true
+      this._indexFileModule(physicalFile, mod)
+    }
+  }
+
+  private _indexFileModule(file: string, mod: EnvironmentModuleNode): void {
+    let modules = this.fileToModulesMap.get(file)
+    if (!modules) {
+      modules = new Set()
+      this.fileToModulesMap.set(file, modules)
+    }
+    modules.add(mod)
   }
 
   // for incoming urls, it is important to:

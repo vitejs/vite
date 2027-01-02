@@ -483,7 +483,9 @@ export async function handleHMRUpdate(
   >()
 
   for (const environment of environments) {
-    const mods = new Set(environment.moduleGraph.getModulesByFile(file))
+    const mods = new Set(
+      environment.moduleGraph._getModulesByFileForHmr(file, timestamp),
+    )
     if (type === 'create') {
       for (const mod of environment.moduleGraph._hasResolveFailedErrorModules) {
         mods.add(mod)
@@ -654,7 +656,14 @@ export async function handleHMRUpdate(
         return
       }
 
-      updateModules(environment, shortFile, options.modules, timestamp)
+      updateModules(
+        environment,
+        shortFile,
+        options.modules,
+        timestamp,
+        undefined,
+        environment.moduleGraph._getFileUpdatePropagationFilter(file),
+      )
     } catch (err) {
       environment.hot.send({
         type: 'error',
@@ -687,6 +696,7 @@ export function updateModules(
   modules: EnvironmentModuleNode[],
   timestamp: number,
   firstInvalidatedBy?: string,
+  canPropagate?: (mod: EnvironmentModuleNode) => boolean,
 ): void {
   const { hot } = environment
   const updates: Update[] = []
@@ -697,7 +707,12 @@ export function updateModules(
 
   for (const mod of modules) {
     const boundaries: PropagationBoundary[] = []
-    const hasDeadEnd = propagateUpdate(mod, traversedModules, boundaries)
+    const hasDeadEnd = propagateUpdate(
+      mod,
+      traversedModules,
+      boundaries,
+      canPropagate,
+    )
 
     environment.moduleGraph.invalidateModule(
       mod,
@@ -810,6 +825,7 @@ function propagateUpdate(
   node: EnvironmentModuleNode,
   traversedModules: Set<EnvironmentModuleNode>,
   boundaries: PropagationBoundary[],
+  canPropagate: ((mod: EnvironmentModuleNode) => boolean) | undefined,
   currentChain: EnvironmentModuleNode[] = [node],
 ): HasDeadEnd {
   if (traversedModules.has(node)) {
@@ -860,6 +876,7 @@ function propagateUpdate(
   }
 
   for (const importer of node.importers) {
+    if (canPropagate && !canPropagate(importer)) continue
     const subChain = [...currentChain, importer]
 
     if (importer.acceptedHmrDeps.has(node)) {
@@ -887,7 +904,13 @@ function propagateUpdate(
 
     if (
       !currentChain.includes(importer) &&
-      propagateUpdate(importer, traversedModules, boundaries, subChain)
+      propagateUpdate(
+        importer,
+        traversedModules,
+        boundaries,
+        canPropagate,
+        subChain,
+      )
     ) {
       return true
     }

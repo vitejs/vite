@@ -45,9 +45,14 @@ import {
   wildcardHosts,
 } from './constants'
 import type { DepOptimizationOptions } from './optimizer'
-import { type PackageCache, findNearestPackageData } from './packages'
+import {
+  type PackageCache,
+  findNearestPackageData,
+  resolvePnpVirtualPath,
+} from './packages'
 import type { PreviewServer } from './preview'
 import type { ResolvedServerUrls, ServerOptions, ViteDevServer } from './server'
+import { watchExternalPnpFile } from './server/pnpWatcher'
 import type { CommonServerOptions } from '.'
 
 /**
@@ -829,16 +834,20 @@ export function ensureWatchedFile(
   file: string | null,
   root: string,
 ): void {
+  // some rollup plugins use null bytes for private resolved Ids
+  if (!file || file.includes('\0')) return
+  const physicalFile = resolvePnpVirtualPath(file)
+  file = physicalFile ?? file
   if (
-    file &&
     // only need to watch if out of root
     !normalizePath(file).startsWith(withTrailingSlash(root)) &&
-    // some rollup plugins use null bytes for private resolved Ids
-    !file.includes('\0') &&
     fs.existsSync(file)
   ) {
     // resolve file to normalized system path
-    watcher.add(path.resolve(file))
+    const watchedFile = path.resolve(file)
+    if (!watchExternalPnpFile(watcher, watchedFile, !!physicalFile)) {
+      watcher.add(watchedFile)
+    }
   }
 }
 

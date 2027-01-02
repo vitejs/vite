@@ -40,6 +40,7 @@ import {
 } from '../http'
 import type { Logger } from '../logger'
 import { printServerUrls } from '../logger'
+import { resolvePnpVirtualPath, supportsPnpVirtualPaths } from '../packages'
 import type { MinimalPluginContextWithoutEnvironment } from '../plugin'
 import { reloadOnTsconfigChange } from '../plugins/esbuild'
 import { initPublicFiles } from '../publicDir'
@@ -51,6 +52,7 @@ import { ssrTransform } from '../ssr/ssrTransform'
 import type { RequiredExceptFor } from '../typeUtils'
 import {
   type Hostname,
+  arraify,
   diffDnsOrderChange,
   getServerUrlByHost,
   isInNodeModules,
@@ -113,6 +115,7 @@ import {
   basePluginContextMeta,
   createPluginContainer,
 } from './pluginContainer'
+import { createExternalPnpWatch } from './pnpWatcher'
 import { searchForPackageRoot, searchForWorkspaceRoot } from './searchRoot'
 import type { TransformOptions, TransformResult } from './transformRequest'
 import type { WebSocketServer } from './ws'
@@ -574,6 +577,13 @@ export async function _createServer(
     emptyOutDir,
     config.cacheDir,
   )
+  if (process.versions.pnp) {
+    // The physical file event also updates any virtual instances in the graph.
+    resolvedWatchOptions.ignored = [
+      ...arraify(resolvedWatchOptions.ignored ?? []),
+      (file) => !!resolvePnpVirtualPath(file),
+    ]
+  }
 
   const middlewares = connect() as Connect.Server
   const httpServer = middlewareMode
@@ -591,23 +601,30 @@ export async function _createServer(
 
   // eslint-disable-next-line eqeqeq
   const watchEnabled = serverConfig.watch !== null
+  const watchPaths = [
+    ...(config.experimental.bundledDev ? [] : [root]),
+    ...config.configFileDependencies,
+    ...getEnvFilesForMode(config.mode, config.envDir),
+    // The public directory and configuration files may be outside the root.
+    ...(publicDir && publicFiles ? [publicDir] : []),
+  ]
+  const externalPnpWatch =
+    watchEnabled && supportsPnpVirtualPaths()
+      ? createExternalPnpWatch(watchPaths, resolvedWatchOptions)
+      : undefined
+  if (externalPnpWatch) {
+    resolvedWatchOptions.ignored = [
+      ...arraify(resolvedWatchOptions.ignored ?? []),
+      externalPnpWatch.ignored,
+    ]
+  }
   const watcher = watchEnabled
     ? makeWatcherCloseFinal(
-        chokidar.watch(
-          // config file dependencies and env file might be outside of root
-          [
-            ...(config.experimental.bundledDev ? [] : [root]),
-            ...config.configFileDependencies,
-            ...getEnvFilesForMode(config.mode, config.envDir),
-            // Watch the public directory explicitly because it might be outside
-            // of the root directory.
-            ...(publicDir && publicFiles ? [publicDir] : []),
-          ],
-
-          resolvedWatchOptions,
-        ) as FSWatcher,
+        chokidar.watch(watchPaths, resolvedWatchOptions) as FSWatcher,
       )
     : createNoopWatcher(resolvedWatchOptions)
+
+  externalPnpWatch?.attach(watcher)
 
   watcher.on('error', (error: Error) => {
     config.logger.error(colors.red(`file watcher error: ${error.message}`))
@@ -1046,11 +1063,10 @@ function setupWatcherListeners(
         }
       }
     }
-    if (isUnlink) {
-      // invalidate module graph cache on file change
-      for (const environment of Object.values(server.environments)) {
-        environment.moduleGraph.onFileDelete(file)
-      }
+    for (const { moduleGraph } of Object.values(server.environments)) {
+      if (isUnlink) moduleGraph.onFileDelete(file)
+      // Pruned aliases will not be invalidated by HMR on add or unlink.
+      moduleGraph._invalidateFileAliases(file)
     }
     await onHMRUpdate(isUnlink ? 'delete' : 'create', file)
   }
