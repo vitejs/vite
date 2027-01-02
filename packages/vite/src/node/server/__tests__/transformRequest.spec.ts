@@ -99,6 +99,42 @@ test('caches attribute variants separately and invalidates them by file', async 
   expect(asset?.code).toContain('"/foo.js"')
 })
 
+test('resolves a missing file again after it is created', async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'vite-missing-file-')),
+  )
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+
+  const server = await createTestServer({
+    root,
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, watch: null, ws: false },
+  })
+  const environment = server.environments.client
+  const url = '/missing-file/created.ts'
+
+  await expect(environment.transformRequest(url)).rejects.toMatchObject({
+    code: 'ERR_LOAD_URL',
+  })
+  expect(await environment.moduleGraph.getModuleByUrl(url)).toBeUndefined()
+
+  const file = path.join(root, 'missing-file/created.ts')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(
+    file,
+    `const message: string = 'created file'\nconsole.log(message)`,
+  )
+
+  const result = await environment.transformRequest(url)
+  expect(result?.code).toContain('created file')
+  expect(result?.code).not.toContain('const message: string')
+  expect(await environment.moduleGraph.getModuleByUrl(url)).toMatchObject({
+    id: normalizePath(file),
+    file: normalizePath(file),
+  })
+})
+
 test('resolves attributed nested dependencies from source', async () => {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), 'vite-attributes-')),

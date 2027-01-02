@@ -23,7 +23,11 @@ import type { DevEnvironment } from './environment'
 import { getEtag } from './etag'
 import { isFileLoadingAllowed } from './middlewares/static'
 import { isServerAccessDeniedForTransform } from './middlewares/transform'
-import type { EnvironmentModuleNode, ResolvedModuleUrl } from './moduleGraph'
+import type {
+  EnvironmentModuleGraph,
+  EnvironmentModuleNode,
+  ResolvedModuleUrl,
+} from './moduleGraph'
 import { getModuleTypeFromId, isModuleTypeOverride } from './moduleType'
 import { throwClosedServerError } from './pluginContainer'
 import {
@@ -39,6 +43,38 @@ export const ERR_DENIED_ID = 'ERR_DENIED_ID'
 const debugLoad = createDebugger('vite:load')
 const debugTransform = createDebugger('vite:transform')
 const debugCache = createDebugger('vite:cache')
+
+// Module entries created before running load hooks are provisional until a
+// load succeeds. They are removed again if all pending loads fail so that a
+// failed load does not leave a stale module in the graph. This matters for
+// missing files, which resolve to a cached fallback id and would otherwise
+// prevent re-resolving the url after the file is created.
+const pendingLoads = new WeakMap<EnvironmentModuleNode, number>()
+const provisionalModules = new WeakSet<EnvironmentModuleNode>()
+
+function beginModuleLoad(mod: EnvironmentModuleNode): void {
+  pendingLoads.set(mod, (pendingLoads.get(mod) ?? 0) + 1)
+}
+
+function endModuleLoad(
+  moduleGraph: EnvironmentModuleGraph,
+  mod: EnvironmentModuleNode,
+  success: boolean,
+): void {
+  if (success) {
+    provisionalModules.delete(mod)
+  }
+  const pending = (pendingLoads.get(mod) ?? 1) - 1
+  if (pending > 0) {
+    pendingLoads.set(mod, pending)
+    return
+  }
+  pendingLoads.delete(mod)
+  if (!success && provisionalModules.has(mod)) {
+    provisionalModules.delete(mod)
+    moduleGraph._removeModule(mod)
+  }
+}
 
 export interface TransformResult {
   code: string
@@ -250,103 +286,116 @@ async function loadAndTransform(
   // ensure the module exists in the graph before running load hooks so that
   // `this.getModuleInfo()` is available and metadata returned from load hooks
   // can be merged into it
-  mod ??= moduleGraph._ensureEntryFromResolvedUrl(
-    removeImportQuery(url),
-    resolved,
-  )
+  if (!mod) {
+    mod = moduleGraph._ensureEntryFromResolvedUrl(
+      removeImportQuery(url),
+      resolved,
+    )
+    provisionalModules.add(mod)
+  }
+  beginModuleLoad(mod)
 
   let code: string | null = null
   let map: SourceDescription['map'] = null
   let moduleType: ModuleType | undefined
 
-  // load
-  const loadStart = debugLoad ? performance.now() : 0
-  const loadResult = await pluginContainer.load(id, {
-    rawId,
-    attributes,
-    withMetadata: true,
-  })
-  const importAttributes = config.experimental.importAttributes
-
-  if (loadResult.code == null) {
-    const file = cleanUrl(rawId)
-
-    // try fallback loading it from fs as string
-    // if the file is a binary, there should be a plugin that already loaded it
-    // as string
-    // only try the fallback if access is allowed, skip for out of root url
-    // like /service-worker.js or /api/users
-    if (options.skipFsCheck || isFileLoadingAllowed(config, slash(file))) {
-      try {
-        code = await fsp.readFile(file, 'utf-8')
-        debugLoad?.(`${timeFrom(loadStart)} [fs] ${prettyUrl}`)
-      } catch (e) {
-        if (e.code !== 'ENOENT' && e.code !== 'EISDIR') {
-          throw e
-        }
-      }
-      if (code != null && environment.pluginContainer.watcher) {
-        ensureWatchedFile(
-          environment.pluginContainer.watcher,
-          file,
-          config.root,
-        )
-      }
-    }
-    if (code && !(importAttributes && isModuleTypeOverride(attributes.type))) {
-      try {
-        const extracted = extractSourcemapFromFile(code, file, logger)
-        if (extracted) {
-          code = extracted.code
-          map = extracted.map
-        }
-      } catch (e) {
-        logger.warn(`Failed to load source map for ${file}.\n${e}`, {
-          timestamp: true,
-        })
-      }
-    }
-  } else {
-    debugLoad?.(`${timeFrom(loadStart)} [plugin] ${prettyUrl}`)
-    code = loadResult.code
-    map = loadResult.map
-    moduleType = loadResult.moduleType
-  }
-  if (code == null) {
-    const isPublicFile = checkPublicFile(url, environment.getTopLevelConfig())
-    let publicDirName = path.relative(config.root, config.publicDir)
-    if (publicDirName[0] !== '.') publicDirName = '/' + publicDirName
-    const msg = isPublicFile
-      ? `This file is in ${publicDirName} and will be copied as-is during ` +
-        `build without going through the plugin transforms, and therefore ` +
-        `should not be imported from source code. It can only be referenced ` +
-        `via HTML tags.`
-      : `Does the file exist?`
-    const importerMod: EnvironmentModuleNode | undefined =
-      moduleGraph.idToModuleMap.get(id)?.importers.values().next().value
-    const importer = importerMod?.file || importerMod?.url
-    const err: any = new Error(
-      `Failed to load url ${url} (resolved id: ${id})${
-        importer ? ` in ${importer}` : ''
-      }. ${msg}`,
-    )
-    err.code = isPublicFile ? ERR_LOAD_PUBLIC_URL : ERR_LOAD_URL
-    throw err
-  }
-  if (moduleType === undefined) {
-    const guessedModuleType = getModuleTypeFromId(
+  try {
+    // load
+    const loadStart = debugLoad ? performance.now() : 0
+    const loadResult = await pluginContainer.load(id, {
       rawId,
-      importAttributes ? attributes : undefined,
-    )
-    if (guessedModuleType && guessedModuleType !== 'js') {
-      moduleType = guessedModuleType
+      attributes,
+      withMetadata: true,
+    })
+    const importAttributes = config.experimental.importAttributes
+
+    if (loadResult.code == null) {
+      const file = cleanUrl(rawId)
+
+      // try fallback loading it from fs as string
+      // if the file is a binary, there should be a plugin that already loaded it
+      // as string
+      // only try the fallback if access is allowed, skip for out of root url
+      // like /service-worker.js or /api/users
+      if (options.skipFsCheck || isFileLoadingAllowed(config, slash(file))) {
+        try {
+          code = await fsp.readFile(file, 'utf-8')
+          debugLoad?.(`${timeFrom(loadStart)} [fs] ${prettyUrl}`)
+        } catch (e) {
+          if (e.code !== 'ENOENT' && e.code !== 'EISDIR') {
+            throw e
+          }
+        }
+        if (code != null && environment.pluginContainer.watcher) {
+          ensureWatchedFile(
+            environment.pluginContainer.watcher,
+            file,
+            config.root,
+          )
+        }
+      }
+      if (
+        code &&
+        !(importAttributes && isModuleTypeOverride(attributes.type))
+      ) {
+        try {
+          const extracted = extractSourcemapFromFile(code, file, logger)
+          if (extracted) {
+            code = extracted.code
+            map = extracted.map
+          }
+        } catch (e) {
+          logger.warn(`Failed to load source map for ${file}.\n${e}`, {
+            timestamp: true,
+          })
+        }
+      }
+    } else {
+      debugLoad?.(`${timeFrom(loadStart)} [plugin] ${prettyUrl}`)
+      code = loadResult.code
+      map = loadResult.map
+      moduleType = loadResult.moduleType
     }
+    if (code == null) {
+      const isPublicFile = checkPublicFile(url, environment.getTopLevelConfig())
+      let publicDirName = path.relative(config.root, config.publicDir)
+      if (publicDirName[0] !== '.') publicDirName = '/' + publicDirName
+      const msg = isPublicFile
+        ? `This file is in ${publicDirName} and will be copied as-is during ` +
+          `build without going through the plugin transforms, and therefore ` +
+          `should not be imported from source code. It can only be referenced ` +
+          `via HTML tags.`
+        : `Does the file exist?`
+      const importerMod: EnvironmentModuleNode | undefined =
+        moduleGraph.idToModuleMap.get(id)?.importers.values().next().value
+      const importer = importerMod?.file || importerMod?.url
+      const err: any = new Error(
+        `Failed to load url ${url} (resolved id: ${id})${
+          importer ? ` in ${importer}` : ''
+        }. ${msg}`,
+      )
+      err.code = isPublicFile ? ERR_LOAD_PUBLIC_URL : ERR_LOAD_URL
+      throw err
+    }
+    if (moduleType === undefined) {
+      const guessedModuleType = getModuleTypeFromId(
+        rawId,
+        importAttributes ? attributes : undefined,
+      )
+      if (guessedModuleType && guessedModuleType !== 'js') {
+        moduleType = guessedModuleType
+      }
+    }
+
+    if (environment._closing && environment.config.dev.recoverable)
+      throwClosedServerError()
+
+    pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
+  } catch (e) {
+    endModuleLoad(moduleGraph, mod, false)
+    throw e
   }
-
-  if (environment._closing && environment.config.dev.recoverable)
-    throwClosedServerError()
-
-  pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
+  endModuleLoad(moduleGraph, mod, true)
 
   // transform
   const transformStart = debugTransform ? performance.now() : 0
