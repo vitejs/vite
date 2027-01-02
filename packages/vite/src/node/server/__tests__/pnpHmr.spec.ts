@@ -369,7 +369,7 @@ test('keeps watching an external PnP file after it is replaced', async () => {
   await fs.rename(renamed, physicalFile)
   const restored = [...deleted, 'add index.js']
   await vi.waitFor(() => expect(events).toStrictEqual(restored))
-  await fs.writeFile(physicalFile, 'edit after rename and return')
+  await fs.appendFile(physicalFile, 'edit after rename and return')
   const edited = [...restored, 'change index.js']
   await vi.waitFor(() => expect(events).toStrictEqual(edited))
 
@@ -384,7 +384,7 @@ test('keeps watching an external PnP file after it is replaced', async () => {
   await fs.rename(replacement, physicalFile)
   const replaced = [...recreated, 'change index.js']
   await vi.waitFor(() => expect(events).toStrictEqual(replaced))
-  await fs.writeFile(physicalFile, 'edit after atomic replacement')
+  await fs.appendFile(physicalFile, 'edit after atomic replacement')
   const editedAgain = [...replaced, 'change index.js']
   await vi.waitFor(() => expect(events).toStrictEqual(editedAgain))
 
@@ -401,7 +401,7 @@ test('keeps watching an external PnP file after it is replaced', async () => {
   ensureWatchedFile(watcher, virtualSibling, root)
   const secondAdded = [...restoredImmediately, 'add unrelated.js']
   await vi.waitFor(() => expect(events).toStrictEqual(secondAdded))
-  await fs.writeFile(sibling, 'edit the second dependency')
+  await fs.appendFile(sibling, 'edit the second dependency')
   const secondEdited = [...secondAdded, 'change unrelated.js']
   await vi.waitFor(() => expect(events).toStrictEqual(secondEdited))
 
@@ -411,8 +411,8 @@ test('keeps watching an external PnP file after it is replaced', async () => {
   ])
   watcher.unwatch(physicalFile)
   expect(watcher.getWatched()[workspace]).toStrictEqual(['unrelated.js'])
-  await fs.writeFile(physicalFile, 'edit while explicitly unwatched')
-  await fs.writeFile(sibling, 'edit the remaining watched file')
+  await fs.appendFile(physicalFile, 'edit while explicitly unwatched')
+  await fs.appendFile(sibling, 'edit the remaining watched file')
   const stillWatchingSibling = [...secondEdited, 'change unrelated.js']
   await vi.waitFor(() => expect(events).toStrictEqual(stillWatchingSibling))
   watcher.add(physicalFile)
@@ -435,7 +435,7 @@ test('keeps watching an external PnP file after it is replaced', async () => {
   await vi.waitFor(() =>
     expect(restartedEvents).toStrictEqual(['add index.js']),
   )
-  await fs.writeFile(physicalFile, 'edit after restart')
+  await fs.appendFile(physicalFile, 'edit after restart')
   await vi.waitFor(() =>
     expect(restartedEvents).toStrictEqual(['add index.js', 'change index.js']),
   )
