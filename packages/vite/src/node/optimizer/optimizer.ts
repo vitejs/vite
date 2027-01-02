@@ -562,6 +562,11 @@ export function createDepsOptimizer(
     id: string,
     resolved: string,
   ): OptimizedDepInfo {
+    const existing = metadata.optimized[id] || metadata.discovered[id]
+    if (existing?.src && existing.src !== resolved) {
+      // Reuse the nested dependency lookup for additional installations.
+      id = `${getHash(resolved)} > ${id}`
+    }
     const optimized = metadata.optimized[id]
     if (optimized) {
       return optimized
