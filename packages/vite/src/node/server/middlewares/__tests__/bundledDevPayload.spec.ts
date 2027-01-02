@@ -168,7 +168,7 @@ describe('bundled dev payload routes', () => {
       res.statusCode = 599
       res.end(`error middleware: ${err}`)
     }) as Connect.ErrorHandleFunction)
-    app.use((_req, res) => {
+    app.use((_req: Connect.IncomingMessage, res: http.ServerResponse) => {
       res.statusCode = 404
       res.end('next')
     })

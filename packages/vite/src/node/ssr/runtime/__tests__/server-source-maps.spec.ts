@@ -302,7 +302,7 @@ describe('module runner initialization', () => {
 
 describe('module runner with node:vm executor', () => {
   class Evaluator extends ESModulesEvaluator {
-    async runInlinedModule(_: ModuleRunnerContext, __: string) {
+    override async runInlinedModule(_: ModuleRunnerContext, __: string) {
       // Mimics VitestModuleEvaluator
       const initModule = runInThisContext(
         '() => { throw new Error("example")}',
@@ -354,7 +354,7 @@ describe('module runner interceptor with inline data: source map', () => {
     )}\n`
 
   class Evaluator extends ESModulesEvaluator {
-    async runInlinedModule(_: ModuleRunnerContext, __: string) {
+    override async runInlinedModule(_: ModuleRunnerContext, __: string) {
       const initModule = runInThisContext(
         '() => { throw new Error("example") }',
         { filename: syntheticFile },

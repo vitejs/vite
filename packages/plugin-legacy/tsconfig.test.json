@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/__tests__", "src/shims.d.ts"],
+  "exclude": ["node_modules", "dist"],
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "isolatedDeclarations": false,
+    "declaration": false,
+    "sourceMap": false
+  }
+}

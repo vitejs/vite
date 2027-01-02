@@ -11,7 +11,7 @@ test('markdown', async () => {
       write: false,
       license: true,
     },
-  })) as RollupOutput
+  })) as unknown as RollupOutput
   const licenseAsset = result.output.find(
     (asset) => asset.fileName === '.vite/license.md',
   ) as OutputAsset | undefined
@@ -29,7 +29,7 @@ test('json', async () => {
         fileName: '.vite/license.json',
       },
     },
-  })) as RollupOutput
+  })) as unknown as RollupOutput
   const licenseAsset = result.output.find(
     (asset) => asset.fileName === '.vite/license.json',
   ) as OutputAsset | undefined

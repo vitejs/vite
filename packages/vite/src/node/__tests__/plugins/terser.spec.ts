@@ -63,7 +63,7 @@ describe('terser', () => {
           },
         },
       ],
-    })) as RollupOutput
+    })) as unknown as RollupOutput
     return result.output[0].code
   }
 
