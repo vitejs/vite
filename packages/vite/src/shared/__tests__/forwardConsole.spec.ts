@@ -152,7 +152,9 @@ describe('setupForwardConsoleHandler', () => {
   })
 
   test('caps the forwarded console message', () => {
-    const send = vi.fn(() => Promise.resolve())
+    const send = vi.fn<(...args: any[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    )
     const transport = createMockTransport(send)
     const console = createMockConsole()
 

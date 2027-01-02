@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "isolatedDeclarations": false,
+    "declaration": false,
+    "lib": ["ES2023", "DOM"],
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "paths": {
+      "vite/module-runner": ["./src/module-runner"],
+      // `src/node/ssr/runtime/__tests__/package.json` stops the lookup of the
+      // root package.json `imports`, so resolve these aliases here instead
+      "#types/*": ["./types/*.d.ts"],
+      "#dep-types/*": ["./src/types/*.d.ts"]
+    }
+  },
+  "include": ["src/**/__tests__", "src/types"],
+  "exclude": ["**/fixtures"]
+}

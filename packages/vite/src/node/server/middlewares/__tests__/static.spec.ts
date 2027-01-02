@@ -4,6 +4,7 @@ import type {
   ResolvedEnvironmentOptions,
 } from '../../../config'
 import { normalizeAlias } from '../../../utils'
+import { SafeModulePaths } from '../../safeModulePaths'
 import {
   applyStaticAlias,
   isFileInTargetPath,
@@ -164,9 +165,9 @@ describe('isFileLoadingAllowed', () => {
   test('treats query syntax as part of the file path', () => {
     const safeFilePath = '/foo/bar'
     const environmentConfig = {
-      server: { fs: { strict: true, allow: [] } },
-      fsDenyGlob: () => false,
-      safeModulePaths: new Set([safeFilePath]),
+      server: { fs: { strict: true, allow: [] as string[] } },
+      fsDenyGlob: (_testString: string): boolean => false,
+      safeModulePaths: new SafeModulePaths([safeFilePath]),
     } as ResolvedConfig & ResolvedEnvironmentOptions
 
     expect(isFileLoadingAllowed(environmentConfig, safeFilePath)).toBe(true)

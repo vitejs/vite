@@ -35,6 +35,7 @@ function setup() {
     runtime,
     {
       partialAccept: false,
+      isFallbackPage: false,
       beforeApply: () => {
         beforeApplyCalls++
         return 'continue'
