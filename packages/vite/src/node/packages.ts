@@ -12,11 +12,25 @@ import {
   tryStatSync,
 } from './utils'
 
-let pnp: typeof import('pnpapi') | undefined
+let pnp:
+  | (typeof import('pnpapi') & {
+      resolveVirtual?: (file: string) => string | null
+    })
+  | undefined
 if (process.versions.pnp) {
   try {
     pnp = createRequire(/** #__KEEP__ */ import.meta.url)('pnpapi')
   } catch {}
+}
+
+export function supportsPnpVirtualPaths(): boolean {
+  return !!pnp?.VERSIONS.resolveVirtual
+}
+
+export function resolvePnpVirtualPath(file: string): string | undefined {
+  if (!pnp?.VERSIONS.resolveVirtual || !path.isAbsolute(file)) return
+  const physicalFile = pnp.resolveVirtual?.(path.normalize(file))
+  if (physicalFile) return normalizePath(physicalFile)
 }
 
 /** Cache for package.json resolution and package.json contents */
