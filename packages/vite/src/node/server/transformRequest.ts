@@ -247,6 +247,14 @@ async function loadAndTransform(
     throw err
   }
 
+  // ensure the module exists in the graph before running load hooks so that
+  // `this.getModuleInfo()` is available and metadata returned from load hooks
+  // can be merged into it
+  mod ??= moduleGraph._ensureEntryFromResolvedUrl(
+    removeImportQuery(url),
+    resolved,
+  )
+
   let code: string | null = null
   let map: SourceDescription['map'] = null
   let moduleType: ModuleType | undefined
@@ -338,11 +346,6 @@ async function loadAndTransform(
   if (environment._closing && environment.config.dev.recoverable)
     throwClosedServerError()
 
-  // ensure module in graph after successful load
-  mod ??= moduleGraph._ensureEntryFromResolvedUrl(
-    removeImportQuery(url),
-    resolved,
-  )
   pluginContainer._updateModuleLoadAddedImports(id, loadResult.addedImports)
 
   // transform
