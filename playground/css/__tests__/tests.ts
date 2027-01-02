@@ -42,6 +42,9 @@ export function tests() {
 
     editFile('linked.css', (code) => code.replace('color: blue', 'color: red'))
     await expect.poll(() => getColor(linked)).toBe('red')
+    expect(
+      await page.locator('link[rel="canonical"]').getAttribute('href'),
+    ).toBe('https://example.com/linked.css/')
 
     editFile('linked-at-import.css', (code) =>
       code.replace('color: red', 'color: blue'),
